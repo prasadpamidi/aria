@@ -132,80 +132,9 @@
             let instructions = try await model.tokenCount(for: Instructions(Self.systemPrompt))
             lines.append("System prompt: \(instructions) tokens (heuristic \(counter.count(text: Self.systemPrompt))).")
             lines.append("")
-            lines.append("| Tools | Shape | Real tokens | Real per tool | Heuristic | Real ÷ heuristic |")
-            lines.append("| --- | --- | --- | --- | --- | --- |")
-            let server = StressFixtures.mcpServer(toolCount: 200)
-            for count in [1, 6, 50, 200] {
-                let definitions = server.prefix(count).map(\.definition)
-                let heuristic = definitions.reduce(0) { $0 + counter.count(tool: $1) }
-                let passthrough: [any FoundationModels.Tool] = server.prefix(count).map {
-                    StressPassthroughTool(tool: $0.anyTool, yieldEvent: { _ in })
-                }
-                let avyra: [any FoundationModels.Tool] = definitions.map(AvyraShapedTool.init)
-                let avyraDefinitions = definitions.map(AvyraShapedTool.definition)
-                let avyraHeuristic = avyraDefinitions.reduce(0) { $0 + counter.count(tool: $1) }
-                let shapes: [(String, [any FoundationModels.Tool], Int)] = [
-                    ("passthrough", passthrough, heuristic),
-                    ("avyra MCP bridge", avyra, avyraHeuristic),
-                ]
-                for (shape, tools, estimate) in shapes {
-                    let real = try await model.tokenCount(for: tools)
-                    lines.append(
-                        "| \(count) | \(shape) | \(real) | \(real / count) | \(estimate) | "
-                            + String(format: "%.2f", Double(real) / Double(max(1, estimate))) + " |"
-                    )
-                }
-            }
-
+            lines += try await Self.toolCostTable(model: model)
             lines.append("")
-            lines.append("First turn of each episode, fresh session, the six tools the assembler picks:")
-            lines.append("")
-            lines.append("| Turn | Reply cap | Tools sent | Tool tokens | Calls in session | Transcript tokens | ms | Outcome |")
-            lines.append("| --- | --- | --- | --- | --- | --- | --- | --- |")
-            let script = StressFixtures.manyToolsChat(toolCount: 200)
-            let byName = Dictionary(uniqueKeysWithValues: server.map { ($0.definition.name, $0) })
-            let selector = LexicalToolSelector()
-            let openers = script.turns.enumerated().filter { index, _ in
-                index == 0 || StressFixtures.manyToolsEpisodes[index] != StressFixtures.manyToolsEpisodes[index - 1]
-            }
-            // Each opener twice: uncapped, as the provider ran before,
-            // and with the reply capped where the provider now caps it.
-            let caps: [Int?] = [nil, 768]
-            for (index, turn) in openers {
-              for cap in caps {
-                let picked = await selector.select(from: server.map(\.definition), query: turn.user, limit: 6)
-                let tools: [any FoundationModels.Tool] = picked.compactMap { byName[$0.name] }.map {
-                    StressPassthroughTool(tool: $0.anyTool, yieldEvent: { _ in })
-                }
-                let toolTokens = try await model.tokenCount(for: tools)
-                let session = LanguageModelSession(tools: tools, instructions: Self.systemPrompt)
-                let clock = ContinuousClock()
-                let started = clock.now
-                var outcome = "answered"
-                do {
-                    _ = try await session.respond(
-                        to: turn.user,
-                        options: FoundationModels.GenerationOptions(maximumResponseTokens: cap)
-                    )
-                } catch {
-                    outcome = String(String(describing: error).prefix(140))
-                }
-                let elapsed = Self.milliseconds(clock.now - started)
-                var calls: [String] = []
-                for entry in session.transcript {
-                    if case let .toolCalls(made) = entry {
-                        calls += made.map(\.toolName)
-                    }
-                }
-                let transcriptTokens = try await model.tokenCount(for: session.transcript)
-                let distinct = Set(calls).count
-                lines.append(
-                    "| \(index + 1) | \(cap.map(String.init) ?? "none") | \(tools.count) | \(toolTokens) "
-                        + "| \(calls.count) (\(distinct) distinct) "
-                        + "| \(transcriptTokens) | " + String(format: "%.0f", elapsed) + " | \(outcome) |"
-                )
-              }
-            }
+            lines += try await Self.openerTable(model: model)
             let markdown = lines.joined(separator: "\n")
             print("\n" + markdown + "\n")
             if let path = ProcessInfo.processInfo.environment["ARIA_STRESS_DEVICE_REPORT"] {
@@ -215,6 +144,103 @@
         }
 
         // MARK: Private
+
+        /// One tool set in one shape, measured both ways.
+        private struct ToolShape {
+            let label: String
+            let tools: [any FoundationModels.Tool]
+            let estimate: Int
+        }
+
+        /// Real against heuristic cost of 1–200 tools, in the
+        /// passthrough shape and in Avyra's MCP bridge shape.
+        @available(iOS 26.4, macOS 26.4, *)
+        private static func toolCostTable(model: SystemLanguageModel) async throws -> [String] {
+            let counter = HeuristicTokenCounter()
+            var lines = [
+                "| Tools | Shape | Real tokens | Real per tool | Heuristic | Real ÷ heuristic |",
+                "| --- | --- | --- | --- | --- | --- |",
+            ]
+            let server = StressFixtures.mcpServer(toolCount: 200)
+            for count in [1, 6, 50, 200] {
+                let definitions = server.prefix(count).map(\.definition)
+                let avyraDefinitions = definitions.map(AvyraShapedTool.definition)
+                let shapes = [
+                    ToolShape(
+                        label: "passthrough",
+                        tools: server.prefix(count).map { StressPassthroughTool(tool: $0.anyTool, yieldEvent: { _ in }) },
+                        estimate: definitions.reduce(0) { $0 + counter.count(tool: $1) }
+                    ),
+                    ToolShape(
+                        label: "avyra MCP bridge",
+                        tools: definitions.map(AvyraShapedTool.init),
+                        estimate: avyraDefinitions.reduce(0) { $0 + counter.count(tool: $1) }
+                    ),
+                ]
+                for shape in shapes {
+                    let real = try await model.tokenCount(for: shape.tools)
+                    lines.append(
+                        "| \(count) | \(shape.label) | \(real) | \(real / count) | \(shape.estimate) | "
+                            + String(format: "%.2f", Double(real) / Double(max(1, shape.estimate))) + " |"
+                    )
+                }
+            }
+            return lines
+        }
+
+        /// The first turn of each episode in a fresh session with the
+        /// six tools the assembler picks, uncapped (as the provider
+        /// ran before) and with the reply capped where it now is.
+        @available(iOS 26.4, macOS 26.4, *)
+        private static func openerTable(model: SystemLanguageModel) async throws -> [String] {
+            var lines = [
+                "First turn of each episode, fresh session, the six tools the assembler picks:",
+                "",
+                "| Turn | Reply cap | Tools sent | Tool tokens | Calls in session | Transcript tokens | ms | Outcome |",
+                "| --- | --- | --- | --- | --- | --- | --- | --- |",
+            ]
+            let server = StressFixtures.mcpServer(toolCount: 200)
+            let script = StressFixtures.manyToolsChat(toolCount: 200)
+            let byName = Dictionary(uniqueKeysWithValues: server.map { ($0.definition.name, $0) })
+            let episodes = StressFixtures.manyToolsEpisodes
+            let openers = script.turns.indices.filter { $0 == 0 || episodes[$0] != episodes[$0 - 1] }
+            for index in openers {
+                let turn = script.turns[index]
+                let picked = await LexicalToolSelector().select(from: server.map(\.definition), query: turn.user, limit: 6)
+                let tools: [any FoundationModels.Tool] = picked.compactMap { byName[$0.name] }.map {
+                    StressPassthroughTool(tool: $0.anyTool, yieldEvent: { _ in })
+                }
+                let toolTokens = try await model.tokenCount(for: tools)
+                for cap in [nil, FoundationModelsProvider.defaultMaximumResponseTokens] as [Int?] {
+                    let session = LanguageModelSession(tools: tools, instructions: Self.systemPrompt)
+                    let clock = ContinuousClock()
+                    let started = clock.now
+                    var outcome = "answered"
+                    do {
+                        _ = try await session.respond(
+                            to: turn.user,
+                            options: FoundationModels.GenerationOptions(maximumResponseTokens: cap)
+                        )
+                    } catch {
+                        outcome = String(String(describing: error).prefix(140))
+                    }
+                    let elapsed = Self.milliseconds(clock.now - started)
+                    var calls: [String] = []
+                    for entry in session.transcript {
+                        if case let .toolCalls(made) = entry {
+                            calls += made.map(\.toolName)
+                        }
+                    }
+                    let transcriptTokens = try await model.tokenCount(for: session.transcript)
+                    lines.append(
+                        "| \(index + 1) | \(cap.map(String.init) ?? "none") | \(tools.count) | \(toolTokens) "
+                            + "| \(calls.count) (\(Set(calls).count) distinct) | \(transcriptTokens) | "
+                            + String(format: "%.0f", elapsed) + " | \(outcome) |"
+                    )
+                }
+            }
+            return lines
+        }
 
         /// How a tool's result reaches the model.
         private enum ToolResults: String {
