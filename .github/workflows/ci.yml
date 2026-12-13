@@ -61,6 +61,10 @@ jobs:
   # ------------------------------------------------------------------
   macos:
     name: macOS — Full Build & Test
+    # Disabled for now: GitHub's macOS runners aren't usable for this
+    # repo's CI. Run the matching Fastlane lanes locally instead. Remove
+    # this `if` to turn the job back on.
+    if: false
     runs-on: macos-15
     steps:
       - name: Checkout
@@ -111,6 +115,10 @@ jobs:
   # ------------------------------------------------------------------
   quality:
     name: Quality — SwiftFormat & SwiftLint
+    # Disabled for now: GitHub's macOS runners aren't usable for this
+    # repo's CI. Run the matching Fastlane lanes locally instead. Remove
+    # this `if` to turn the job back on.
+    if: false
     runs-on: macos-15
     steps:
       - name: Checkout
