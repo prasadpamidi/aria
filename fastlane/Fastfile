@@ -170,9 +170,11 @@ platform :ios do
 
     destination = ios_simulator_destination(options[:device])
     only = options[:only] ? " -only-testing:'#{options[:only]}'" : ""
+    # -collect-test-diagnostics never: a failing run otherwise waits
+    # 10 minutes collecting simulator diagnostics before it reports.
     in_root(
       "xcodebuild test -scheme Aria-Package -destination '#{destination}'#{only} " \
-      "-skipPackagePluginValidation -skipMacroValidation"
+      "-skipPackagePluginValidation -skipMacroValidation -collect-test-diagnostics never"
     )
     UI.success("Swift package tests passed on the iOS simulator")
   end
