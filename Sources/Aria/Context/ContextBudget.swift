@@ -154,7 +154,8 @@ public struct ContextAllocation: Sendable, Equatable, Codable {
         selectedToolNames: [String] = [],
         messagesDropped: Int = 0,
         memoriesDropped: Int = 0,
-        toolResultsTruncated: Int = 0
+        toolResultsTruncated: Int = 0,
+        compactedToolNames: [String] = []
     ) {
         self.systemPromptTokens = systemPromptTokens
         self.toolTokens = toolTokens
@@ -167,6 +168,7 @@ public struct ContextAllocation: Sendable, Equatable, Codable {
         self.messagesDropped = messagesDropped
         self.memoriesDropped = memoriesDropped
         self.toolResultsTruncated = toolResultsTruncated
+        self.compactedToolNames = compactedToolNames.isEmpty ? nil : compactedToolNames
     }
 
     // MARK: Public
@@ -208,6 +210,11 @@ public struct ContextAllocation: Sendable, Equatable, Codable {
     /// apart in a trace.
     public let toolResultsTruncated: Int
 
+    /// Tools sent as a `ToolCard` rather than their full definition,
+    /// because the full ones didn't fit the tool share. `nil` when
+    /// none were (and in allocations encoded before cards existed).
+    public let compactedToolNames: [String]?
+
     /// Total input tokens the assembler believes it produced.
     public var totalTokens: Int {
         self.systemPromptTokens + self.toolTokens + self.memoryTokens + self.historyTokens
@@ -219,6 +226,7 @@ public struct ContextAllocation: Sendable, Equatable, Codable {
         self.messagesDropped > 0
             || self.memoriesDropped > 0
             || self.toolResultsTruncated > 0
+            || !(self.compactedToolNames ?? []).isEmpty
             || self.toolsSelected < self.toolsOffered
     }
 }

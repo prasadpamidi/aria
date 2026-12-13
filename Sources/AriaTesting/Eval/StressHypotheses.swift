@@ -23,13 +23,14 @@ public enum StressHypotheses {
     public static func all(_ scale: StressScale) -> [Hypothesis] {
         let chats = StressFixtures.longChats(scale)
         let tools = StressFixtures.manyToolsChats(scale)
+        let verbose = StressFixtures.verboseToolsChats(scale)
         let results = StressFixtures.largeResultChats(scale)
         let deviceShape = StressFixtures.providerToolChats(scale)
         let longTurn = StressFixtures.longTurn(lookups: 8)
         return [
             Self.historyAtScale(chats + deviceShape),
             Self.tokensFlat(chats),
-            Self.fitsWindow(chats + tools + results),
+            Self.fitsWindow(chats + tools + verbose + results),
             Self.toolResultsKeepTheirCall(chats + tools + results + deviceShape + [longTurn]),
             Self.requestsStartAtUserTurn(chats + tools + results + deviceShape + [longTurn]),
             Self.turnKeepsItsResults([longTurn]),
@@ -38,6 +39,7 @@ public enum StressHypotheses {
             Self.rightToolOffered(tools),
             Self.toolCostIndependentOfSurface(tools),
             Self.toolListStable(tools),
+            Self.toolsFitTheirShare(verbose),
             Self.resultBounded(results),
             Self.resultsDontPileUp(results),
             Self.resultSurvivesFollowUp(results),
@@ -430,6 +432,70 @@ extension StressHypotheses {
                         size.second
                     )
                 }
+            )
+        }
+    }
+
+    /// S15: tool definitions never take more than the budget's tool
+    /// share, whatever the server writes, and the tool a turn needs is
+    /// still among them.
+    ///
+    /// On device the first turn of a many-tools chat was refused with
+    /// the window full. Selection capped Avyra at six tools but never
+    /// priced them, and six tools in Avyra's bridge shape cost more
+    /// than the whole share.
+    public static func toolsFitTheirShare(_ scripts: [ConversationScript]) -> Hypothesis {
+        Hypothesis(
+            id: "S15",
+            layer: .context,
+            claim: "Tool definitions stay within their share of the window (40%), however verbose the server, "
+                + "and a turn that names its tool is still offered it.",
+            scripts: scripts
+        ) { traces in
+            let episodes = StressFixtures.manyToolsEpisodes
+            let limit = Self.window.toolTokenLimit
+            var steps = 0
+            var over: [String] = []
+            var peak = 0
+            var needed = 0
+            var missing: [String] = []
+            for trace in traces {
+                for turn in trace.turns {
+                    for step in turn.steps {
+                        steps += 1
+                        peak = max(peak, step.toolDefinitionTokens)
+                        if step.toolDefinitionTokens > limit {
+                            over.append(
+                                "\(trace.script.name) turn \(turn.index + 1): \(step.toolDefinitionTokens) tokens "
+                                    + "for \(step.toolNames.count) tools"
+                            )
+                        }
+                    }
+                    // Openers only: a follow-up that doesn't name its
+                    // service is T1's case, measured by T3.
+                    let opens = turn.index == 0
+                        || (turn.index < episodes.count && episodes[turn.index] != episodes[turn.index - 1])
+                    guard opens else {
+                        continue
+                    }
+                    needed += trace.script.turns[turn.index].expect.toolsOffered.count
+                    for failure in turn.expectationFailures where failure.hasPrefix("tool not offered") {
+                        missing.append("\(trace.script.name) turn \(turn.index + 1): \(failure)")
+                    }
+                }
+            }
+            guard steps > 0 else {
+                return Assessment(.inconclusive)
+            }
+            return Assessment(
+                over.isEmpty && missing.isEmpty ? .holds : .fails,
+                [
+                    Measurement("requests over the tool share", Double(over.count), unit: "of \(steps)"),
+                    Measurement("tool share", Double(limit), unit: "tokens"),
+                    Measurement("peak tool tokens", Double(peak)),
+                    Measurement("named tool offered", Double(needed - missing.count), unit: "of \(needed)"),
+                ],
+                evidence: Array((over.prefix(3) + missing.prefix(3)).map(\.self))
             )
         }
     }
