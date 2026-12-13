@@ -13,10 +13,16 @@ public struct StepMeasurement: Sendable {
     public let toolDefinitionTokens: Int
     /// Tool-result messages in the request, from this turn and earlier.
     public let toolResultTokens: Int
+    /// Text tokens of the biggest single tool result in the request,
+    /// without the message envelope: what a per-result limit bounds.
+    public let largestToolResultTokens: Int
     public let systemTokens: Int
     /// User and assistant messages.
     public let conversationTokens: Int
     public let messageCount: Int
+    /// Text of the newest user message in the request, if any: whether
+    /// the model can still see what it was asked.
+    public let latestUserText: String?
 
     public var totalTokens: Int {
         self.toolDefinitionTokens + self.toolResultTokens + self.systemTokens + self.conversationTokens
@@ -38,21 +44,51 @@ public struct HistoryIntegrity: Sendable {
     public init(expected: [String], persisted: [String]) {
         self.expected = expected
         self.persisted = persisted
-        var remaining = persisted
+        self.wasChecked = true
+        // Counted multisets, so a 3,000-message history compares in
+        // linear time. Same result as matching each expected key to
+        // its first unmatched saved copy: what is left over, in saved
+        // order, is foreign.
+        var saved: [String: Int] = [:]
+        for key in persisted {
+            saved[key, default: 0] += 1
+        }
+        var said: [String: Int] = [:]
         var missing: [String] = []
         for key in expected {
-            if let index = remaining.firstIndex(of: key) {
-                remaining.remove(at: index)
-            } else {
+            said[key, default: 0] += 1
+            if said[key, default: 0] > saved[key, default: 0] {
                 missing.append(key)
             }
         }
+        var matched: [String: Int] = [:]
+        var foreign: [String] = []
+        for key in persisted {
+            matched[key, default: 0] += 1
+            if matched[key, default: 0] > said[key, default: 0] {
+                foreign.append(key)
+            }
+        }
         self.missing = missing
-        self.foreign = remaining
-        self.inOrder = persisted.filter { expected.contains($0) } == expected.filter { persisted.contains($0) }
+        self.foreign = foreign
+        let expectedSet = Set(expected)
+        let persistedSet = Set(persisted)
+        self.inOrder = persisted.filter { expectedSet.contains($0) } == expected.filter { persistedSet.contains($0) }
+    }
+
+    private init(unchecked _: Void) {
+        self.expected = []
+        self.persisted = []
+        self.missing = []
+        self.foreign = []
+        self.inOrder = true
+        self.wasChecked = false
     }
 
     // MARK: Public
+
+    /// Placeholder for a turn whose history was not compared.
+    public static let notChecked = HistoryIntegrity(unchecked: ())
 
     /// Transcript keys, in order, of what was said.
     public let expected: [String]
@@ -63,6 +99,9 @@ public struct HistoryIntegrity: Sendable {
     /// Saved but never said: injected context, duplicates.
     public let foreign: [String]
     public let inOrder: Bool
+    /// `false` for a turn between checkpoints (see
+    /// `ConversationRunOptions`); such a value says nothing.
+    public let wasChecked: Bool
 
     public var isIntact: Bool {
         self.missing.isEmpty && self.foreign.isEmpty && self.inOrder
@@ -100,8 +139,16 @@ public struct TurnTrace: Sendable {
     public let toolsCalled: [String]
     public let steps: [StepMeasurement]
     public let probe: ProbeSnapshot
-    /// Saved history right after this turn.
+    /// Saved history right after this turn, compared with what was
+    /// said; `HistoryIntegrity.notChecked` between checkpoints.
     public let history: HistoryIntegrity
+    /// Messages in saved history right after this turn.
+    public let savedMessageCount: Int
+    /// UTF-8 bytes of text in saved history right after this turn.
+    public let savedBytes: Int
+    /// Wall-clock time of the turn: building the agent and running it,
+    /// with a scripted model, so this is the harness's own overhead.
+    public let duration: Duration
     /// Memory store contents right after this turn.
     public let memories: [String]
     /// Turn expectations that did not hold, one line each.
@@ -133,6 +180,6 @@ public struct ConversationTrace: Sendable {
 
     /// First turn after which saved history stopped matching.
     public var firstHistoryDivergence: Int? {
-        self.turns.first { !$0.history.isIntact }?.index
+        self.turns.first { $0.history.wasChecked && !$0.history.isIntact }?.index
     }
 }

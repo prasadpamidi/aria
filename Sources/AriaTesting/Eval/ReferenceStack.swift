@@ -119,6 +119,9 @@ public enum ReferenceStack {
     /// Prefix of the recalled-memory block, matching Avyra's.
     public static let memoryPrefix = "## What you know about the user (not about yourself)"
 
+    /// About 300 tokens.
+    public static let summaryCharacterLimit = 1200
+
     /// An arm for `HarnessEval`.
     public static func arm(
         _ label: String,
@@ -142,38 +145,72 @@ public enum ReferenceStack {
             store: InMemoryVectorStore(dimensions: embedder.dimensions)
         )
         return ConversationSystem(history: history, memory: memory, memoryNamespace: namespace) { environment in
-            let middleware = Self.middleware(
+            Self.agent(
                 configuration,
-                history: history,
-                memory: memory,
-                namespace: namespace,
-                probe: environment.probe
-            )
-            let assembler: (any ContextAssembler)? =
-                configuration.useAssembler
-                    ? DefaultContextAssembler(
-                        pinnedToolNames: configuration.pinnedToolNames,
-                        unrankedFillLimit: configuration.unrankedFillLimit,
-                        memoryMessagePrefix: Self.memoryPrefix,
-                        onAllocation: { environment.probe.recordAllocation($0) }
-                    )
-                    : nil
-            return Agent(config: AgentConfig(
                 provider: environment.provider,
                 tools: environment.tools,
-                systemPrompt: configuration.systemPrompt,
                 threadId: environment.threadId,
-                middleware: middleware,
-                contextAssembler: assembler,
-                contextBudget: configuration.contextBudget
-            ))
+                history: history,
+                memory: memory,
+                probe: environment.probe
+            )
         }
     }
 
+    /// One turn's agent for any provider, wired exactly as `system`
+    /// wires it for the scripted model.
+    ///
+    /// The on-device stress runner uses this with a real model, so the
+    /// stack it measures for latency, memory and heat is the same one
+    /// the deterministic tier measures for tokens.
+    public static func agent( // swiftlint:disable:this function_parameter_count
+        _ configuration: ReferenceStackConfiguration,
+        provider: any LLMProvider,
+        tools: [AnyTool],
+        threadId: String,
+        history: any ChatHistory,
+        memory: any MemoryStore,
+        probe: ConversationProbe
+    ) -> Agent {
+        let namespace = ["user"]
+        let middleware = Self.middleware(
+            configuration,
+            history: history,
+            memory: memory,
+            namespace: namespace,
+            probe: probe
+        )
+        let assembler: (any ContextAssembler)? =
+            configuration.useAssembler
+                ? DefaultContextAssembler(
+                    pinnedToolNames: configuration.pinnedToolNames,
+                    unrankedFillLimit: configuration.unrankedFillLimit,
+                    memoryMessagePrefix: Self.memoryPrefix,
+                    onAllocation: { probe.recordAllocation($0) }
+                )
+                : nil
+        return Agent(config: AgentConfig(
+            provider: provider,
+            tools: tools,
+            systemPrompt: configuration.systemPrompt,
+            threadId: threadId,
+            middleware: middleware,
+            contextAssembler: assembler,
+            contextBudget: configuration.contextBudget
+        ))
+    }
+
     /// A summary that is deterministic and says what it covered.
+    ///
+    /// Capped at `summaryCharacterLimit`, the way a model summarizer
+    /// is capped by its output budget. Uncapped, a 1,000-turn chat
+    /// would grow a 40 KB "summary" and the stress tier would measure
+    /// the double instead of the harness. The scripted chats stay well
+    /// under the cap, so their numbers are unaffected.
     public static func summarize(_ messages: [Message]) -> String {
         let users = messages.filter { $0.role == .user }.map { String($0.textContent.prefix(40)) }
-        return "Covered \(messages.count) messages. User said: " + users.joined(separator: "; ")
+        let text = "Covered \(messages.count) messages. User said: " + users.joined(separator: "; ")
+        return String(text.prefix(Self.summaryCharacterLimit))
     }
 
     // MARK: Private

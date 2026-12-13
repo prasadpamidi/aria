@@ -47,6 +47,30 @@ public struct ConversationSystem: Sendable {
     public let makeAgent: @Sendable (ConversationTurnEnvironment) async -> Agent
 }
 
+// MARK: - ConversationRunOptions
+
+/// How much the runner records per turn.
+///
+/// The defaults record everything, which is right for the short
+/// scripted chats. A 1,000-turn stress chat cannot afford a full
+/// transcript comparison after every turn (each one holds the whole
+/// history), so it checks history at intervals and always after the
+/// last turn. Lost messages are still caught: a message lost at turn
+/// 10 is still missing at the next checkpoint.
+public struct ConversationRunOptions: Sendable {
+    // MARK: Lifecycle
+
+    public init(historyCheckInterval: Int = 1) {
+        self.historyCheckInterval = max(1, historyCheckInterval)
+    }
+
+    // MARK: Public
+
+    /// Compare saved history with the conversation every this many
+    /// turns, and after the last one.
+    public let historyCheckInterval: Int
+}
+
 // MARK: - ConversationRunner
 
 /// Drives a script through a system and records what happened.
@@ -56,7 +80,8 @@ public enum ConversationRunner {
     public static func run(
         _ script: ConversationScript,
         system: ConversationSystem,
-        tokenCounter: any TokenCounter = HeuristicTokenCounter()
+        tokenCounter: any TokenCounter = HeuristicTokenCounter(),
+        options: ConversationRunOptions = ConversationRunOptions()
     ) async -> ConversationTrace {
         let threadId = "eval-\(script.name)"
         let probe = ConversationProbe()
@@ -75,11 +100,18 @@ public enum ConversationRunner {
                 tools: tools,
                 probe: probe
             )
+            let started = ContinuousClock.now
             let agent = await system.makeAgent(environment)
             let outcome = await Self.stream(agent, user: turn.user)
+            let duration = ContinuousClock.now - started
             expected.append(contentsOf: Self.expectedKeys(for: turn, index: index))
 
             let persisted = await (try? system.history.messages(threadId: threadId)) ?? []
+            let isCheckpoint = (index + 1).isMultiple(of: options.historyCheckInterval) || index == script.turns
+                .count - 1
+            let integrity = isCheckpoint
+                ? HistoryIntegrity(expected: expected, persisted: persisted.map(HistoryIntegrity.key))
+                : HistoryIntegrity.notChecked
             let memories = await Self.memories(in: system)
             let snapshot = probe.drain()
             let steps = provider.invocations.map { Self.measure($0, counter: tokenCounter) }
@@ -92,7 +124,10 @@ public enum ConversationRunner {
                 toolsCalled: outcome.toolsCalled,
                 steps: steps,
                 probe: snapshot,
-                history: HistoryIntegrity(expected: expected, persisted: persisted.map(HistoryIntegrity.key)),
+                history: integrity,
+                savedMessageCount: persisted.count,
+                savedBytes: persisted.reduce(0) { $0 + $1.textContent.utf8.count },
+                duration: duration,
                 memories: memories,
                 expectationFailures: failures,
                 expectationCount: Self.count(turn.expect)
@@ -193,12 +228,15 @@ public enum ConversationRunner {
         counter: any TokenCounter
     ) -> StepMeasurement {
         var toolResults = 0
+        var largestToolResult = 0
         var system = 0
         var conversation = 0
         for message in invocation.messages {
             let cost = counter.count(message: message)
             switch message.role {
-            case .tool: toolResults += cost
+            case .tool:
+                toolResults += cost
+                largestToolResult = max(largestToolResult, counter.count(text: message.textContent))
             case .system: system += cost
             case .user, .assistant: conversation += cost
             }
@@ -207,9 +245,11 @@ public enum ConversationRunner {
             toolNames: invocation.tools.map(\.name),
             toolDefinitionTokens: invocation.tools.reduce(0) { $0 + counter.count(tool: $1) },
             toolResultTokens: toolResults,
+            largestToolResultTokens: largestToolResult,
             systemTokens: system,
             conversationTokens: conversation,
-            messageCount: invocation.messages.count
+            messageCount: invocation.messages.count,
+            latestUserText: invocation.messages.last { $0.role == .user }?.textContent
         )
     }
 

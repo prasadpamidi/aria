@@ -155,15 +155,23 @@ public struct HypothesisResult: Sendable {
 public struct HarnessEval: Sendable {
     // MARK: Lifecycle
 
-    public init(hypotheses: [Hypothesis]) {
+    public init(hypotheses: [Hypothesis], options: ConversationRunOptions = ConversationRunOptions()) {
         self.hypotheses = hypotheses
+        self.options = options
     }
 
     // MARK: Public
 
     public let hypotheses: [Hypothesis]
+    public let options: ConversationRunOptions
 
-    public func run(arms: [HarnessArm]) async -> HarnessEvalReport {
+    /// - Parameter onTrace: Called once per script run with the arm's
+    ///   label and the trace, for reports that need more than verdicts
+    ///   (the stress tier's token curves).
+    public func run(
+        arms: [HarnessArm],
+        onTrace: (@Sendable (String, ConversationTrace) -> Void)? = nil
+    ) async -> HarnessEvalReport {
         var results: [HypothesisResult] = []
         for arm in arms {
             var traces: [String: ConversationTrace] = [:]
@@ -175,7 +183,8 @@ public struct HarnessEval: Sendable {
                         continue
                     }
                     let system = await arm.makeSystem(script)
-                    let trace = await ConversationRunner.run(script, system: system)
+                    let trace = await ConversationRunner.run(script, system: system, options: self.options)
+                    onTrace?(arm.label, trace)
                     traces[script.name] = trace
                     selected.append(trace)
                 }

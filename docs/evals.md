@@ -170,9 +170,109 @@ before it becomes a fix.
 `Tests/AriaTests/Eval/KnownIssueRegressionTests.swift` pins confirmed bugs as
 Swift Testing `withKnownIssue` tests. They pass while the bug exists and fail
 the moment it is fixed, which is the signal to delete the wrapper and keep the
-test as a regression guard. Open today: R1d, R2. The R1 and F1 tests are now
+test as a regression guard. Open today: R1d, R2, and from the stress tier S9 and S9b
+(`StressKnownIssueTests.swift`). The R1 and F1 tests are now
 unwrapped guards; F1 adds two: a multi-step tool turn extracts exactly once,
 and extraction reads the turn's message after a window trims it.
+
+## Stress tier: does it hold at scale?
+
+The scripted chats above stay under twenty turns, a dozen tools and 2 KB
+results. The stress tier asks the same kind of question at the sizes a real
+assistant reaches: hundreds of turns, an MCP server with a hundred tools,
+tool results of hundreds of kilobytes. Its conversations are generated from a
+size, so one scenario can be run at 200 and at 1,000 turns and the two
+compared.
+
+| Piece | Role |
+| --- | --- |
+| `StressFixtures` | Generators. `longChat(turns:)` plants a name, a city and an allergy on turns 2–4, moves the city at 40% and 75% of the chat, and asks "Where do I live?", "What am I allergic to?" or "What's my name?" every tenth, with ordinary chat and a weather call every 25 turns in between. `mcpServer(toolCount:)` is a simulated aggregator MCP server: 20 services in confusable pairs (`hub__github_search_issues` beside `hub__jira_search_issues`) with the same ten verbs, so names and descriptions overlap the way they do on a real server. `manyToolsChat` runs five task episodes against it, each opened by a turn that names the service and continued by follow-ups that don't. `largeResults(kilobytes:results:)` returns JSON rows and log text of the given size, each followed by a question about it. |
+| `StressScale` | Sizes. `quick` (200 turns; 50 and 200 tools; 50 and 500 KB) runs in the Linux suite in about two seconds. `full` (200, 500 and 1,000 turns; 50, 100 and 200 tools; 50, 200 and 500 KB, six results each) is the heavy tier, about 15 seconds on Linux. |
+| `StressHypotheses` | The claims below. Every request is judged against `StressHypotheses.window`, the 4,096-token budget Avyra gives the on-device model, even on arms that enforce no budget, so the control shows what an unbounded harness would send a phone. |
+| `StressEval` / `StressReport` | Run the catalog on the usual arms and add a scale profile per script: tokens per request by tenth of the chat, peak request, tool definition cost, tools offered, saved messages and KB, lost messages, harness milliseconds per turn, errors, and the process's peak memory. |
+| `ConversationRunOptions` | Lets a 1,000-turn chat compare its saved history every 50 or 100 turns (and after the last) instead of after every turn. `HistoryIntegrity` now compares in linear time. |
+| `StressDeviceTests` | The same scenarios against the real on-device model (FoundationModels) through the same reference stack: latency per turn by tenth, p95, first-token time, whether answers name the latest city or an old one, whether the right tool was called, thermal states seen, peak memory. Mac only. |
+
+### Stress baseline (2026-12-13, main 2183980 with the F1 fix)
+
+Same arms as the main baseline. The quick and full tiers give identical
+verdicts, so none of these depend on size within the ranges tested.
+
+| Id | Layer | Claim | control | avyra-today | avyra+fixes |
+| --- | --- | --- | --- | --- | --- |
+| S1 | history | Every message of a 200–1,000-turn chat is saved exactly once, in order. | holds | holds | holds |
+| S2 | cost | Tokens per request stay flat as a chat grows: the last tenth of turns costs ≤ 1.25× the second tenth. | fails | holds | holds |
+| S3 | context | Every request fits a 4,096-token on-device window, at any chat length, tool count or result size. | fails | holds | holds |
+| S4 | recall | Hundreds of turns after a fact changes, asking about it recalls the latest value and not the old ones. | inconclusive | fails | fails |
+| S5 | recall | Facts stated in the first turns are still recalled hundreds of turns later. | inconclusive | holds | holds |
+| T3 | tools | With 50–200 tools whose names overlap, the tool a turn needs is offered. | holds | fails | fails |
+| T4 | cost | Tool definitions cost the same per request with 200 tools as with 50 (≤ 1.1×). | fails | holds | holds |
+| T5 | tools | Within one task, the offered tool list stays stable from turn to turn (mean overlap ≥ 0.5). | holds | fails | fails |
+| S6 | context | A 50–500 KB tool result reaches the model cut to its share of the window (≤ 25% of 4,096 tokens). | fails | holds | holds |
+| S7 | cost | Old large results don't pile up: the request after the last result carries ≤ 1.25× the result tokens of the one after the first. | fails | inconclusive | inconclusive |
+| S9 | context | The question right after a large result can still see that result (cut down, not dropped). | holds | fails | fails |
+| S9b | context | The model answering from a large result still sees the question that asked for it. | holds | fails | fails |
+| S8 | history | Saved history grows with the conversation, not the payload: a large result adds ≤ 8 KB to it. | fails | fails | fails |
+
+Full-tier numbers for avyra-today:
+
+- **Long chats hold.** 3,536 messages over the 200, 500 and 1,000-turn chats,
+  none lost (S1). Tokens per request level off at about 480 by the second
+  tenth and stay there to turn 1,000 (S2); the control grows linearly to
+  33,912. No request exceeds the window (S3).
+- **Memory holds early facts but not changes.** The allergy and name, stated
+  on turns 2–4, are recalled on all 15 probes up to turn 1,000 (S5). The
+  latest city is recalled on all 12 location probes, but Dublin comes back
+  with it on 9 of them (S4): F2 at scale, since the move is stored beside the
+  old city rather than replacing it.
+- **Tool cost is bounded; tool choice is not stable.** Definitions cost about
+  620 tokens per request at 50, 100 and 200 tools (T4), against 5,504 to
+  22,135 for the control (up to 739% of the window). Every turn that names its
+  service is offered the right tool, even among 200 overlapping names, but 6
+  of 24 follow-ups are not (T3, the T1 bug at scale), and the offered list
+  changes almost completely from one turn of a task to the next (mean overlap
+  0.02, T5), which defeats any prompt or KV-cache reuse of the tool block.
+- **Large results are cut to size, then lost.** The assembler bounds each
+  result to its 749-token share (S6). But `HistoryWindowMiddleware` counts the
+  raw result (13,000 to 130,000 tokens) against its 4,000-token cap and drops
+  it whole: the next turn's question about it sees no result at all, 18 of 18
+  times (S9), and even the step that answers from the result has lost the
+  user's question, 18 of 18 (S9b). S7 is inconclusive because nothing carries
+  over to pile up. Saved history grows by the full payload, 2.7 MB after six
+  500 KB results (S8): expected until the roadmap's result digests exist.
+
+`StressKnownIssueTests` pins S9 and S9b as known issues and pins their cause:
+without the token window, the assembler alone keeps the result, cut to size.
+
+### Open hypotheses from the stress tier
+
+- **S10** (measured, no verdict): the harness's own time per turn grows with
+  chat length, 1.0 ms to 4.5 ms per turn from the first to the last tenth of a
+  1,000-turn chat with a scripted model, because history is loaded whole every
+  turn. Wall time is too noisy for a Linux verdict; the device lane measures it
+  with a real model and a real store.
+- **T6** (not probed): the simulated server is a list of `ToolDefinition`s.
+  The real MCP client path (WorkflowKit's `MCPClient` to `AnyTool`) is
+  Apple-only and not exercised; schemas from real servers are larger than
+  these.
+- **S11** (not probed): results that are large in tokens but small in bytes
+  (dense JSON numbers, CJK text) may be bounded differently by a real
+  tokenizer than by `HeuristicTokenCounter`.
+
+### Running the stress tier
+
+```bash
+bundle exec fastlane harness_evals                                  # quick tier, with the rest of the eval
+ARIA_STRESS_REPORT=/tmp/stress.md bundle exec fastlane harness_evals  # also writes its report
+bundle exec fastlane harness_stress                                 # Mac: full tier, then the on-device model
+bundle exec fastlane harness_stress device:false                    # Mac: full tier only
+ARIA_STRESS_DEVICE_TURNS=1000 ARIA_STRESS_DEVICE_REPORT=/tmp/device.md bundle exec fastlane harness_stress
+```
+
+The device runs take minutes (a 200-turn chat is 200 real model calls) and
+have not been run yet: the first `harness_stress` on a Mac produces the
+device baseline. They have also not been compiled on macOS yet; the
+deterministic tier was verified on Linux (swift 6.2).
 
 ## Running
 
@@ -203,5 +303,10 @@ ARIA_EVAL_REPORT=/tmp/report.md bundle exec fastlane harness_evals  # also write
 - Token counts use `HeuristicTokenCounter`, good for growth and share, not for
   exact model limits.
 - Device hypotheses (thermal, memory pressure, backgrounding, real latency)
-  need an on-device runner. M5 (hidden model calls per turn) is the one
-  device cost that can be measured from call counts alone.
+  need an on-device runner: `StressDeviceTests` measures latency, heat and
+  memory for the stress scenarios on a Mac; backgrounding and memory pressure
+  on a phone are still unmeasured. M5 (hidden model calls per turn) is the
+  one device cost that can be measured from call counts alone.
+- The stress summarizer double is capped at 1,200 characters, as a model's
+  output budget caps a real one; uncapped it would grow to 40 KB over 1,000
+  turns and the tier would measure the double.
