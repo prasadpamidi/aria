@@ -101,16 +101,22 @@ public struct ConversationTurn: Sendable {
     ///     acknowledgement that quotes the user, so history checks can
     ///     tell turns apart.
     ///   - expect: Checks to run after the turn.
+    ///   - modelFails: The model errors where it would have replied,
+    ///     after making `calls`: an on-device model killed for memory,
+    ///     a dropped connection. What the user said, and any step that
+    ///     finished, should still be saved.
     public init(
         _ user: String,
         calls: [ScriptedToolCall] = [],
         reply: String? = nil,
-        expect: TurnExpectation = TurnExpectation()
+        expect: TurnExpectation = TurnExpectation(),
+        modelFails: Bool = false
     ) {
         self.user = user
         self.calls = calls
         self.reply = reply ?? "Noted: \(user)"
         self.expect = expect
+        self.modelFails = modelFails
     }
 
     // MARK: Public
@@ -119,6 +125,7 @@ public struct ConversationTurn: Sendable {
     public let calls: [ScriptedToolCall]
     public let reply: String
     public let expect: TurnExpectation
+    public let modelFails: Bool
 }
 
 // MARK: - ConversationScript
@@ -136,11 +143,13 @@ public struct ConversationScript: Sendable {
         name: String,
         note: String = "",
         tools: [ScriptedTool] = [],
+        seedMemories: [String] = [],
         turns: [ConversationTurn]
     ) {
         self.name = name
         self.note = note
         self.tools = tools
+        self.seedMemories = seedMemories
         self.turns = turns
     }
 
@@ -149,5 +158,8 @@ public struct ConversationScript: Sendable {
     public let name: String
     public let note: String
     public let tools: [ScriptedTool]
+    /// Memories stored before the first turn, so recall can be
+    /// exercised without depending on extraction (F1) working.
+    public let seedMemories: [String]
     public let turns: [ConversationTurn]
 }

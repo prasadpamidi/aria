@@ -8,13 +8,14 @@ import Testing
 /// Focused reproductions of bugs the harness eval found, run through
 /// the real `Agent` loop rather than by calling a middleware directly.
 ///
-/// Each is wrapped in `withKnownIssue`, so CI stays green while the bug
-/// exists and turns red the moment it is fixed: Swift Testing fails a
-/// known-issue block that records no issue. When that happens, delete
-/// the wrapper and keep the test as a regression guard.
+/// Each open bug is wrapped in `withKnownIssue`, so CI stays green
+/// while the bug exists and turns red the moment it is fixed: Swift
+/// Testing fails a known-issue block that records no issue. When that
+/// happens, delete the wrapper and keep the test as a regression guard,
+/// as the R1 tests now are.
 @Suite("Known issues: middleware composition")
 struct KnownIssueRegressionTests {
-    // MARK: R1 — history persistence
+    // MARK: R1 — history persistence (fixed; kept as regression guards)
 
     @Test("R1: saved history keeps every turn once the window trims the prompt")
     func historySurvivesWindow() async throws {
@@ -24,9 +25,7 @@ struct KnownIssueRegressionTests {
             [HistoryMiddleware(history: history), HistoryWindowMiddleware(maxTurns: 6)]
         }
         let saved = try await history.messages(threadId: Self.thread).map(\.textContent)
-        withKnownIssue("R1: HistoryMiddleware saves by index; the window shifts indices") {
-            #expect(saved == Self.transcript(turns))
-        }
+        #expect(saved == Self.transcript(turns))
     }
 
     @Test("R1: saved history keeps every turn once summarization kicks in")
@@ -40,9 +39,7 @@ struct KnownIssueRegressionTests {
             ]
         }
         let saved = try await history.messages(threadId: Self.thread).map(\.textContent)
-        withKnownIssue("R1: summarization shrinks the list below the saved count, so later turns are not saved") {
-            #expect(saved == Self.transcript(turns))
-        }
+        #expect(saved == Self.transcript(turns))
     }
 
     @Test("R1: recalled memories are not saved into chat history")
@@ -59,9 +56,27 @@ struct KnownIssueRegressionTests {
                 RAGMiddleware(memoryStore: memory, namespace: ["user"], instructionPrefix: "## Memories"),
             ]
         }
-        let roles = try await history.messages(threadId: Self.thread).map(\.role)
-        withKnownIssue("R1: RAG inserts its block after the saved count, so it is saved as conversation") {
-            #expect(!roles.contains(.system))
+        let saved = try await history.messages(threadId: Self.thread)
+        #expect(!saved.map(\.role).contains(.system))
+        #expect(saved.map(\.textContent) == Self.transcript(["plan a vegetarian dinner"]))
+    }
+
+    // MARK: R1d — errored turns
+
+    @Test("R1d: a turn whose model errors before replying still saves the user's message")
+    func erroredTurnKeepsUserMessage() async throws {
+        let history = InMemoryChatHistory()
+        let agent = Agent(config: AgentConfig(
+            provider: MockLLMProvider(scenes: []),
+            threadId: Self.thread,
+            middleware: [HistoryMiddleware(history: history)]
+        ))
+        do {
+            for try await _ in agent.stream(.message(.user("I want to visit Lisbon in May"))) { }
+        } catch {}
+        let saved = try await history.messages(threadId: Self.thread).map(\.textContent)
+        withKnownIssue("R1d: the input is saved by the first afterStep, which never runs when the first step throws") {
+            #expect(saved == ["I want to visit Lisbon in May"])
         }
     }
 
@@ -113,17 +128,6 @@ struct KnownIssueRegressionTests {
         let history = InMemoryChatHistory()
         let turns = (1...8).map { "message \($0)" }
         try await Self.run(turns) { [HistoryMiddleware(history: history)] }
-        let saved = try await history.messages(threadId: Self.thread).map(\.textContent)
-        #expect(saved == Self.transcript(turns))
-    }
-
-    @Test("Control: the candidate run-scoped history fixes the window case")
-    func candidateHistorySurvivesWindow() async throws {
-        let history = InMemoryChatHistory()
-        let turns = (1...8).map { "message \($0)" }
-        try await Self.run(turns) {
-            [RunScopedHistoryMiddleware(history: history), HistoryWindowMiddleware(maxTurns: 6)]
-        }
         let saved = try await history.messages(threadId: Self.thread).map(\.textContent)
         #expect(saved == Self.transcript(turns))
     }

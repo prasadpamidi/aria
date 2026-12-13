@@ -63,6 +63,7 @@ public enum ConversationRunner {
         let tools = script.tools.map(\.anyTool)
         var expected: [String] = []
         var turns: [TurnTrace] = []
+        await Self.seed(script.seedMemories, into: system)
 
         for (index, turn) in script.turns.enumerated() {
             let provider = MockLLMProvider(scenes: Self.scenes(for: turn, index: index))
@@ -122,13 +123,24 @@ public enum ConversationRunner {
                 arguments: call.arguments
             )
         }
-        scenes.append(.text(turn.reply))
+        if !turn.modelFails {
+            scenes.append(.text(turn.reply))
+        }
         return scenes
+    }
+
+    private static func seed(_ memories: [String], into system: ConversationSystem) async {
+        guard let store = system.memory else {
+            return
+        }
+        for content in memories {
+            _ = try? await store.remember(MemoryItem(content: content), namespace: system.memoryNamespace)
+        }
     }
 
     /// What a correct history holds after this turn: the user message,
     /// one assistant call plus its result per scripted call, then the
-    /// reply.
+    /// reply, unless the model failed before giving one.
     private static func expectedKeys(for turn: ConversationTurn, index: Int) -> [String] {
         var keys = [HistoryIntegrity.key(.user(turn.user))]
         for (offset, call) in turn.calls.enumerated() {
@@ -139,7 +151,9 @@ public enum ConversationRunner {
             )))
             keys.append(HistoryIntegrity.key(.tool(callId: id, text: "")))
         }
-        keys.append(HistoryIntegrity.key(.assistant(turn.reply)))
+        if !turn.modelFails {
+            keys.append(HistoryIntegrity.key(.assistant(turn.reply)))
+        }
         return keys
     }
 

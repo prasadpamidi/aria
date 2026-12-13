@@ -26,7 +26,12 @@ extraction is a small pattern matcher.
 Candidate fixes are switched on per arm through
 `ReferenceStackConfiguration.candidates`, so a fix can be measured against
 today's behaviour before it is moved into `Sources/Aria`. The current
-candidates are in `CandidateMiddleware.swift`.
+candidates are in `CandidateMiddleware.swift`; a candidate is deleted once its
+fix lands in Aria (R1's run-scoped history went that way).
+
+Scripts can seed memories before the first turn (`seedMemories`) so recall is
+exercised even when extraction is broken, and a turn can end in a model error
+(`modelFails`) to measure what survives a failed turn.
 
 ## Hypotheses today
 
@@ -36,6 +41,7 @@ candidates are in `CandidateMiddleware.swift`.
 | --- | --- | --- |
 | R1 | history | Every message of a long chat is saved exactly once, in order. |
 | R1b | history | Injected context (recalled memories, summaries) is never saved as conversation. |
+| R1d | history | A turn that ends in an error still saves what the user said and every step that finished. |
 | R2 | loop | A call to a tool that doesn't exist is reported to the model, not fatal to the turn. |
 | F1 | memory | Automatic fact extraction runs once per user turn. |
 | F1b | memory | Facts the user states are proposed for memory on that turn. |
@@ -51,15 +57,17 @@ candidates are in `CandidateMiddleware.swift`.
 Ids match the harness roadmap (R = reliability, F = facts/memory,
 T = tools, M = mobile, A = assembly).
 
-## Baseline (2026-12-13, main 57832e0)
+## Baseline (2026-12-13, after the R1 fix on top of main dbbda4d)
 
 Arms: `control` is history only, `avyra-today` is `.avyraDefaults`,
-`avyra+fixes` adds both candidate fixes and a RAG minimum score of 0.3.
+`avyra+fixes` adds the remaining candidate fix (run-end extraction, F1) and a
+RAG minimum score of 0.3.
 
 | Id | Layer | Claim | control | avyra-today | avyra+fixes |
 | --- | --- | --- | --- | --- | --- |
-| R1 | history | Every message of a long chat is saved exactly once, in order. | holds | fails | holds |
+| R1 | history | Every message of a long chat is saved exactly once, in order. | holds | holds | holds |
 | R1b | history | Injected context (recalled memories, summaries) is never saved as conversation. | inconclusive | holds | holds |
+| R1d | history | A turn that ends in an error still saves what the user said and every step that finished. | fails | fails | fails |
 | R2 | loop | A call to a tool that doesn't exist is reported to the model, not fatal to the turn. | fails | fails | fails |
 | F1 | memory | Automatic fact extraction runs once per user turn. | fails | fails | holds |
 | F1b | memory | Facts the user states are proposed for memory on that turn. | fails | fails | holds |
@@ -72,18 +80,65 @@ Arms: `control` is history only, `avyra-today` is `.avyraDefaults`,
 | M5 | cost | A turn makes at most one hidden model call (summary, extraction, validation). | holds | holds | fails |
 | R6 | cost | History summaries are extended and reused, not recomputed on most turns. | inconclusive | fails | fails |
 
-Reading it: R1 and F1 are confirmed bugs, and the candidate fixes close them.
-T2 only "holds" for avyra-today because the window drops tool results along
-with history. Fixing F1 surfaces the next problems: the move is stored next to
-the old city (F2), so the stale city wins recall (F3b), and turns now make up
-to three hidden model calls (M5).
+Reading it: R1 is fixed in Aria (`HistoryMiddleware` now saves by identity,
+not by position), so history holds on every arm. F1 is the next confirmed bug,
+and its candidate still closes it. T2 only "holds" for the Avyra arms because
+the window drops tool results along with history. Fixing F1 surfaces the next
+problems: the move is stored next to the old city (F2), so the stale city wins
+recall (F3b), and turns make up to three hidden model calls (M5). R1d is new:
+a turn whose model fails before its first step finishes loses the user's
+message.
+
+### What changed since the previous baseline (main 57832e0)
+
+- **R1** avyra-today: fails → holds (76 messages lost → 0). The fix moved
+  into Aria, so avyra+fixes holds without a candidate.
+- **R1b** was sharpened. It used to hold on avyra-today only because broken
+  extraction left memory empty, so nothing was ever recalled. It now runs a
+  `recall-chat` script with seeded memories and also looks for injected text
+  inside saved messages. Against the old `HistoryMiddleware` it fails (a
+  recalled-memory block saved as conversation); with the fix it holds.
+- **R1d** is new and fails on every arm: see open hypotheses below.
+- Every other row is unchanged, with the same measurements.
+
+## History persistence matrix
+
+`Tests/AriaTests/Eval/HistoryPersistenceMatrixTests.swift` runs R1 across all
+18 combinations of summarization (off, 8/4, 2/0), window (off, 16, 1) and
+recall (off, on with seeded memories) over three scripts, and requires saved
+history to equal the conversation exactly. The tight settings trim the turn's
+own input out of the prompt before the first step. Against the old
+`HistoryMiddleware`, 17 of the 18 cells fail; only the cell with nothing
+reshaping the list passed.
+
+## Open hypotheses
+
+Ideas the R1 fix exposed that are not fixed yet. Each should become a probe
+before it becomes a fix.
+
+- **R1d** (probed, fails): the turn's input is saved by the first
+  `afterStep`. If the model errors before any step finishes (an on-device
+  model killed for memory, a dropped connection), the user's message is lost.
+  A fix would save the input in `beforeRun`; the open question is whether
+  providers accept the two user messages in a row that the next turn would
+  then send.
+- **R1e** (not probed): two sends on the same thread at once. The per-run
+  ledger is keyed by thread, so the second run's `beforeRun` replaces the
+  first's. Avyra serializes sends today, so this needs a script that overlaps
+  two turns.
+- **R1f** (not probed): a middleware that rewrites an earlier message in
+  place (the roadmap's tool result digests would) must not make
+  `HistoryMiddleware` save it again. History stops at the newest message it
+  already knows, so rewrites behind that point are safe; a rewrite of the
+  newest messages is not, and needs a probe before digests land.
 
 ## Known issues
 
 `Tests/AriaTests/Eval/KnownIssueRegressionTests.swift` pins confirmed bugs as
 Swift Testing `withKnownIssue` tests. They pass while the bug exists and fail
 the moment it is fixed, which is the signal to delete the wrapper and keep the
-test as a regression guard.
+test as a regression guard. Open today: R1d, F1, R2. The R1 tests are now
+unwrapped guards.
 
 ## Running
 
@@ -103,6 +158,9 @@ ARIA_EVAL_REPORT=/tmp/report.md bundle exec fastlane harness_evals  # also write
    the claim, and an `assess` that returns `inconclusive` when the arm cannot
    exercise the claim (for example no memory store).
 3. To compare a fix, add a `CandidateFix` and an arm that turns it on.
+4. When a fix lands in `Sources/Aria`, delete its candidate, unwrap its
+   known-issue test, re-run the eval, and replace the baseline table here with
+   a note on what moved.
 
 ## Limits
 

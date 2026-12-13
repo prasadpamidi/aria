@@ -81,6 +81,13 @@ struct HarnessEvalTests {
         }
         #expect(report.results.count == HarnessHypotheses.all.count * Self.arms.count)
         #expect(report.result("R1", arm: "control")?.assessment.verdict == .holds)
+        // R1 is fixed in Aria: every arm, not just control, must keep
+        // history intact and keep injected context out of it (control
+        // injects nothing, so R1b is inconclusive there).
+        for arm in Self.arms.map(\.label) {
+            #expect(report.result("R1", arm: arm)?.assessment.verdict == .holds, "R1 on \(arm)")
+            #expect(report.result("R1b", arm: arm)?.assessment.verdict != .fails, "R1b on \(arm)")
+        }
     }
 
     // MARK: Internal
@@ -89,7 +96,7 @@ struct HarnessEvalTests {
         ReferenceStack.arm("control", .bare),
         ReferenceStack.arm("avyra-today", .avyraDefaults),
         ReferenceStack.arm("avyra+fixes", ReferenceStackConfiguration.avyraDefaults.with {
-            $0.candidates = [.runScopedHistory, .runEndExtraction]
+            $0.candidates = [.runEndExtraction]
             $0.ragMinimumScore = 0.3
         }),
     ]

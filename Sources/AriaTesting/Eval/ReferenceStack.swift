@@ -50,8 +50,6 @@ public struct ReferenceStackConfiguration: Sendable {
     /// Proposed fixes to swap in for the shipped middleware; see
     /// `CandidateMiddleware.swift`.
     public enum CandidateFix: String, Sendable, Hashable {
-        /// `RunScopedHistoryMiddleware` instead of `HistoryMiddleware`.
-        case runScopedHistory
         /// `RunEndFactExtractionMiddleware` instead of
         /// `FactExtractionMiddleware`.
         case runEndExtraction
@@ -190,11 +188,7 @@ public enum ReferenceStack {
     ) -> [any AgentMiddleware] {
         var middleware: [any AgentMiddleware] = []
         if configuration.historyEnabled {
-            if configuration.candidates.contains(.runScopedHistory) {
-                middleware.append(RunScopedHistoryMiddleware(history: history))
-            } else {
-                middleware.append(HistoryMiddleware(history: history))
-            }
+            middleware.append(HistoryMiddleware(history: history))
         }
         if let summarization = configuration.summarization {
             middleware.append(HistorySummarizationMiddleware(
