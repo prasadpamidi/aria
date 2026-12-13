@@ -221,6 +221,52 @@ public enum StressFixtures {
         )
     }
 
+    /// The same server as `mcpServer`, written the way real MCP servers
+    /// and Avyra's bridge write tools (S15).
+    ///
+    /// Each description is a paragraph rather than a line, every
+    /// argument carries its own sentence, list verbs take paging and
+    /// sorting arguments, and the description is wrapped the way
+    /// Avyra's `MCPServerToolKitBuilder` wraps it for FoundationModels:
+    /// a `[MCP · hub]` header, the server's text, the input schema
+    /// pasted as JSON, and a line on what to send. Names, the tool each
+    /// turn needs and the results are unchanged, so the only thing that
+    /// differs from `manyToolsChat` is what a definition costs.
+    public static func verboseServer(toolCount count: Int) -> [ScriptedTool] {
+        self.mcpServer(toolCount: count).map { tool in
+            let plain = tool.definition
+            let object = Self.services.first { plain.name.hasPrefix("hub__\($0.name)_") }?.object ?? "item"
+            let plural = Self.verbs.first { plain.name.contains("_\($0.name)_") }?.plural ?? false
+            let schema = Self.verboseSchema(object: object, plural: plural)
+            let json = (try? JSONEncoder().encode(schema)).flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
+            let prose = plain.description + " Results include each \(object)'s id, title, state, author, "
+                + "timestamps and a link, so a follow-up call can act on one directly. The connection must be "
+                + "authorized for the workspace; when it is not, the call fails with an authorization error "
+                + "rather than returning nothing."
+            let description = [
+                "[MCP · hub] \(plain.name)",
+                prose,
+                "Input schema:\n\(json)",
+                ToolArgumentDecoder.payloadGuidance(for: schema),
+            ].joined(separator: "\n\n")
+            return ScriptedTool(
+                ToolDefinition(name: plain.name, description: description, inputSchema: schema),
+                output: ["text": .string("ok from \(plain.name)")]
+            )
+        }
+    }
+
+    /// `manyToolsChat` against `verboseServer`.
+    public static func verboseToolsChat(toolCount count: Int) -> ConversationScript {
+        let plain = Self.manyToolsChat(toolCount: count)
+        return ConversationScript(
+            name: "stress-verbose-tools-\(count)",
+            note: "\(count) tools written like real MCP servers (paragraph descriptions, schema pasted in).",
+            tools: Self.verboseServer(toolCount: count),
+            turns: plain.turns
+        )
+    }
+
     // MARK: Large results
 
     /// Tools that return about `kilobytes` KB: one JSON export, one
@@ -330,6 +376,10 @@ public enum StressFixtures {
 
     public static func manyToolsChats(_ scale: StressScale) -> [ConversationScript] {
         scale.toolCounts.map { Self.manyToolsChat(toolCount: $0) }
+    }
+
+    public static func verboseToolsChats(_ scale: StressScale) -> [ConversationScript] {
+        scale.toolCounts.map { Self.verboseToolsChat(toolCount: $0) }
     }
 
     public static func largeResultChats(_ scale: StressScale) -> [ConversationScript] {
@@ -448,6 +498,46 @@ public enum StressFixtures {
     ]
 
     private static let weatherCities = ["Lisbon", "Porto", "Kyoto", "Oslo"]
+
+    /// The input schema of a `verboseServer` tool.
+    private static func verboseSchema(object: String, plural: Bool) -> JSONSchema {
+        var properties: [String: JSONSchema] = [
+            "query": .string(
+                description: "Free-text query, or the \(object)'s id or URL. Quoted phrases match "
+                    + "exactly; prefix a word with a minus sign to exclude it."
+            ),
+            "workspace": .string(
+                description: "Workspace, organization or account to act in. Defaults to the "
+                    + "one the connection was authorized for."
+            ),
+        ]
+        if plural {
+            properties["limit"] = .integer(
+                description: "Maximum number of results to return, from 1 to 100. "
+                    + "Defaults to 20."
+            )
+            properties["page"] = .integer(description: "Page of results to return, starting at 1.")
+            properties["state"] = .string(
+                description: "Only return items in this state.",
+                enumValues: ["open", "closed", "all"]
+            )
+            properties["sort"] = .string(
+                description: "Field to sort by.",
+                enumValues: ["created", "updated", "relevance"]
+            )
+            properties["assignee"] = .string(
+                description: "Only return items assigned to this person, by "
+                    + "username or email. Use \"me\" for the signed-in user."
+            )
+        } else {
+            properties["fields"] = .object(
+                properties: ["title": .string(description: "New title"), "body": .string(description: "New body")],
+                required: [],
+                description: "Fields to set. Only the fields given are changed."
+            )
+        }
+        return .object(properties: properties, required: ["query"])
+    }
 
     /// The `count`th recall probe: location, allergy, name in turn.
     private static func probe(_ count: Int, city: String, left: [String]) -> ConversationTurn {

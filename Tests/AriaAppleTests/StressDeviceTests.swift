@@ -110,7 +110,137 @@
             try Self.publish(runs)
         }
 
+        /// S15: what do tool definitions really cost FoundationModels,
+        /// and what fills the window on a many-tools turn?
+        ///
+        /// Three measurements with the real tokenizer
+        /// (`SystemLanguageModel.tokenCount(for:)`, iOS / macOS 26.4):
+        /// the cost of 1, 6, 50 and 200 tools in the passthrough shape
+        /// the device runner uses and in Avyra's MCP bridge shape
+        /// (schema pasted into the description, a guided
+        /// `argumentsJSON` argument), against Aria's heuristic; then
+        /// the first turn of each episode in a fresh session with the
+        /// six tools the assembler would pick, reporting what the
+        /// session's transcript holds when it ends or fails.
+        func testToolCostOnDevice() async throws {
+            guard #available(iOS 26.4, macOS 26.4, *) else {
+                throw XCTSkip("tokenCount(for:) needs iOS / macOS 26.4")
+            }
+            let model = SystemLanguageModel.default
+            let counter = HeuristicTokenCounter()
+            var lines = ["## Tool cost on device (S15)", "", "Context size: \(model.contextSize) tokens.", ""]
+            let instructions = try await model.tokenCount(for: Instructions(Self.systemPrompt))
+            lines.append("System prompt: \(instructions) tokens (heuristic \(counter.count(text: Self.systemPrompt))).")
+            lines.append("")
+            lines += try await Self.toolCostTable(model: model)
+            lines.append("")
+            lines += try await Self.openerTable(model: model)
+            let markdown = lines.joined(separator: "\n")
+            print("\n" + markdown + "\n")
+            if let path = ProcessInfo.processInfo.environment["ARIA_STRESS_DEVICE_REPORT"] {
+                let existing = (try? String(contentsOfFile: path, encoding: .utf8)).map { $0 + "\n\n" } ?? ""
+                try (existing + markdown).write(toFile: path, atomically: true, encoding: .utf8)
+            }
+        }
+
         // MARK: Private
+
+        /// One tool set in one shape, measured both ways.
+        private struct ToolShape {
+            let label: String
+            let tools: [any FoundationModels.Tool]
+            let estimate: Int
+        }
+
+        /// Real against heuristic cost of 1–200 tools, in the
+        /// passthrough shape and in Avyra's MCP bridge shape.
+        @available(iOS 26.4, macOS 26.4, *)
+        private static func toolCostTable(model: SystemLanguageModel) async throws -> [String] {
+            let counter = HeuristicTokenCounter()
+            var lines = [
+                "| Tools | Shape | Real tokens | Real per tool | Heuristic | Real ÷ heuristic |",
+                "| --- | --- | --- | --- | --- | --- |",
+            ]
+            let server = StressFixtures.mcpServer(toolCount: 200)
+            for count in [1, 6, 50, 200] {
+                let definitions = server.prefix(count).map(\.definition)
+                let avyraDefinitions = definitions.map(AvyraShapedTool.definition)
+                let shapes = [
+                    ToolShape(
+                        label: "passthrough",
+                        tools: server.prefix(count).map { StressPassthroughTool(tool: $0.anyTool, yieldEvent: { _ in }) },
+                        estimate: definitions.reduce(0) { $0 + counter.count(tool: $1) }
+                    ),
+                    ToolShape(
+                        label: "avyra MCP bridge",
+                        tools: definitions.map(AvyraShapedTool.init),
+                        estimate: avyraDefinitions.reduce(0) { $0 + counter.count(tool: $1) }
+                    ),
+                ]
+                for shape in shapes {
+                    let real = try await model.tokenCount(for: shape.tools)
+                    lines.append(
+                        "| \(count) | \(shape.label) | \(real) | \(real / count) | \(shape.estimate) | "
+                            + String(format: "%.2f", Double(real) / Double(max(1, shape.estimate))) + " |"
+                    )
+                }
+            }
+            return lines
+        }
+
+        /// The first turn of each episode in a fresh session with the
+        /// six tools the assembler picks, uncapped (as the provider
+        /// ran before) and with the reply capped where it now is.
+        @available(iOS 26.4, macOS 26.4, *)
+        private static func openerTable(model: SystemLanguageModel) async throws -> [String] {
+            var lines = [
+                "First turn of each episode, fresh session, the six tools the assembler picks:",
+                "",
+                "| Turn | Reply cap | Tools sent | Tool tokens | Calls in session | Transcript tokens | ms | Outcome |",
+                "| --- | --- | --- | --- | --- | --- | --- | --- |",
+            ]
+            let server = StressFixtures.mcpServer(toolCount: 200)
+            let script = StressFixtures.manyToolsChat(toolCount: 200)
+            let byName = Dictionary(uniqueKeysWithValues: server.map { ($0.definition.name, $0) })
+            let episodes = StressFixtures.manyToolsEpisodes
+            let openers = script.turns.indices.filter { $0 == 0 || episodes[$0] != episodes[$0 - 1] }
+            for index in openers {
+                let turn = script.turns[index]
+                let picked = await LexicalToolSelector().select(from: server.map(\.definition), query: turn.user, limit: 6)
+                let tools: [any FoundationModels.Tool] = picked.compactMap { byName[$0.name] }.map {
+                    StressPassthroughTool(tool: $0.anyTool, yieldEvent: { _ in })
+                }
+                let toolTokens = try await model.tokenCount(for: tools)
+                for cap in [nil, FoundationModelsProvider.defaultMaximumResponseTokens] as [Int?] {
+                    let session = LanguageModelSession(tools: tools, instructions: Self.systemPrompt)
+                    let clock = ContinuousClock()
+                    let started = clock.now
+                    var outcome = "answered"
+                    do {
+                        _ = try await session.respond(
+                            to: turn.user,
+                            options: FoundationModels.GenerationOptions(maximumResponseTokens: cap)
+                        )
+                    } catch {
+                        outcome = String(String(describing: error).prefix(140))
+                    }
+                    let elapsed = Self.milliseconds(clock.now - started)
+                    var calls: [String] = []
+                    for entry in session.transcript {
+                        if case let .toolCalls(made) = entry {
+                            calls += made.map(\.toolName)
+                        }
+                    }
+                    let transcriptTokens = try await model.tokenCount(for: session.transcript)
+                    lines.append(
+                        "| \(index + 1) | \(cap.map(String.init) ?? "none") | \(tools.count) | \(toolTokens) "
+                            + "| \(calls.count) (\(Set(calls).count) distinct) | \(transcriptTokens) | "
+                            + String(format: "%.0f", elapsed) + " | \(outcome) |"
+                    )
+                }
+            }
+            return lines
+        }
 
         /// How a tool's result reaches the model.
         private enum ToolResults: String {
@@ -390,6 +520,55 @@
                 return "{}"
             }
             return text
+        }
+    }
+
+    // MARK: - AvyraShapedTool
+
+    /// A tool in the shape Avyra's `MCPToolFMBridge` gives
+    /// FoundationModels (avyra 8f41248): one guided `argumentsJSON`
+    /// argument, and a description carrying a server header, the
+    /// server's description, the input schema as JSON and a line on
+    /// what to send. Never called; it exists to be measured.
+    @available(iOS 26.0, macOS 26.0, *)
+    private struct AvyraShapedTool: FoundationModels.Tool {
+        // MARK: Lifecycle
+
+        init(_ definition: ToolDefinition) {
+            self.name = definition.name
+            self.description = Self.definition(definition).description
+        }
+
+        // MARK: Internal
+
+        @Generable
+        struct Arguments: Codable {
+            @Guide(
+                description: "Arguments encoded as a JSON object matching the input schema in this tool's description. Send {} when the tool takes no arguments. Example: {\"city\": \"Tokyo\"}."
+            )
+            var argumentsJSON: String
+        }
+
+        typealias Output = String
+
+        let name: String
+        let description: String
+
+        /// The definition Avyra registers beside the bridge: the same
+        /// long description, plus the real input schema.
+        static func definition(_ definition: ToolDefinition) -> ToolDefinition {
+            let schema = (try? JSONEncoder().encode(definition.inputSchema)).flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
+            let description = [
+                "[MCP · hub] \(definition.name)",
+                definition.description,
+                "Input schema:\n\(schema)",
+                ToolArgumentDecoder.payloadGuidance(for: definition.inputSchema),
+            ].joined(separator: "\n\n")
+            return ToolDefinition(name: definition.name, description: description, inputSchema: definition.inputSchema)
+        }
+
+        func call(arguments _: Arguments) async throws -> String {
+            "{}"
         }
     }
 

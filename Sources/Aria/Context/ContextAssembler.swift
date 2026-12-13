@@ -163,7 +163,8 @@ public struct DefaultContextAssembler: ContextAssembler {
             selectedToolNames: selectedTools.map(\.name),
             messagesDropped: history.dropped,
             memoriesDropped: 0,
-            toolResultsTruncated: truncated
+            toolResultsTruncated: truncated,
+            compactedToolNames: Self.compactedNames(selectedTools, from: tools)
         )
         self.onAllocation?(allocation)
 
@@ -270,6 +271,12 @@ public struct DefaultContextAssembler: ContextAssembler {
         return names
     }
 
+    /// Tools whose definition the assembler swapped for a card.
+    private static func compactedNames(_ selected: [AnyTool], from offered: [AnyTool]) -> [String] {
+        let original = Dictionary(offered.map { ($0.name, $0.definition) }, uniquingKeysWith: { first, _ in first })
+        return selected.filter { original[$0.name] != $0.definition }.map(\.name)
+    }
+
     /// Latest user text, used as the ranking query.
     private static func latestUserText(in messages: [Message]) -> String {
         messages.last { $0.role == .user }?.textContent ?? ""
@@ -337,7 +344,60 @@ public struct DefaultContextAssembler: ContextAssembler {
             .reduce(0) { $0 + self.tokenCounter.count(message: $1) }
     }
 
+    /// Selection, then fitted to the tool share.
     private func selectTools(
+        from tools: [AnyTool],
+        state: AgentState,
+        budget: ContextBudget
+    ) async -> [AnyTool] {
+        let selected = await self.rankTools(from: tools, state: state, budget: budget)
+        let required = self.pinnedToolNames.union(Self.invokedToolNames(in: state.messages))
+        return self.fitToolShare(selected, required: required, ceiling: budget.toolTokenLimit)
+    }
+
+    /// Keep the tools within `ceiling` tokens (S15).
+    ///
+    /// Selection caps how many tools go, never what they cost, so six
+    /// tools with paragraph descriptions and pasted schemas went out
+    /// whole however far past the share they ran. Two steps, each
+    /// lowest-ranked tool first so the likeliest tool keeps its full
+    /// text longest:
+    ///
+    /// 1. Swap the definition for its `ToolCard`, when that is
+    ///    cheaper. The tool is still offered and still callable.
+    /// 2. Drop the tool. Required tools (pinned, or already called
+    ///    this turn) are never dropped; a card is the most they lose.
+    ///
+    /// Before this, the only ceiling check was the early return for a
+    /// surface that fit whole, and the unranked fill.
+    private func fitToolShare(
+        _ selected: [AnyTool],
+        required: Set<String>,
+        ceiling: Int
+    ) -> [AnyTool] {
+        let cost = { (tool: AnyTool) in self.tokenCounter.count(tool: tool.definition) }
+        var tools = selected
+        var spent = tools.reduce(0) { $0 + cost($1) }
+        guard spent > ceiling else {
+            return tools
+        }
+        for index in tools.indices.reversed() where spent > ceiling {
+            let card = ToolCard.compact(tools[index].definition)
+            let saving = cost(tools[index]) - self.tokenCounter.count(tool: card)
+            guard saving > 0 else {
+                continue
+            }
+            tools[index] = AnyTool(definition: card, invoke: tools[index].invoke)
+            spent -= saving
+        }
+        while spent > ceiling, let index = tools.lastIndex(where: { !required.contains($0.name) }) {
+            spent -= cost(tools[index])
+            tools.remove(at: index)
+        }
+        return tools
+    }
+
+    private func rankTools(
         from tools: [AnyTool],
         state: AgentState,
         budget: ContextBudget

@@ -248,17 +248,22 @@ compared.
 
 | Piece | Role |
 | --- | --- |
-| `StressFixtures` | Generators. `longChat(turns:)` plants a name, a city and an allergy on turns 2–4, moves the city at 40% and 75% of the chat, and asks "Where do I live?", "What am I allergic to?" or "What's my name?" every tenth, with ordinary chat and a weather call every 25 turns in between. `mcpServer(toolCount:)` is a simulated aggregator MCP server: 20 services in confusable pairs (`hub__github_search_issues` beside `hub__jira_search_issues`) with the same ten verbs, so names and descriptions overlap the way they do on a real server. `manyToolsChat` runs five task episodes against it, each opened by a turn that names the service and continued by follow-ups that don't. `largeResults(kilobytes:results:)` returns JSON rows and log text of the given size, each followed by a question about it. |
+| `StressFixtures` | Generators. `longChat(turns:)` plants a name, a city and an allergy on turns 2–4, moves the city at 40% and 75% of the chat, and asks "Where do I live?", "What am I allergic to?" or "What's my name?" every tenth, with ordinary chat and a weather call every 25 turns in between. `mcpServer(toolCount:)` is a simulated aggregator MCP server: 20 services in confusable pairs (`hub__github_search_issues` beside `hub__jira_search_issues`) with the same ten verbs, so names and descriptions overlap the way they do on a real server. `manyToolsChat` runs five task episodes against it, each opened by a turn that names the service and continued by follow-ups that don't. `verboseServer(toolCount:)` / `verboseToolsChat` are the same server and episodes written the way real MCP servers and Avyra's bridge write tools: paragraph descriptions, a sentence per argument, paging and sorting arguments, and the schema pasted into the description as JSON (S15). `largeResults(kilobytes:results:)` returns JSON rows and log text of the given size, each followed by a question about it. |
 | `StressScale` | Sizes. `quick` (200 turns; 50 and 200 tools; 50 and 500 KB) runs in the Linux suite in about two seconds. `full` (200, 500 and 1,000 turns; 50, 100 and 200 tools; 50, 200 and 500 KB, six results each) is the heavy tier, about 15 seconds on Linux. |
 | `StressHypotheses` | The claims below. Every request is judged against `StressHypotheses.window`, the 4,096-token budget Avyra gives the on-device model, even on arms that enforce no budget, so the control shows what an unbounded harness would send a phone. |
 | `StressEval` / `StressReport` | Run the catalog on the usual arms and add a scale profile per script: tokens per request by tenth of the chat, peak request, tool definition cost, tools offered, saved messages and KB, lost messages, harness milliseconds per turn, errors, and the process's peak memory. |
 | `ConversationRunOptions` | Lets a 1,000-turn chat compare its saved history every 50 or 100 turns (and after the last) instead of after every turn. `HistoryIntegrity` now compares in linear time. |
 | `StressDeviceTests` | The same scenarios against the real on-device model (FoundationModels) through the same reference stack: latency per turn by tenth, p95, first-token time, whether answers name the latest city or an old one, whether the right tool was called, thermal states seen, peak memory. Mac only. |
 
-### Stress baseline (2026-12-13, after tool result digests)
+### Stress baseline (2026-12-13, after tool cards and the reply cap, S15)
 
 Same arms as the main baseline. The quick and full tiers give identical
 verdicts, so none of these depend on size within the ranges tested.
+The S15 change adds the verbose-server chats. Before it, they failed S15 and
+S3 on both Avyra arms: six selected tools cost 4,021 tokens against a
+1,198-token tool share, and 78 of 1,978 requests went over the window
+(peak 4,187). Now both hold, and no other verdict moved in the eval, the
+quick tier or the full tier.
 The S12 fix turned S12, S12b and S9b from fails to holds on both Avyra arms;
 S12c is new. Tool result digests (`ToolResultPolicy`) then turned S7, S8
 and S9 from fails or inconclusive to holds on both Avyra arms and moved
@@ -270,6 +275,7 @@ digest from, and is unchanged by design.
 | S1 | history | Every message of a 200–1,000-turn chat is saved exactly once, in order. | holds | holds | holds |
 | S2 | cost | Tokens per request stay flat as a chat grows: the last tenth of turns costs ≤ 1.25× the second tenth. | fails | holds | holds |
 | S3 | context | Every request fits a 4,096-token on-device window, at any chat length, tool count or result size. | fails | holds | holds |
+| S15 | context | Tool definitions stay within their share of the window (40%), however verbose the server, and a turn that names its tool is still offered it. | fails | holds | holds |
 | S12 | context | Every tool result in a request arrives with the call that produced it. | holds | holds | holds |
 | S12b | context | Every request's conversation starts at a user message. | holds | holds | holds |
 | S12c | context | The step that answers a turn still sees every result that turn fetched. | holds | fails | fails |
@@ -302,6 +308,19 @@ Full-tier numbers for avyra-today:
   of 24 follow-ups are not (T3, the T1 bug at scale), and the offered list
   changes almost completely from one turn of a task to the next (mean overlap
   0.02, T5), which defeats any prompt or KV-cache reuse of the tool block.
+- **Verbose servers fit now (S15, fixed).** Selection capped Avyra at six
+  tools but never priced them. Written the way MCP servers and Avyra's
+  bridge write them, six tools cost 4,021 tokens against the 1,198-token
+  tool share, every request of the verbose chats went over it, and 78 of
+  1,978 requests went over the whole window. Now `DefaultContextAssembler`
+  fits the selection to the share. It first swaps definitions for a
+  `ToolCard`, lowest-ranked first: the name, one sentence, and one
+  `Arguments:` line, with the schema's prose removed. Then it drops the
+  lowest-ranked tools, never a pinned one or one already called this turn.
+  The peak is 1,187 tokens, and all 15 turns that name their tool are still
+  offered it. `ContextAllocation.compactedToolNames` says which tools went as
+  cards, and `FoundationModelsProvider` gives its session the card's
+  description, so the saving reaches the device with no Avyra change.
 - **Large results are digested, kept, and readable (S6–S9, fixed).** Before,
   the assembler bounded each result to its 749-token share (S6), but
   `HistoryWindowMiddleware` counted the raw result (13,000 to 130,000
@@ -432,6 +451,34 @@ turns each.
   errors, and the many-tools chats fail only on turn 1 of the 200-tool chat
   (S15).
 
+### On device after tool cards and the reply cap (Mac, 2026-12-13, S15)
+
+`harness_stress` on the S15 branch: macOS and iOS simulator package tests
+pass with the usual three known issues (R2b, R1d, S12c), the full
+deterministic tier passes, and all six device tests pass. Main was run for
+the many-tools and large-results device tests as the before.
+
+| Script | Results | Errors before | Errors after |
+| --- | --- | --- | --- |
+| 50 KB | digest | 7 (turns 2–7, 4,121–4,414 tokens) | 1 (turn 2, 4,408) |
+| 50 KB | digest + reader | 1 (turn 1, S15b) | 1 (turn 1, 4,153) |
+| 500 KB | digest | 0 | 0 |
+| 500 KB | digest + reader | 0 | 1 (turn 1, S15b) |
+| 50 / 500 KB | whole | 8 / 8 | 8 / 8 |
+| 50 tools | | 0 | 0 |
+| 200 tools | | 1 (turn 1, S15b) | 1 (turn 1, S15b) |
+
+- **Capped replies keep history small.** Most of the 50 KB digest errors
+  were history the model's own long answers had grown. With replies capped
+  at 768 tokens, 6 of the 7 go away.
+- **S15b is untouched.** Turn 1 of the 200-tool chat still runs away for
+  about 90 s and fails, with or without the cap. The 200-tool chat called
+  the right tool on 6 of 13 turns, against 7 before. The 50-tool chat
+  called it on 7 of 13 both times.
+- The rest match PR 58's run. The 200-turn chat had 0 errors at 2.4 s per
+  turn (p95 3.7 s, recall 5 of 9, old city 2 of 9). All four isolation
+  stacks ran 30 turns with no errors, and the long turn had 0 errors.
+
 ### Open hypotheses from the stress tier
 
 - **S16** (guard, holds): a digest's reference reads back the whole result
@@ -454,10 +501,39 @@ turns each.
   history stops resolving after a relaunch; the reader says so and the
   model can call the tool again. A persistent store would keep them.
 
-- **S15** (device, measured once, fails): the first turn of a many-tools
-  chat overflows FoundationModels' window on tool definitions alone. Aria's
-  heuristic counter says they fit, so its estimate of a schema's cost is
-  lower than the real tokenizer's (the same gap as S13b).
+- **S15** (fixed in the deterministic tier; the device overflow it was
+  named for is a different bug, S15b): the theory was that the first turn
+  of a many-tools chat overflowed FoundationModels' window on tool
+  definitions alone. `testToolCostOnDevice` measured the definitions with
+  the real tokenizer (`SystemLanguageModel.tokenCount(for:)`, macOS 26.4+).
+  The six tools sent cost 638 tokens, and the whole start of the turn cost
+  about 680. Definitions do fill the window when a server writes them
+  verbosely, so the share fit above stays. It just wasn't what failed on
+  the Mac.
+- **S15b** (device, open): sometimes a turn with tools fails after 70–90 s
+  with "Content contains 4,097–4,100 tokens". It makes no tool call, and its
+  session transcript holds only about 680 tokens. It struck one opener per
+  probe run, a different one each time (Outlook, then GitHub), turn 1 of the
+  200-tool chat in every run, and turn 1 of a digest + reader run. Capping
+  the reply at 768 tokens
+  (`FoundationModels.GenerationOptions.maximumResponseTokens`, now the
+  provider's default) didn't stop it. So the tokens aren't the reply text.
+  Most likely the model is generating a tool call's `argumentsJSON` string
+  that never closes, which the transcript doesn't record. The next probe:
+  bound the argument string (a `.pattern` guide on its length) and see
+  whether the overflow stops.
+- **S15c** (device, measured): Aria's heuristic is off in both directions.
+  On FoundationModels a single tool costs 2.0× the estimate (1.65× in
+  Avyra's bridge shape), six tools about 1.0×, and 200 tools 0.69× (0.94×).
+  The 46-token estimate for the system prompt measured 85. There is a fixed
+  per-request overhead the heuristic doesn't model, and the per-tool cost
+  is overestimated. A counter calibrated with `tokenCount(for:)`, or the
+  provider measuring the exact cost before it opens a session, would do
+  better.
+- **S15d** (not probed): do cards cost accuracy? On device, the model has
+  so far only been given full definitions. A run of `verboseToolsChat` on
+  device would show whether carded tools are still called with the right
+  arguments.
 
 - **S13** (device, fixed in Aria, confirmed on the Mac): a tool that
   FoundationModels calls itself handed its whole result to the model.
