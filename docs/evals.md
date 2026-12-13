@@ -312,7 +312,8 @@ Full-tier numbers for avyra-today:
   a header with the tool, size and JSON shape, the start of the result, and
   a footer naming the saved copy. The largest result sent is 562 tokens
   (S6), every follow-up sees its result (S9, 0 of 18 blind), one large
-  result adds 2 KB to saved history and six add 7 KB in all (S8), and the
+  result adds at most 2 KB to saved history, 14 KB over the whole full tier
+  against 2,711 KB before (S8), and the
   request after the last result carries the same result tokens as the one
   after the first (S7, 1.0×). The whole result stays in a
   `ToolResultStore`, and `read_tool_result` pages or searches it (S16).
