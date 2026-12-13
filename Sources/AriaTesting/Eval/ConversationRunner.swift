@@ -47,6 +47,30 @@ public struct ConversationSystem: Sendable {
     public let makeAgent: @Sendable (ConversationTurnEnvironment) async -> Agent
 }
 
+// MARK: - ConversationRunOptions
+
+/// How much the runner records per turn.
+///
+/// The defaults record everything, which is right for the short
+/// scripted chats. A 1,000-turn stress chat cannot afford a full
+/// transcript comparison after every turn (each one holds the whole
+/// history), so it checks history at intervals and always after the
+/// last turn. Lost messages are still caught: a message lost at turn
+/// 10 is still missing at the next checkpoint.
+public struct ConversationRunOptions: Sendable {
+    // MARK: Lifecycle
+
+    public init(historyCheckInterval: Int = 1) {
+        self.historyCheckInterval = max(1, historyCheckInterval)
+    }
+
+    // MARK: Public
+
+    /// Compare saved history with the conversation every this many
+    /// turns, and after the last one.
+    public let historyCheckInterval: Int
+}
+
 // MARK: - ConversationRunner
 
 /// Drives a script through a system and records what happened.
@@ -56,7 +80,8 @@ public enum ConversationRunner {
     public static func run(
         _ script: ConversationScript,
         system: ConversationSystem,
-        tokenCounter: any TokenCounter = HeuristicTokenCounter()
+        tokenCounter: any TokenCounter = HeuristicTokenCounter(),
+        options: ConversationRunOptions = ConversationRunOptions()
     ) async -> ConversationTrace {
         let threadId = "eval-\(script.name)"
         let probe = ConversationProbe()
@@ -66,7 +91,7 @@ public enum ConversationRunner {
         await Self.seed(script.seedMemories, into: system)
 
         for (index, turn) in script.turns.enumerated() {
-            let provider = MockLLMProvider(scenes: Self.scenes(for: turn, index: index))
+            let provider = MockLLMProvider(scenes: Self.scenes(for: turn, index: index, in: script))
             let environment = ConversationTurnEnvironment(
                 script: script,
                 turnIndex: index,
@@ -75,11 +100,18 @@ public enum ConversationRunner {
                 tools: tools,
                 probe: probe
             )
+            let started = ContinuousClock.now
             let agent = await system.makeAgent(environment)
             let outcome = await Self.stream(agent, user: turn.user)
-            expected.append(contentsOf: Self.expectedKeys(for: turn, index: index))
+            let duration = ContinuousClock.now - started
+            expected.append(contentsOf: Self.expectedKeys(for: turn, index: index, in: script))
 
             let persisted = await (try? system.history.messages(threadId: threadId)) ?? []
+            let isCheckpoint = (index + 1).isMultiple(of: options.historyCheckInterval) || index == script.turns
+                .count - 1
+            let integrity = isCheckpoint
+                ? HistoryIntegrity(expected: expected, persisted: persisted.map(HistoryIntegrity.key))
+                : HistoryIntegrity.notChecked
             let memories = await Self.memories(in: system)
             let snapshot = probe.drain()
             let steps = provider.invocations.map { Self.measure($0, counter: tokenCounter) }
@@ -92,7 +124,10 @@ public enum ConversationRunner {
                 toolsCalled: outcome.toolsCalled,
                 steps: steps,
                 probe: snapshot,
-                history: HistoryIntegrity(expected: expected, persisted: persisted.map(HistoryIntegrity.key)),
+                history: integrity,
+                savedMessageCount: persisted.count,
+                savedBytes: persisted.reduce(0) { $0 + $1.textContent.utf8.count },
+                duration: duration,
                 memories: memories,
                 expectationFailures: failures,
                 expectationCount: Self.count(turn.expect)
@@ -107,6 +142,19 @@ public enum ConversationRunner {
         "t\(turn)c\(call)"
     }
 
+    /// Tool results whose call id no earlier assistant message carries.
+    static func orphanedToolResults(in messages: [Message]) -> Int {
+        var calls: Set<String> = []
+        var orphans = 0
+        for message in messages {
+            calls.formUnion(message.toolCalls.map(\.id))
+            if message.role == .tool, !calls.contains(message.toolCallId ?? "") {
+                orphans += 1
+            }
+        }
+        return orphans
+    }
+
     // MARK: Private
 
     private struct StreamOutcome {
@@ -115,7 +163,14 @@ public enum ConversationRunner {
         let toolsCalled: [String]
     }
 
-    private static func scenes(for turn: ConversationTurn, index: Int) -> [MockLLMProvider.Scene] {
+    private static func scenes(
+        for turn: ConversationTurn,
+        index: Int,
+        in script: ConversationScript
+    ) -> [MockLLMProvider.Scene] {
+        if script.providerRunsTools {
+            return [self.providerRunScene(for: turn, index: index, in: script)]
+        }
         var scenes = turn.calls.enumerated().map { offset, call in
             MockLLMProvider.Scene.toolCall(
                 id: Self.callId(turn: index, call: offset),
@@ -127,6 +182,29 @@ public enum ConversationRunner {
             scenes.append(.text(turn.reply))
         }
         return scenes
+    }
+
+    /// One model call that reports every call as already executed,
+    /// then replies: how FoundationModels surfaces tools it ran itself.
+    private static func providerRunScene(
+        for turn: ConversationTurn,
+        index: Int,
+        in script: ConversationScript
+    ) -> MockLLMProvider.Scene {
+        var events: [ProviderEvent] = [.messageStart(messageId: "t\(index)")]
+        for (offset, call) in turn.calls.enumerated() {
+            let output = script.tools.first { $0.definition.name == call.name }?.output ?? .object([:])
+            events.append(.toolCallExecuted(
+                call: ToolCall(id: Self.callId(turn: index, call: offset), name: call.name, arguments: call.arguments),
+                result: ToolExecutionResult(output: output, isError: false, duration: .zero)
+            ))
+        }
+        if turn.modelFails {
+            return MockLLMProvider.Scene(events)
+        }
+        events.append(.textDelta(turn.reply))
+        events.append(.messageStop(.endTurn))
+        return MockLLMProvider.Scene(events)
     }
 
     private static func seed(_ memories: [String], into system: ConversationSystem) async {
@@ -141,8 +219,20 @@ public enum ConversationRunner {
     /// What a correct history holds after this turn: the user message,
     /// one assistant call plus its result per scripted call, then the
     /// reply, unless the model failed before giving one.
-    private static func expectedKeys(for turn: ConversationTurn, index: Int) -> [String] {
+    private static func expectedKeys(
+        for turn: ConversationTurn,
+        index: Int,
+        in script: ConversationScript
+    ) -> [String] {
         var keys = [HistoryIntegrity.key(.user(turn.user))]
+        if script.providerRunsTools, !turn.modelFails {
+            let calls = turn.calls.enumerated().map { offset, call in
+                ToolCall(id: Self.callId(turn: index, call: offset), name: call.name, arguments: call.arguments)
+            }
+            keys.append(HistoryIntegrity.key(.assistant(turn.reply, toolCalls: calls)))
+            keys.append(contentsOf: calls.map { HistoryIntegrity.key(.tool(callId: $0.id, text: "")) })
+            return keys
+        }
         for (offset, call) in turn.calls.enumerated() {
             let id = Self.callId(turn: index, call: offset)
             keys.append(HistoryIntegrity.key(.assistant(
@@ -193,12 +283,15 @@ public enum ConversationRunner {
         counter: any TokenCounter
     ) -> StepMeasurement {
         var toolResults = 0
+        var largestToolResult = 0
         var system = 0
         var conversation = 0
         for message in invocation.messages {
             let cost = counter.count(message: message)
             switch message.role {
-            case .tool: toolResults += cost
+            case .tool:
+                toolResults += cost
+                largestToolResult = max(largestToolResult, counter.count(text: message.textContent))
             case .system: system += cost
             case .user, .assistant: conversation += cost
             }
@@ -207,9 +300,13 @@ public enum ConversationRunner {
             toolNames: invocation.tools.map(\.name),
             toolDefinitionTokens: invocation.tools.reduce(0) { $0 + counter.count(tool: $1) },
             toolResultTokens: toolResults,
+            largestToolResultTokens: largestToolResult,
             systemTokens: system,
             conversationTokens: conversation,
             messageCount: invocation.messages.count,
+            latestUserText: invocation.messages.last { $0.role == .user }?.textContent,
+            firstConversationRole: invocation.messages.first { $0.role != .system }?.role,
+            orphanedToolResults: Self.orphanedToolResults(in: invocation.messages),
             lastToolResult: invocation.messages.last { $0.role == .tool }?.textContent,
             requestText: invocation.messages.map(\.textContent).joined(separator: "\n")
         )

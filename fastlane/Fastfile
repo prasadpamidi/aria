@@ -14,6 +14,8 @@
 #   bundle exec fastlane package_tests       # swift test (all targets)
 #   bundle exec fastlane core_tests          # swift test --filter AriaTests (Linux-safe)
 #   bundle exec fastlane cli_demo            # swift run AriaCLI
+#   bundle exec fastlane harness_evals       # harness eval + quick stress tier (Linux-safe)
+#   bundle exec fastlane harness_stress      # heavy stress tier + on-device model (Mac only)
 #   bundle exec fastlane lint                # SwiftLint
 #   bundle exec fastlane lint fix:true       # SwiftLint --fix
 #   bundle exec fastlane format              # SwiftFormat (in place)
@@ -138,10 +140,44 @@ platform :ios do
     UI.success("Core tests passed")
   end
 
-  desc "Run the harness eval and known-issue tests (Linux-safe). Set ARIA_EVAL_REPORT to save the report"
+  desc "Run the harness eval, its quick stress tier and the known-issue tests (Linux-safe)."
+  desc "Set ARIA_EVAL_REPORT / ARIA_STRESS_REPORT to save the reports"
   lane :harness_evals do
-    in_root("swift test --filter 'HarnessEvalTests|KnownIssueRegressionTests|HistoryPersistenceMatrixTests'")
+    in_root(
+      "swift test --filter " \
+      "'HarnessEvalTests|KnownIssueRegressionTests|HistoryPersistenceMatrixTests|StressEvalTests|StressKnownIssueTests'"
+    )
     UI.success("Harness evals ran")
+  end
+
+  desc "Heavy stress tier on a Mac: 200-1,000-turn chats, 50-200 tools, 50-500 KB results,"
+  desc "then the same scenarios against the on-device model (latency, memory, heat)."
+  desc "Options:"
+  desc "  device:false  - Skip the on-device model runs (deterministic heavy tier only)"
+  desc "Reports: ARIA_STRESS_REPORT (deterministic), ARIA_STRESS_DEVICE_REPORT (on device)."
+  desc "ARIA_STRESS_DEVICE_TURNS sets the on-device long chat's length (default 200)"
+  lane :harness_stress do |options|
+    UI.user_error!("harness_stress needs a Mac (the on-device model and the heavy tier run there)") unless FastlaneCore::Helper.mac?
+
+    in_root("ARIA_STRESS_SCALE=full swift test --filter 'StressEvalTests|StressKnownIssueTests'")
+    UI.success("Heavy stress tier ran")
+    next if options[:device] == false
+
+    # xcodebuild only forwards TEST_RUNNER_-prefixed variables to the
+    # test process, with the prefix stripped.
+    forwarded = %w[ARIA_STRESS_DEVICE_REPORT ARIA_STRESS_DEVICE_TURNS]
+      .select { |name| ENV[name] }
+      .map { |name| "TEST_RUNNER_#{name}='#{ENV[name]}'" }
+    in_root(
+      [
+        "TEST_RUNNER_ARIA_RUN_STRESS_DEVICE=1",
+        *forwarded,
+        "xcodebuild test -scheme Aria-Package -destination 'platform=macOS,arch=arm64'",
+        "-only-testing:AriaAppleTests/StressDeviceTests",
+        "-skipPackagePluginValidation -skipMacroValidation"
+      ].join(" ")
+    )
+    UI.success("On-device stress runs finished")
   end
 
   desc "Run the CLI demo (`swift run AriaCLI`)"

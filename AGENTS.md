@@ -57,7 +57,8 @@ CI, and vice versa. Do not invoke `swift build`, `swift test`, or
 bundle exec fastlane package_build       # build all targets
 bundle exec fastlane package_tests       # run all tests
 bundle exec fastlane core_tests          # core tests only (Linux-safe)
-bundle exec fastlane harness_evals       # harness eval report + known-issue tests (Linux-safe)
+bundle exec fastlane harness_evals       # harness eval report, quick stress tier + known-issue tests (Linux-safe)
+bundle exec fastlane harness_stress      # heavy stress tier + on-device model runs (Mac only)
 bundle exec fastlane cli_demo            # run the CLI demo
 
 # App — Avyra (iOS, depends on Aria)

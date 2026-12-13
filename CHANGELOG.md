@@ -22,6 +22,16 @@ and Aria adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Harness eval: F1c hypothesis (a proposed fact carries its own turn's
   words), a `facts-in-tool-turns` script, and a sharper F3b that fails when a
   stale fact is recalled beside the current one.
+- Harness eval stress tier: generated 200–1,000-turn chats with planted and
+  changed facts, a simulated 50–200-tool MCP server with overlapping names,
+  and 50–500 KB tool results, measured by fifteen new hypotheses (S1–S9b, S12, S12b,
+  T3–T5) with token-per-turn curves and a scale profile. Quick tier runs in
+  `harness_evals`; `fastlane harness_stress` runs the full tier and the same
+  scenarios on the on-device model (Mac). Known issues S9/S9b: a large tool
+  result is dropped whole by the token window. S12/S12b: summarization and
+  the window cut by message count, so a request can carry a tool result
+  without its call (the trigger of FoundationModels' "Unable to tokenize
+  prompt" on device) or open mid-turn.
 - Harness eval: R2b hypothesis (a model that keeps calling a made-up tool
   still answers; a known issue) and an `unknown-tool-repeated` script. R2
   now also checks that the model is told the real tool names.
