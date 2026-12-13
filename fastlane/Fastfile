@@ -115,7 +115,12 @@ def ios_simulator_destination(device)
   end
   UI.user_error!("No available iPhone simulator. Install one in Xcode > Settings > Components.") if iphones.empty?
 
-  chosen = iphones.find { |d| d["state"] == "Booted" } || iphones.max_by { |d| d["runtime"] }
+  # Runtime keys end in the version ("...SimRuntime.iOS-26-1"): compare
+  # it numerically, since as text iOS-26-10 sorts below iOS-26-9.
+  runtime_version = lambda do |device|
+    Gem::Version.new(device["runtime"].split(".").last.sub(/\AiOS-/, "").tr("-", "."))
+  end
+  chosen = iphones.find { |d| d["state"] == "Booted" } || iphones.max_by { |d| runtime_version.call(d) }
   UI.message("Using iOS simulator #{chosen['name']} (#{chosen['runtime'].split('.').last})")
   "platform=iOS Simulator,id=#{chosen['udid']}"
 end
