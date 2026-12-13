@@ -27,6 +27,7 @@ same lanes — if it passes here, it passes there. Don't reach for
 # Package (Aria core + AriaApple + AriaTesting + AriaTools)
 bundle exec fastlane package_build       # build all targets
 bundle exec fastlane package_tests       # all tests
+bundle exec fastlane package_tests_ios   # all tests on an iOS simulator (Mac only)
 bundle exec fastlane core_tests          # core tests only (Linux-safe)
 bundle exec fastlane cli_demo            # run the CLI demo
 

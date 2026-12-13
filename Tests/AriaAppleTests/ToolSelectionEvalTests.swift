@@ -54,10 +54,7 @@
         /// Recorded rather than deleted, because a negative result that
         /// nobody wrote down gets re-proposed every few months.
         func testRankerComparisonOnTheFieldCorpus() async throws {
-            let embedder = try XCTUnwrap(
-                NLEmbeddingEmbedder(),
-                "No sentence embedding for English on this OS"
-            )
+            let embedder = try Self.wordEmbedder()
             let eval = ToolSelectionEval(corpus: ToolSelectionFixtures.corpus, cases: ToolSelectionFixtures.cases)
 
             let lexical = await eval.run(LexicalToolSelector(), label: "lexical")
@@ -214,7 +211,7 @@
         /// this selector would return its whole input and silently
         /// disable that fallback.
         func testUnrelatedQueryRanksNothing() async throws {
-            let embedder = try XCTUnwrap(NLEmbeddingEmbedder())
+            let embedder = try Self.wordEmbedder()
             let selector = EmbeddingToolSelector(
                 embedder: embedder,
                 minimumSimilarity: 0.9,
@@ -232,7 +229,7 @@
         /// Embedding is a model-dependent step in a path that must not
         /// lose the ability to rank at all.
         func testFallbackRanksWhenNothingClearsTheFloor() async throws {
-            let embedder = try XCTUnwrap(NLEmbeddingEmbedder())
+            let embedder = try Self.wordEmbedder()
             let selector = EmbeddingToolSelector(
                 embedder: embedder,
                 minimumSimilarity: 0.99,
@@ -262,6 +259,15 @@
             XCTAssertTrue(selected.isEmpty)
         }
 
+        /// The English word embedder, or a skip where its assets are
+        /// missing. The iOS simulator only sometimes has them, so a bare
+        /// unwrap fails there at random.
+        private static func wordEmbedder() throws -> NLEmbeddingEmbedder {
+            guard let embedder = NLEmbeddingEmbedder() else {
+                throw XCTSkip("No sentence embedding for English on this OS")
+            }
+            return embedder
+        }
     }
 
 #endif
