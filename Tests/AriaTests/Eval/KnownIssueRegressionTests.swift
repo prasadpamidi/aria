@@ -222,12 +222,14 @@ struct KnownIssueRegressionTests {
             ]
         }
         // The trigger is first met on turn 5 (9 messages before the
-        // reply). From then on, at most every third turn summarizes,
+        // reply). Keeping 4 lands mid-turn, so the kept part widens to
+        // turn 3's question (S12) and the first summary reads turns 1
+        // and 2. From then on, at most every third turn summarizes,
         // and never over the whole history again: an extension reads
         // the summary plus the six messages since it.
         let counts = await inputs.counts
         #expect(counts.count <= 3)
-        #expect(counts.first == 5)
+        #expect(counts.first == 4)
         #expect(counts.dropFirst().allSatisfy { $0 <= 7 })
         // Saving is unaffected.
         let saved = try await history.messages(threadId: Self.thread).map(\.textContent)

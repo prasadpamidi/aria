@@ -29,6 +29,8 @@ public struct StepMeasurement: Sendable {
     public let firstConversationRole: Message.Role?
     /// Tool results in the request whose call is not in it.
     public let orphanedToolResults: Int
+    /// Call ids of the tool results in the request, in order.
+    public let toolResultCallIds: [String]
     /// The newest tool result in the request: what the model reads
     /// about the call it just made.
     public let lastToolResult: String?

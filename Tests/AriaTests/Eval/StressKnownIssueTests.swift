@@ -49,9 +49,9 @@ struct StressKnownIssueTests {
             window: HistoryWindowMiddleware(maxTurns: 16, maxTokens: 4000)
         )
         let final = try #require(provider.invocations.last?.messages)
-        withKnownIssue("S9b: the window keeps only the newest message once one result exceeds maxTokens") {
-            #expect(final.contains { $0.role == .user })
-        }
+        // Held since the S12 fix: the window drops whole turns and
+        // never the newest turn's question.
+        #expect(final.contains { $0.role == .user })
     }
 
     // MARK: S12 — a tool result cut from its call
@@ -76,12 +76,8 @@ struct StressKnownIssueTests {
         let historyOnly = await Self.orphanedTurns(script, .bare)
         // History alone is clean, as it was on the device.
         #expect(historyOnly.isEmpty)
-        withKnownIssue("S12: HistorySummarizationMiddleware keeps a slice that can start at a tool result") {
-            #expect(summarized.isEmpty, "turns \(summarized)")
-        }
-        withKnownIssue("S12: HistoryWindowMiddleware's edge can fall between a call and its result") {
-            #expect(windowed.isEmpty, "turns \(windowed)")
-        }
+        #expect(summarized.isEmpty, "turns \(summarized)")
+        #expect(windowed.isEmpty, "turns \(windowed)")
     }
 
     // MARK: S12b — a request that starts with a reply
@@ -106,9 +102,7 @@ struct StressKnownIssueTests {
             last = provider
         }
         let request = try #require(last?.invocations.last?.messages)
-        withKnownIssue("S12b: HistorySummarizationMiddleware keeps a slice that can open with a reply") {
-            #expect(request.first { $0.role != .system }?.role == .user)
-        }
+        #expect(request.first { $0.role != .system }?.role == .user)
     }
 
     @Test("S12: a windowed request never carries a tool result without its call")
@@ -132,8 +126,29 @@ struct StressKnownIssueTests {
                 orphaned += 1
             }
         }
-        withKnownIssue("S12: HistoryWindowMiddleware trims message by message, so it can cut a call from its result") {
-            #expect(orphaned == 0)
+        #expect(orphaned == 0)
+    }
+
+    // MARK: S12c — a turn longer than the window
+
+    /// Revealed by the S12 fix: a turn with more steps than the window
+    /// holds keeps its question and newest step but loses whole
+    /// call/result pieces from its middle, so the answer misses results
+    /// it fetched moments ago.
+    @Test("S12c: the step that answers a turn still sees every result that turn fetched")
+    func longTurnKeepsItsResults() async throws {
+        let script = StressFixtures.longTurn(lookups: 8)
+        let trace = await ConversationRunner.run(script, system: ReferenceStack.system(ReferenceStackConfiguration.bare.with {
+            $0.windowMaxTurns = 16
+        }))
+        let turn = try #require(trace.turns.first { !script.turns[$0.index].calls.isEmpty })
+        let last = try #require(turn.steps.last)
+        // Each kept result still has its call (S12), and the question
+        // is still there.
+        #expect(last.orphanedToolResults == 0)
+        #expect(last.firstConversationRole == .user)
+        withKnownIssue("S12c: the window can only cut call/result pieces from the middle of an oversized turn") {
+            #expect(last.toolResultCallIds.count == 8)
         }
     }
 

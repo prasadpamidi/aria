@@ -307,6 +307,7 @@ public enum ConversationRunner {
             latestUserText: invocation.messages.last { $0.role == .user }?.textContent,
             firstConversationRole: invocation.messages.first { $0.role != .system }?.role,
             orphanedToolResults: Self.orphanedToolResults(in: invocation.messages),
+            toolResultCallIds: invocation.messages.filter { $0.role == .tool }.compactMap(\.toolCallId),
             lastToolResult: invocation.messages.last { $0.role == .tool }?.textContent,
             requestText: invocation.messages.map(\.textContent).joined(separator: "\n")
         )

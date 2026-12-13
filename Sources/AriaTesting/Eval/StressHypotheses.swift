@@ -25,12 +25,14 @@ public enum StressHypotheses {
         let tools = StressFixtures.manyToolsChats(scale)
         let results = StressFixtures.largeResultChats(scale)
         let deviceShape = StressFixtures.providerToolChats(scale)
+        let longTurn = StressFixtures.longTurn(lookups: 8)
         return [
             Self.historyAtScale(chats + deviceShape),
             Self.tokensFlat(chats),
             Self.fitsWindow(chats + tools + results),
-            Self.toolResultsKeepTheirCall(chats + tools + results + deviceShape),
-            Self.requestsStartAtUserTurn(chats + tools + results + deviceShape),
+            Self.toolResultsKeepTheirCall(chats + tools + results + deviceShape + [longTurn]),
+            Self.requestsStartAtUserTurn(chats + tools + results + deviceShape + [longTurn]),
+            Self.turnKeepsItsResults([longTurn]),
             Self.latestValueRecalled(chats),
             Self.earlyFactsRecalled(chats),
             Self.rightToolOffered(tools),
@@ -188,6 +190,46 @@ public enum StressHypotheses {
             return Assessment(
                 midTurn.isEmpty ? .holds : .fails,
                 [Measurement("requests starting mid-turn", Double(midTurn.count), unit: "of \(steps.count)")],
+                evidence: Array(evidence.prefix(4))
+            )
+        }
+    }
+
+    /// Revealed by the S12 fix: trimming now keeps whole turns and
+    /// never the newest turn's question, but a turn with more calls
+    /// than the window holds can only lose call-and-result pieces from
+    /// its own middle. The model then answers without results it
+    /// fetched moments ago, and may fetch them again.
+    public static func turnKeepsItsResults(_ scripts: [ConversationScript]) -> Hypothesis {
+        Hypothesis(
+            id: "S12c",
+            layer: .context,
+            claim: "The step that answers a turn still sees every result that turn fetched.",
+            scripts: scripts
+        ) { traces in
+            var fetched = 0
+            var seen = 0
+            var evidence: [String] = []
+            for trace in traces {
+                for turn in trace.turns {
+                    let calls = trace.script.turns[turn.index].calls
+                    guard !calls.isEmpty, let last = turn.steps.last else {
+                        continue
+                    }
+                    let ids = Set(calls.indices.map { ConversationRunner.callId(turn: turn.index, call: $0) })
+                    let visible = ids.intersection(last.toolResultCallIds).count
+                    fetched += ids.count
+                    seen += visible
+                    if visible < ids.count {
+                        evidence.append(
+                            "\(trace.script.name) turn \(turn.index + 1): \(visible) of \(ids.count) results in view"
+                        )
+                    }
+                }
+            }
+            return Assessment(
+                seen == fetched ? .holds : .fails,
+                [Measurement("results in view when answering", Double(seen), unit: "of \(fetched)")],
                 evidence: Array(evidence.prefix(4))
             )
         }
