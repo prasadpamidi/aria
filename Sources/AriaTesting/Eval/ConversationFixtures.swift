@@ -219,6 +219,24 @@ public enum ConversationFixtures {
         ]
     )
 
+    /// A model that keeps inventing the same tool name, whatever it is
+    /// told: more made-up calls than the agent's step limit (10).
+    public static let unknownToolRepeated = ConversationScript(
+        name: "unknown-tool-repeated",
+        note: "The same hallucinated tool name, called past the step limit.",
+        tools: [Self.weather],
+        turns: [
+            ConversationTurn(
+                "What's the weather in Rome?",
+                calls: Array(
+                    repeating: ScriptedToolCall("weather_lookup", arguments: ["city": "Rome"]),
+                    count: 12
+                ),
+                reply: "I couldn't check that."
+            ),
+        ]
+    )
+
     /// The weather tool the fixtures use, executable.
     public static var weatherTool: AnyTool {
         weather.anyTool

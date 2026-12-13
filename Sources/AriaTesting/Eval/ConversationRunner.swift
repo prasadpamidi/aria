@@ -209,7 +209,8 @@ public enum ConversationRunner {
             toolResultTokens: toolResults,
             systemTokens: system,
             conversationTokens: conversation,
-            messageCount: invocation.messages.count
+            messageCount: invocation.messages.count,
+            lastToolResult: invocation.messages.last { $0.role == .tool }?.textContent
         )
     }
 
