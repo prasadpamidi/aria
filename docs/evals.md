@@ -610,6 +610,15 @@ is offered but often not first.
   104 many-tools turns on the Mac reached the 8-call limit in 8–13 s and
   were answered from their results in 0.7–1.6 s (0 errors in 4 runs, against
   1–3 per run before). A repeated identical call could be refused sooner.
+- **S15b-5** (mitigated; root cause is S13c): once the guard answered a
+  looping large-results turn from its 4–7 digests, the turn was saved with
+  all of them, and every later request opened over the window (4,098–4,508
+  real tokens from about 9,000 characters the heuristic let through), with
+  tools or without. Now an attempt that overflows at once is resent with
+  earlier turns' tool results left out (`RunawayGuard.omittedResult`). The
+  saved history still holds them, so each later turn pays one failed
+  request; the fix is a per-turn result allowance in the assembler (S13c)
+  and a real token count (S15c).
 - **S15b-3** (open): the silence limit. 30 s is far above the slowest
   answered tool turn seen (about 25 s, a 500 KB digest on a warm Mac), but
   has not been measured on a hot phone. Answering from results after a

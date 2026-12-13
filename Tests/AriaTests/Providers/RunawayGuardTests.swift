@@ -27,7 +27,7 @@ struct RunawayGuardTests {
         let (text, error) = await Self.drain(stream)
         #expect(error == nil)
         #expect(text == "hello")
-        #expect(attempts.entries == ["withTools(retry: 0)", "withTools(retry: 1)"])
+        #expect(attempts.entries == ["withTools(retry: 0)", "withTools(retry: 1, compacted)"])
         #expect(retries.entries == ["withTools(retry: 0)/overflowBeforeProgress"])
     }
 
@@ -45,7 +45,7 @@ struct RunawayGuardTests {
         #expect(text == "ok")
         let outcomes = reports.entries.map(\.outcome)
         #expect(outcomes == [.stopped(.silentBeforeProgress), .stopped(.overflowBeforeProgress), .committed(by: "text")])
-        #expect(reports.entries.map(\.attempt) == [.withTools(retry: 0), .withTools(retry: 1), .withoutTools])
+        #expect(reports.entries.map(\.attempt) == [.withTools(retry: 0), .withTools(retry: 1), .withoutTools(compacted: true)])
         #expect(reports.entries[0].elapsed >= .milliseconds(50))
         #expect(reports.entries[2].firstProgress != nil)
     }
@@ -154,6 +154,28 @@ struct RunawayGuardTests {
         #expect(note.count < 3200)
         #expect(note.components(separatedBy: "read_tool_result:").count - 1 == 2)
         #expect(note.contains("(cut)"))
+    }
+
+    @Test("after an overflow at once, the resends leave out earlier turns' tool results")
+    func compactsAfterImmediateOverflow() async throws {
+        let provider = MockLLMProvider(scenes: [MockLLMProvider.Scene(.textDelta("fits now"), .messageStop(.endTurn))])
+        let guarded = RunawayGuardedProvider(FailingFirst(provider, failures: 1))
+        let history: [Message] = [
+            .user("Export the sheet"),
+            .assistant("", toolCalls: [Self.call]),
+            .tool(callId: "c1", text: String(repeating: "row ", count: 2000)),
+            .assistant("Exported."),
+            .user("And the logs?"),
+        ]
+        let tool = ToolDefinition(name: "lookup", description: "Look something up.", inputSchema: .object(properties: [:]))
+        let (text, error) = await Self.drain(guarded.stream(messages: history, tools: [tool], options: .init()))
+        #expect(error == nil)
+        #expect(text == "fits now")
+        let request = provider.invocations.first?.messages ?? []
+        #expect(request.count == history.count)
+        #expect(request[2].textContent == RunawayGuard.omittedResult)
+        #expect(request[2].toolCallId == "c1")
+        #expect(provider.invocations.first?.tools.isEmpty == false)
     }
 
     @Test("an overflow is recognised by kind or by FoundationModels' wording")

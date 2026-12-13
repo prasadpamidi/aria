@@ -71,7 +71,8 @@ and Aria adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   or an overflow first) is sent again, then once with no tools; after a tool
   has run, a stall, a ninth tool call or an overflow ends the attempt and the
   model answers from the results it has, with no tools offered. Nothing that
-  ran a tool or showed text is ever resent. `runawayGuard: .off` turns it
+  ran a tool or showed text is ever resent. A request that overflows at once
+  is resent with earlier turns' tool results left out. `runawayGuard: .off` turns it
   off; `RunawayGuardedProvider` gives other providers the same guard. New
   S15b stress hypothesis, `ConversationTurn(runsAway:runsAwayAfterTools:)`,
   and an attempt report for diagnostics.

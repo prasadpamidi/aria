@@ -68,9 +68,6 @@ public struct RunawayGuardedProvider: LLMProvider {
     private let onRetry: (@Sendable (RunawayGuard.Retry) -> Void)?
 
     private static func messages(_ messages: [Message], for attempt: RunawayGuard.Attempt) -> [Message] {
-        if case let .answerFromResults(calls) = attempt {
-            return RunawayGuard.answerMessages(messages, from: calls)
-        }
-        return messages
+        RunawayGuard.messages(messages, for: attempt)
     }
 }

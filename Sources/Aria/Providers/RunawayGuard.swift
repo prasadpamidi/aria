@@ -79,11 +79,17 @@ public struct RunawayGuard: Sendable {
     }
 
     /// One attempt at the request.
+    ///
+    /// `compacted` attempts follow one that overflowed at once, before
+    /// generating anything: the request itself was over the window, so
+    /// sending it unchanged can only fail again. They leave out the
+    /// results of earlier turns' tool calls
+    /// (`RunawayGuard.messages(_:for:)`).
     public enum Attempt: Sendable, Equatable, CustomStringConvertible {
         /// The request as given; `0` is the first try.
-        case withTools(retry: Int)
+        case withTools(retry: Int, compacted: Bool = false)
         /// The last resort: the same messages, no tools offered.
-        case withoutTools
+        case withoutTools(compacted: Bool = false)
         /// No tools offered: answer from what the stopped attempt's
         /// tools returned. Send `RunawayGuard.answerMessages(_:from:)`.
         case answerFromResults([ExecutedCall])
@@ -97,12 +103,22 @@ public struct RunawayGuard: Sendable {
             return false
         }
 
+        /// Whether earlier turns' tool results are left out.
+        public var isCompacted: Bool {
+            switch self {
+            case let .withTools(_, compacted), let .withoutTools(compacted):
+                compacted
+            case .answerFromResults:
+                false
+            }
+        }
+
         public var description: String {
             switch self {
-            case let .withTools(retry):
-                "withTools(retry: \(retry))"
-            case .withoutTools:
-                "withoutTools"
+            case let .withTools(retry, compacted):
+                "withTools(retry: \(retry)\(compacted ? ", compacted" : ""))"
+            case let .withoutTools(compacted):
+                compacted ? "withoutTools(compacted)" : "withoutTools"
             case let .answerFromResults(calls):
                 "answerFromResults(\(calls.count) results)"
             }
@@ -258,6 +274,9 @@ public struct RunawayGuard: Sendable {
     /// No guard: every attempt passes straight through.
     public static let off = RunawayGuard(retriesWithTools: 0, fallsBackWithoutTools: false)
 
+    /// What an earlier tool result says once it is left out.
+    public static let omittedResult = "(Earlier tool result left out to fit the window.)"
+
     public let silenceLimit: Duration
     public let retriesWithTools: Int
     public let fallsBackWithoutTools: Bool
@@ -267,7 +286,36 @@ public struct RunawayGuard: Sendable {
     /// The attempts made when each one runs away silently, in order.
     public var attempts: [Attempt] {
         let withTools = (0...self.retriesWithTools).map { Attempt.withTools(retry: $0) }
-        return withTools + (self.fallsBackWithoutTools ? [.withoutTools] : [])
+        return withTools + (self.fallsBackWithoutTools ? [.withoutTools()] : [])
+    }
+
+    /// The messages to send for `attempt`: `messages` unchanged, with
+    /// earlier turns' tool results left out when it is compacted, or
+    /// with the results to answer from (`answerMessages(_:from:)`).
+    public static func messages(_ messages: [Message], for attempt: Attempt) -> [Message] {
+        if case let .answerFromResults(calls) = attempt {
+            return self.answerMessages(messages, from: calls)
+        }
+        return attempt.isCompacted ? Self.leavingOutEarlierResults(messages) : messages
+    }
+
+    /// `messages` with every tool result before the last user message
+    /// replaced by `omittedResult`, keeping the calls, so the request
+    /// shrinks without breaking call and result pairs.
+    ///
+    /// On the Mac a turn that gathered seven digests was saved whole, and
+    /// every later request opened over the window (4,098–4,508 tokens)
+    /// and failed at once, with tools or without.
+    public static func leavingOutEarlierResults(_ messages: [Message]) -> [Message] {
+        guard let lastUser = messages.lastIndex(where: { $0.role == .user }) else {
+            return messages
+        }
+        return messages.enumerated().map { index, message in
+            guard index < lastUser, message.role == .tool, let callId = message.toolCallId else {
+                return message
+            }
+            return .tool(callId: callId, text: Self.omittedResult, metadata: message.metadata)
+        }
     }
 
     /// `messages` for an `answerFromResults` attempt: the conversation,

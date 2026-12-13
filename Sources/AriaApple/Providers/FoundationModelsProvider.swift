@@ -577,11 +577,8 @@
                 onRetry: { Self.logRetry($0) },
                 attempt: { attempt, progress in
                     let withoutTools = !attempt.offersTools
-                    var sent = messages
-                    if case let .answerFromResults(calls) = attempt {
-                        sent = RunawayGuard.answerMessages(messages, from: calls)
-                    }
-                    return AsyncThrowingStream { [sent] continuation in
+                    let sent = RunawayGuard.messages(messages, for: attempt)
+                    return AsyncThrowingStream { continuation in
                         let task = Task {
                             await self.runHandlingErrors(
                                 messages: sent,

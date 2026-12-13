@@ -87,6 +87,11 @@ private struct Driver: Sendable {
                     index = 0
                 } else {
                     index += 1
+                    if reason == .overflowBeforeProgress {
+                        // The request itself is over the window: send
+                        // the rest without earlier turns' results.
+                        queue = queue.map(Self.compacted)
+                    }
                     next = queue[index]
                 }
                 self.onRetry?(RunawayGuard.Retry(abandoned: current, next: next, reason: reason))
@@ -164,6 +169,17 @@ private struct Driver: Sendable {
         }
         release()
         return .finished(error: nil)
+    }
+
+    private static func compacted(_ attempt: RunawayGuard.Attempt) -> RunawayGuard.Attempt {
+        switch attempt {
+        case let .withTools(retry, _):
+            .withTools(retry: retry, compacted: true)
+        case .withoutTools:
+            .withoutTools(compacted: true)
+        case .answerFromResults:
+            attempt
+        }
     }
 
     private static func outcome(of ending: Ending, watch: AttemptWatch) -> RunawayGuard.AttemptReport.Outcome {
