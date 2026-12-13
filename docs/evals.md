@@ -360,7 +360,38 @@ and tests pass and every deterministic verdict matches Linux.
 - Thermal state stayed `fair`; the test process peaked at 67 MB (the model
   runs out of process).
 
+### On device after the S12 fix (Mac, 2026-12-13, PR 56)
+
+`harness_stress` on the S12 branch: package build, macOS tests, the full
+deterministic tier and all five device tests pass. No request anywhere
+failed with "Unable to tokenize prompt".
+
+| Stack (30-turn chat) | Errors | ms/turn, first → last tenth | Recall | Old value |
+| --- | --- | --- | --- | --- |
+| history only | 0 | 1,403 → 4,528 | 0 of 6 | 0 of 6 |
+| + window 16 / 4000 | 0 (was failing from turn 11) | 1,416 → 2,243 | 3 of 6 | 0 of 6 |
+| + summarization 8 / 4 | 0 (was failing from turn 5) | 1,339 → 2,222 | 5 of 6 | 1 of 6 |
+| avyra defaults | 0 | 1,456 → 1,766 | 5 of 6 | 1 of 6 |
+
+- **Long chat** (200 turns, avyra defaults): 0 errors, 1.8 → 2.2 s per
+  turn, p95 3.0 s, recall 6 of 9, old city 2 of 9 (F2), 67 MB, thermal fair.
+  This also answers S14: with the window and summary, latency stays nearly
+  flat.
+- **Long turn** (S12c, 8 lookups): 0 errors. The on-device model made one
+  weather call and generalized from it, so the device did not exercise the
+  in-turn cut; the deterministic tier still shows 7 of 8.
+- **Many tools**: one error each, on turn 1 only, then fine. The request was
+  system → user with a 225-character question, so the tool schemas alone
+  filled the window (4,096 and 4,099 tokens). See S15.
+- **Large results**: unchanged, still S13. Raw results fail every turn;
+  bounded ones still go over by 1–2 tokens on some turns, and 4,841 on one.
+
 ### Open hypotheses from the stress tier
+
+- **S15** (device, measured once, fails): the first turn of a many-tools
+  chat overflows FoundationModels' window on tool definitions alone. Aria's
+  heuristic counter says they fit, so its estimate of a schema's cost is
+  lower than the real tokenizer's (the same gap as S13b).
 
 - **S13** (device, measured once, fails): a tool that FoundationModels calls
   itself hands its whole result to the model. Fix candidates: bound results
