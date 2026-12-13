@@ -36,14 +36,17 @@ public struct RunawayGuard: Sendable {
     ///     first one runs away.
     ///   - fallsBackWithoutTools: After those, send the request once
     ///     more with no tools offered.
+    ///   - report: Told how every attempt ended, for diagnostics.
     public init(
         silenceLimit: Duration = .seconds(30),
         retriesWithTools: Int = 1,
-        fallsBackWithoutTools: Bool = true
+        fallsBackWithoutTools: Bool = true,
+        report: (@Sendable (AttemptReport) -> Void)? = nil
     ) {
         self.silenceLimit = silenceLimit
         self.retriesWithTools = max(0, retriesWithTools)
         self.fallsBackWithoutTools = fallsBackWithoutTools
+        self.report = report
     }
 
     // MARK: Public
@@ -63,6 +66,30 @@ public struct RunawayGuard: Sendable {
         /// `true` when the attempt went silent past the limit, `false`
         /// when it failed with `contextWindowExceeded` first.
         public let silent: Bool
+    }
+
+    /// How one attempt ended.
+    public struct AttemptReport: Sendable, Equatable {
+        public enum Outcome: Sendable, Equatable {
+            /// Made progress and was released; `by` names what showed
+            /// first (`text`, `toolCallStart`, `toolCallExecuted`, `mark`).
+            case committed(by: String)
+            /// Ended normally without ever making progress.
+            case finishedSilent
+            /// Cut short at the silence limit.
+            case abandonedSilent
+            /// Failed with `contextWindowExceeded` before progress.
+            case abandonedOverflow
+            /// Failed with another error before progress, which is passed on.
+            case failed(String)
+        }
+
+        public let attempt: Attempt
+        public let outcome: Outcome
+        /// From the attempt's start to its end.
+        public let elapsed: Duration
+        /// From the attempt's start to its first progress, if any.
+        public let firstProgress: Duration?
     }
 
     /// Lets code that runs inside an attempt — a tool the model's own
@@ -97,6 +124,7 @@ public struct RunawayGuard: Sendable {
     public let silenceLimit: Duration
     public let retriesWithTools: Int
     public let fallsBackWithoutTools: Bool
+    public let report: (@Sendable (AttemptReport) -> Void)?
 
     /// The attempts this guard makes, in order.
     public var attempts: [Attempt] {
@@ -121,11 +149,13 @@ public struct RunawayGuard: Sendable {
     ) -> AsyncThrowingStream<ProviderEvent, any Error> {
         let attempts = offersTools ? self.attempts : [.withTools(retry: 0)]
         let limit = self.silenceLimit
+        let report = self.report
         return AsyncThrowingStream { continuation in
             let task = Task {
                 await Self.drive(
                     attempts: attempts,
                     silenceLimit: limit,
+                    report: report,
                     onRetry: onRetry,
                     attempt: attempt,
                     continuation: continuation
@@ -156,6 +186,8 @@ public struct RunawayGuard: Sendable {
 
         // MARK: Internal
 
+        let started = ContinuousClock.now
+
         let progress: Progress
 
         /// `true` once text or a tool call was seen, or a tool marked
@@ -173,13 +205,27 @@ public struct RunawayGuard: Sendable {
             return self.expired
         }
 
+        /// What showed first, and when.
+        var first: (kind: String, at: Duration)? {
+            self.lock.lock()
+            defer { self.lock.unlock() }
+            guard let firstKind = self.firstKind, let firstAt = self.firstAt else {
+                return nil
+            }
+            return (firstKind, firstAt)
+        }
+
         /// Record progress the reader saw. `false` when the watchdog
         /// expired the attempt first, so nothing is released.
-        func see() -> Bool {
+        func see(_ kind: String) -> Bool {
             self.lock.lock()
             defer { self.lock.unlock() }
             guard !self.expired else {
                 return false
+            }
+            if !self.seen {
+                self.firstKind = kind
+                self.firstAt = ContinuousClock.now - self.started
             }
             self.seen = true
             return true
@@ -202,11 +248,14 @@ public struct RunawayGuard: Sendable {
         private let lock = NSLock()
         private var seen = false
         private var expired = false
+        private var firstKind: String?
+        private var firstAt: Duration?
     }
 
     private static func drive(
         attempts: [Attempt],
         silenceLimit: Duration,
+        report: (@Sendable (AttemptReport) -> Void)?,
         onRetry: (@Sendable (Retry) -> Void)?,
         attempt: @escaping @Sendable (Attempt, Progress) -> AsyncThrowingStream<ProviderEvent, any Error>,
         continuation: AsyncThrowingStream<ProviderEvent, any Error>.Continuation
@@ -219,6 +268,7 @@ public struct RunawayGuard: Sendable {
                 // gets no deadline: waiting it out is the only option.
                 silenceLimit: isLast ? nil : silenceLimit,
                 guarded: !isLast,
+                report: report,
                 attempt: attempt,
                 continuation: continuation
             )
@@ -240,49 +290,13 @@ public struct RunawayGuard: Sendable {
         _ current: Attempt,
         silenceLimit: Duration?,
         guarded: Bool,
+        report: (@Sendable (AttemptReport) -> Void)?,
         attempt: @escaping @Sendable (Attempt, Progress) -> AsyncThrowingStream<ProviderEvent, any Error>,
         continuation: AsyncThrowingStream<ProviderEvent, any Error>.Continuation
     ) async -> Ending {
         let watch = Watch(progress: Progress())
-        let reader = Task { () -> Ending in
-            var held: [ProviderEvent] = []
-            var committed = !guarded
-            func commit() {
-                committed = true
-                for event in held {
-                    continuation.yield(event)
-                }
-                held.removeAll()
-            }
-            do {
-                for try await event in attempt(current, watch.progress) {
-                    if committed {
-                        continuation.yield(event)
-                        continue
-                    }
-                    held.append(event)
-                    let progressed = Self.isProgress(event) || watch.progress.isMarked
-                    if progressed, watch.see() {
-                        commit()
-                    }
-                }
-            } catch {
-                if watch.timedOut {
-                    return .abandoned(silent: true)
-                }
-                if !committed, !watch.hasProgressed, Self.isRunaway(error) {
-                    return .abandoned(silent: false)
-                }
-                commit()
-                continuation.finish(throwing: error)
-                return .finished
-            }
-            if watch.timedOut {
-                return .abandoned(silent: true)
-            }
-            commit()
-            continuation.finish()
-            return .finished
+        let reader = Task {
+            await Self.read(current, guarded: guarded, watch: watch, attempt: attempt, continuation: continuation)
         }
         var watchdog: Task<Void, Never>?
         if let silenceLimit {
@@ -293,24 +307,90 @@ public struct RunawayGuard: Sendable {
                 }
             }
         }
-        let ending = await withTaskCancellationHandler {
+        let (ending, outcome) = await withTaskCancellationHandler {
             await reader.value
         } onCancel: {
             reader.cancel()
         }
         watchdog?.cancel()
+        report?(AttemptReport(
+            attempt: current,
+            outcome: outcome,
+            elapsed: ContinuousClock.now - watch.started,
+            firstProgress: watch.first?.at
+        ))
         return ending
     }
 
-    /// Text someone can read, or a tool call.
-    private static func isProgress(_ event: ProviderEvent) -> Bool {
+    /// The reader side of `run`: consume the attempt, commit it on
+    /// progress, and say how it ended.
+    private static func read(
+        _ current: Attempt,
+        guarded: Bool,
+        watch: Watch,
+        attempt: @Sendable (Attempt, Progress) -> AsyncThrowingStream<ProviderEvent, any Error>,
+        continuation: AsyncThrowingStream<ProviderEvent, any Error>.Continuation
+    ) async -> (Ending, AttemptReport.Outcome) {
+        var held: [ProviderEvent] = []
+        var committed = !guarded
+        func commit() {
+            committed = true
+            for event in held {
+                continuation.yield(event)
+            }
+            held.removeAll()
+        }
+        func committedBy() -> AttemptReport.Outcome {
+            if let first = watch.first {
+                return .committed(by: first.kind)
+            }
+            return watch.progress.isMarked ? .committed(by: "mark") : .finishedSilent
+        }
+        do {
+            for try await event in attempt(current, watch.progress) {
+                if committed {
+                    _ = Self.progressKind(event).map { watch.see($0) }
+                    continuation.yield(event)
+                    continue
+                }
+                held.append(event)
+                let kind = Self.progressKind(event) ?? (watch.progress.isMarked ? "mark" : nil)
+                if let kind, watch.see(kind) {
+                    commit()
+                }
+            }
+        } catch {
+            if watch.timedOut {
+                return (.abandoned(silent: true), .abandonedSilent)
+            }
+            if !committed, !watch.hasProgressed, Self.isRunaway(error) {
+                return (.abandoned(silent: false), .abandonedOverflow)
+            }
+            let outcome = watch.hasProgressed ? committedBy() : .failed(String(describing: error))
+            commit()
+            continuation.finish(throwing: error)
+            return (.finished, outcome)
+        }
+        if watch.timedOut {
+            return (.abandoned(silent: true), .abandonedSilent)
+        }
+        let outcome = committedBy()
+        commit()
+        continuation.finish()
+        return (.finished, outcome)
+    }
+
+    /// Text someone can read, or a tool call: what kind, or `nil`.
+    private static func progressKind(_ event: ProviderEvent) -> String? {
         switch event {
         case let .textDelta(chunk):
-            !chunk.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        case .toolCallStart, .toolCallExecuted:
-            true
+            chunk.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : "text"
+        case .toolCallStart:
+            "toolCallStart"
+        case .toolCallExecuted:
+            "toolCallExecuted"
         default:
-            false
+            nil
         }
     }
 

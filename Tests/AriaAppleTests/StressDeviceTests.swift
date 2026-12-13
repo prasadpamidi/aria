@@ -263,6 +263,8 @@
             let toolsCalled: [String]
             let thermal: String
             let expect: TurnExpectation
+            /// How each model attempt ended, per `RunawayGuard` (S15b).
+            let attempts: [String]
         }
 
         private struct DeviceRun {
@@ -318,7 +320,8 @@
                     inner: FoundationModelsProvider(
                         defaultInstructions: Self.systemPrompt,
                         typedTools: factories,
-                        toolResultPolicy: results == .whole ? .unbounded : nil
+                        toolResultPolicy: results == .whole ? .unbounded : nil,
+                        runawayGuard: RunawayGuard(report: { recorder.recordAttempt($0) })
                     ),
                     recorder: recorder
                 )
@@ -382,7 +385,8 @@
                 answer: answer,
                 toolsCalled: called,
                 thermal: Self.thermalState(),
-                expect: turn.expect
+                expect: turn.expect,
+                attempts: recorder.attempts
             )
         }
 
@@ -419,12 +423,27 @@
                     lines.append("- \(run.script.name) · \(run.label): \(count)× \(error.prefix(80))…")
                 }
             }
+            lines += Self.attemptLines(runs)
             let markdown = lines.joined(separator: "\n")
             print("\n" + markdown + "\n")
             if let path = ProcessInfo.processInfo.environment["ARIA_STRESS_DEVICE_REPORT"] {
                 let existing = (try? String(contentsOfFile: path, encoding: .utf8)).map { $0 + "\n\n" } ?? ""
                 try (existing + markdown).write(toFile: path, atomically: true, encoding: .utf8)
             }
+        }
+
+        /// S15b: every turn that took more than one model attempt, or
+        /// failed, with how each attempt ended.
+        private static func attemptLines(_ runs: [DeviceRun]) -> [String] {
+            var lines = ["", "### Model attempts (runaway guard)", ""]
+            for run in runs {
+                let retried = run.turns.filter { $0.attempts.count > 1 }.count
+                lines.append("- \(run.script.name) · \(run.label): \(retried) of \(run.turns.count) turns retried")
+                for (index, turn) in run.turns.enumerated() where turn.attempts.count > 1 || turn.error != nil {
+                    lines.append("  - turn \(index + 1): " + turn.attempts.joined(separator: " → "))
+                }
+            }
+            return lines
         }
 
         private static func row(_ run: DeviceRun) -> String {
@@ -584,6 +603,23 @@
             return self.shape
         }
 
+        /// Attempts recorded since the turn's agent was built.
+        var attempts: [String] {
+            self.lock.lock()
+            defer { self.lock.unlock() }
+            return self.attemptNotes
+        }
+
+        func recordAttempt(_ report: RunawayGuard.AttemptReport) {
+            let elapsed = Self.seconds(report.elapsed)
+            let first = report.firstProgress.map { ", first progress \(Self.seconds($0))" } ?? ""
+            let note = "\(report.attempt): \(report.outcome) after \(elapsed)\(first)"
+            print("[runaway guard] \(note)")
+            self.lock.lock()
+            defer { self.lock.unlock() }
+            self.attemptNotes.append(note)
+        }
+
         func record(_ messages: [Message]) {
             let roles = messages.map { message -> String in
                 switch message.role {
@@ -603,6 +639,12 @@
 
         private let lock = NSLock()
         private var shape: String?
+        private var attemptNotes: [String] = []
+
+        private static func seconds(_ duration: Duration) -> String {
+            let parts = duration.components
+            return String(format: "%.1f s", Double(parts.seconds) + Double(parts.attoseconds) / 1e18)
+        }
     }
 
     // MARK: - RecordingProvider

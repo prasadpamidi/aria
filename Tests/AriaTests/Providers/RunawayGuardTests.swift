@@ -30,6 +30,25 @@ struct RunawayGuardTests {
         #expect(retries.entries == ["withTools(retry: 0)/false"])
     }
 
+    @Test("every attempt is reported: how it ended and when it first showed progress")
+    func reportsAttempts() async throws {
+        let reports = ReportLog()
+        let runawayGuard = RunawayGuard(silenceLimit: .milliseconds(50), report: { reports.add($0) })
+        let attempts = AttemptLog()
+        let stream = runawayGuard.stream { _, _ in
+            attempts.add("attempt")
+            return attempts.count == 1 ? Self.silent() : (attempts.count == 2 ? Self.overflow() : Self.answer("ok"))
+        }
+        let (text, error) = await Self.drain(stream)
+        #expect(error == nil)
+        #expect(text == "ok")
+        let outcomes = reports.entries.map(\.outcome)
+        #expect(outcomes == [.abandonedSilent, .abandonedOverflow, .committed(by: "text")])
+        #expect(reports.entries.map(\.attempt) == [.withTools(retry: 0), .withTools(retry: 1), .withoutTools])
+        #expect(reports.entries[0].elapsed >= .milliseconds(50))
+        #expect(reports.entries[2].firstProgress != nil)
+    }
+
     @Test("an attempt silent past the limit is cut short and sent again")
     func silenceRetries() async throws {
         let attempts = AttemptLog()
@@ -217,6 +236,29 @@ private final class AttemptLog: @unchecked Sendable {
 
     private let lock = NSLock()
     private var items: [String] = []
+}
+
+// MARK: - ReportLog
+
+private final class ReportLog: @unchecked Sendable {
+    // MARK: Internal
+
+    var entries: [RunawayGuard.AttemptReport] {
+        self.lock.lock()
+        defer { self.lock.unlock() }
+        return self.items
+    }
+
+    func add(_ report: RunawayGuard.AttemptReport) {
+        self.lock.lock()
+        self.items.append(report)
+        self.lock.unlock()
+    }
+
+    // MARK: Private
+
+    private let lock = NSLock()
+    private var items: [RunawayGuard.AttemptReport] = []
 }
 
 // MARK: - FailingFirst
