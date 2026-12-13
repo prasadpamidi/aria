@@ -160,15 +160,19 @@
             lines.append("")
             lines.append("First turn of each episode, fresh session, the six tools the assembler picks:")
             lines.append("")
-            lines.append("| Turn | Tools sent | Tool tokens | Calls in session | Transcript tokens | ms | Outcome |")
-            lines.append("| --- | --- | --- | --- | --- | --- | --- |")
+            lines.append("| Turn | Reply cap | Tools sent | Tool tokens | Calls in session | Transcript tokens | ms | Outcome |")
+            lines.append("| --- | --- | --- | --- | --- | --- | --- | --- |")
             let script = StressFixtures.manyToolsChat(toolCount: 200)
             let byName = Dictionary(uniqueKeysWithValues: server.map { ($0.definition.name, $0) })
             let selector = LexicalToolSelector()
             let openers = script.turns.enumerated().filter { index, _ in
                 index == 0 || StressFixtures.manyToolsEpisodes[index] != StressFixtures.manyToolsEpisodes[index - 1]
             }
+            // Each opener twice: uncapped, as the provider ran before,
+            // and with the reply capped where the provider now caps it.
+            let caps: [Int?] = [nil, 768]
             for (index, turn) in openers {
+              for cap in caps {
                 let picked = await selector.select(from: server.map(\.definition), query: turn.user, limit: 6)
                 let tools: [any FoundationModels.Tool] = picked.compactMap { byName[$0.name] }.map {
                     StressPassthroughTool(tool: $0.anyTool, yieldEvent: { _ in })
@@ -179,7 +183,10 @@
                 let started = clock.now
                 var outcome = "answered"
                 do {
-                    _ = try await session.respond(to: turn.user)
+                    _ = try await session.respond(
+                        to: turn.user,
+                        options: FoundationModels.GenerationOptions(maximumResponseTokens: cap)
+                    )
                 } catch {
                     outcome = String(String(describing: error).prefix(140))
                 }
@@ -193,9 +200,11 @@
                 let transcriptTokens = try await model.tokenCount(for: session.transcript)
                 let distinct = Set(calls).count
                 lines.append(
-                    "| \(index + 1) | \(tools.count) | \(toolTokens) | \(calls.count) (\(distinct) distinct) "
+                    "| \(index + 1) | \(cap.map(String.init) ?? "none") | \(tools.count) | \(toolTokens) "
+                        + "| \(calls.count) (\(distinct) distinct) "
                         + "| \(transcriptTokens) | " + String(format: "%.0f", elapsed) + " | \(outcome) |"
                 )
+              }
             }
             let markdown = lines.joined(separator: "\n")
             print("\n" + markdown + "\n")

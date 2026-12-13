@@ -93,7 +93,7 @@
         public func stream(
             messages: [Message],
             tools _: [ToolDefinition],
-            options _: Aria.GenerationOptions
+            options: Aria.GenerationOptions
         ) -> AsyncThrowingStream<ProviderEvent, any Error> {
             // No `AnyTool`s available on this overload — the agent layer
             // calls `stream(messages:executableTools:options:)` instead
@@ -102,14 +102,15 @@
             self.streamCore(
                 messages: messages,
                 executableTools: [],
-                honourSelection: false
+                honourSelection: false,
+                options: options
             )
         }
 
         public func stream(
             messages: [Message],
             executableTools: [AnyTool],
-            options _: Aria.GenerationOptions
+            options: Aria.GenerationOptions
         ) -> AsyncThrowingStream<ProviderEvent, any Error> {
             // A selection arrived, so an empty one means *none* — not
             // "no preference". Conflating the two let a deliberate
@@ -122,7 +123,8 @@
             self.streamCore(
                 messages: messages,
                 executableTools: executableTools,
-                honourSelection: true
+                honourSelection: true,
+                options: options
             )
         }
 
@@ -159,6 +161,25 @@
         /// reads the same digest now that history keeps for later.
         /// Pass `.unbounded` to hand results over whole.
         let toolResultPolicy: ToolResultPolicy
+
+        /// Most tokens one reply may generate, unless the caller's
+        /// `GenerationOptions.maxTokens` says otherwise (S15).
+        ///
+        /// The 4,096-token window holds the reply as well as the input,
+        /// and the session refuses, rather than truncates, a reply that
+        /// runs past it. On the Mac, "List my Outlook messages from
+        /// today" with six tools offered made no tool call and generated
+        /// for 78 s until the session failed at 4,099 tokens, from a
+        /// 678-token start. The same failure was first read as tool
+        /// schemas filling the window. The budget Avyra and this
+        /// provider assume holds back 768 tokens for the reply; capping
+        /// generation there turns a runaway reply into a long answer
+        /// instead of a lost turn.
+        static let defaultMaximumResponseTokens = 768
+
+        static func maximumResponseTokens(for options: Aria.GenerationOptions) -> Int {
+            max(1, options.maxTokens ?? Self.defaultMaximumResponseTokens)
+        }
 
         static func defaultToolResultPolicy(for capabilities: ProviderCapabilities) -> ToolResultPolicy {
             ToolResultPolicy(budget: ContextBudget(
@@ -363,14 +384,17 @@
         private func streamCore(
             messages: [Message],
             executableTools: [AnyTool],
-            honourSelection: Bool
+            honourSelection: Bool,
+            options: Aria.GenerationOptions
         ) -> AsyncThrowingStream<ProviderEvent, any Error> {
-            AsyncThrowingStream { continuation in
+            let maximumResponseTokens = Self.maximumResponseTokens(for: options)
+            return AsyncThrowingStream { continuation in
                 let task = Task {
                     await self.runHandlingErrors(
                         messages: messages,
                         executableTools: executableTools,
                         honourSelection: honourSelection,
+                        maximumResponseTokens: maximumResponseTokens,
                         continuation: continuation
                     )
                 }
@@ -382,6 +406,7 @@
             messages: [Message],
             executableTools: [AnyTool],
             honourSelection: Bool,
+            maximumResponseTokens: Int,
             continuation: AsyncThrowingStream<ProviderEvent, any Error>.Continuation
         ) async {
             do {
@@ -389,6 +414,7 @@
                     messages: messages,
                     executableTools: executableTools,
                     honourSelection: honourSelection,
+                    maximumResponseTokens: maximumResponseTokens,
                     continuation: continuation
                 )
             } catch {
@@ -400,6 +426,7 @@
             messages: [Message],
             executableTools: [AnyTool],
             honourSelection: Bool,
+            maximumResponseTokens: Int,
             continuation: AsyncThrowingStream<ProviderEvent, any Error>.Continuation
         ) async throws {
             // Build the typed FM tools. Each factory is invoked with a
@@ -421,8 +448,18 @@
                 factory { event in continuation.yield(event) }
             }
             let readerAvailable = builtTools.contains { $0.name == ReadToolResultTool.name }
+            // The assembler may have sent a tool as a card (S15).
+            let descriptions = Dictionary(
+                executableTools.map { ($0.name, $0.definition.description) },
+                uniquingKeysWith: { first, _ in first }
+            )
             let allTools = builtTools.map { tool in
-                boundingResults(of: tool, policy: self.toolResultPolicy, readerAvailable: readerAvailable)
+                boundingResults(
+                    of: tool,
+                    policy: self.toolResultPolicy,
+                    readerAvailable: readerAvailable,
+                    description: descriptions[tool.name]
+                )
             }
             // An empty selection means the caller expressed no
             // preference — the definition-only entry point supplies
@@ -480,7 +517,10 @@
             continuation.yield(.messageStart(messageId: messageId))
 
             var emittedCount = 0
-            let stream = session.streamResponse(to: input.prompt)
+            let stream = session.streamResponse(
+                to: input.prompt,
+                options: FoundationModels.GenerationOptions(maximumResponseTokens: maximumResponseTokens)
+            )
             for try await snapshot in stream {
                 try Task.checkCancellation()
                 // Extract the cumulative text synchronously inside the loop

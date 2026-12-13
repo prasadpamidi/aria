@@ -13,17 +13,30 @@
     /// bridge, a workflow tool. That is the only place a bound can
     /// reach a FoundationModels-run tool, since the session feeds the
     /// output back into generation itself.
+    ///
+    /// `description`, when given and shorter than the tool's own,
+    /// replaces it: `ContextAssembler` sends a `ToolCard` when the full
+    /// definitions don't fit the tool share (S15), and the session tool
+    /// has to say the same thing or the card saves nothing on device.
     @available(iOS 26.0, macOS 26.0, *)
     func boundingResults(
         of tool: any FoundationModels.Tool,
         policy: ToolResultPolicy,
-        readerAvailable: Bool
+        readerAvailable: Bool,
+        description: String? = nil
     ) -> any FoundationModels.Tool {
-        guard policy.maxTokens < .max, tool.name != ReadToolResultTool.name else {
+        let shorter = description.flatMap { $0.count < tool.description.count ? $0 : nil }
+        let bounds = policy.maxTokens < .max && tool.name != ReadToolResultTool.name
+        guard bounds || shorter != nil else {
             return tool
         }
         func wrap(_ base: some FoundationModels.Tool) -> any FoundationModels.Tool {
-            ResultBoundingTool(base: base, policy: policy, readerAvailable: readerAvailable)
+            ResultBoundingTool(
+                base: base,
+                policy: bounds ? policy : .unbounded,
+                readerAvailable: readerAvailable,
+                descriptionOverride: shorter
+            )
         }
         return wrap(tool)
     }
@@ -39,9 +52,10 @@
         let base: Base
         let policy: ToolResultPolicy
         let readerAvailable: Bool
+        var descriptionOverride: String?
 
         var name: String { self.base.name }
-        var description: String { self.base.description }
+        var description: String { self.descriptionOverride ?? self.base.description }
         var parameters: GenerationSchema { self.base.parameters }
         var includesSchemaInInstructions: Bool { self.base.includesSchemaInInstructions }
 
