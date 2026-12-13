@@ -534,6 +534,28 @@ run, under "fair" thermals, had two of them mid-task, which is where its
 tool more often at 50 tools and about as often at 200, where the right tool
 is offered but often not first.
 
+### On device after the runaway guard (Mac, 2026-12-13, S15b)
+
+`package_tests` and `package_tests_ios` pass with the usual three known
+issues (R2b, R1d, S12c). Errors per device run, before (main with T1)
+and with the guard:
+
+| Script | Errors before | Errors with the guard |
+| --- | --- | --- |
+| many tools (50 + 200), per run | 1–3 (turn-1 and mid-task runaways, 66–89 s each) | 0, 0 (2 runs; 1–3 turns per run stopped at 8 calls and answered in about 1 s) |
+| large results, whole (50 / 500 KB) | 8 / 8 and 8 / 8 | 0 / 0, 0 / 0 (every turn answered from its result) |
+| large results, digest and digest + reader | 0–5 per row | 0 in all 8 rows (2 runs) |
+| 200-turn chat | 0 | 0 (no turn retried) |
+
+The slowest many-tools turn fell from about 80 s to about 12 s. On the way
+the guard's attempt report found that most runaways run a tool first, which
+the first version (resend silent attempts only) never caught, and two
+follow-ups: results handed back whole overflowed again (now cut to 2,400
+characters), and a long answered turn left later requests over the window
+(now resent without earlier results, S15b-5). A forced run (silence limit
+below the first token) answered 6 of 6 through both resends and the
+no-tools attempt.
+
 ### Open hypotheses from the stress tier
 
 - **T1b** (not probed on device): the working set offers a task's tools on
@@ -580,7 +602,7 @@ is offered but often not first.
   about 680. Definitions do fill the window when a server writes them
   verbosely, so the share fit above stays. It just wasn't what failed on
   the Mac.
-- **S15b** (fixed by `RunawayGuard`; device run pending): sometimes a turn
+- **S15b** (fixed by `RunawayGuard`, device-checked): sometimes a turn
   with tools fails after 66–90 s at 4,097–4,117 tokens from a start of about
   680. Capping the reply at 768 tokens didn't stop it. A `.pattern` guide
   bounding the argument string can't be tried: FoundationModels refuses it
