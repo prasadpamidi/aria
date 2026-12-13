@@ -214,7 +214,10 @@
         /// this selector would return its whole input and silently
         /// disable that fallback.
         func testUnrelatedQueryRanksNothing() async throws {
-            let embedder = try XCTUnwrap(NLEmbeddingEmbedder())
+            // The iOS simulator ships without the word-embedding assets.
+            guard let embedder = NLEmbeddingEmbedder() else {
+                throw XCTSkip("NLEmbedding word embeddings unavailable")
+            }
             let selector = EmbeddingToolSelector(
                 embedder: embedder,
                 minimumSimilarity: 0.9,
@@ -232,7 +235,10 @@
         /// Embedding is a model-dependent step in a path that must not
         /// lose the ability to rank at all.
         func testFallbackRanksWhenNothingClearsTheFloor() async throws {
-            let embedder = try XCTUnwrap(NLEmbeddingEmbedder())
+            // The iOS simulator ships without the word-embedding assets.
+            guard let embedder = NLEmbeddingEmbedder() else {
+                throw XCTSkip("NLEmbedding word embeddings unavailable")
+            }
             let selector = EmbeddingToolSelector(
                 embedder: embedder,
                 minimumSimilarity: 0.99,
