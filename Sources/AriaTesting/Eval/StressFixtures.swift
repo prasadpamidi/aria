@@ -287,6 +287,17 @@ public enum StressFixtures {
         scale.chatTurns.map { Self.longChat(turns: $0) }
     }
 
+    /// The long and many-tools chats with the model running its own
+    /// tools, the shape FoundationModels gives history on device.
+    public static func providerToolChats(_ scale: StressScale) -> [ConversationScript] {
+        let chat = Self.longChat(turns: scale.chatTurns[0])
+        let tools = Self.manyToolsChat(toolCount: scale.toolCounts[0])
+        return [
+            chat.withProviderRunningTools(name: chat.name + "-device-shape"),
+            tools.withProviderRunningTools(name: tools.name + "-device-shape"),
+        ]
+    }
+
     public static func manyToolsChats(_ scale: StressScale) -> [ConversationScript] {
         scale.toolCounts.map { Self.manyToolsChat(toolCount: $0) }
     }

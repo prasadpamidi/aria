@@ -144,12 +144,14 @@ public struct ConversationScript: Sendable {
         note: String = "",
         tools: [ScriptedTool] = [],
         seedMemories: [String] = [],
+        providerRunsTools: Bool = false,
         turns: [ConversationTurn]
     ) {
         self.name = name
         self.note = note
         self.tools = tools
         self.seedMemories = seedMemories
+        self.providerRunsTools = providerRunsTools
         self.turns = turns
     }
 
@@ -161,5 +163,23 @@ public struct ConversationScript: Sendable {
     /// Memories stored before the first turn, so recall can be
     /// exercised without depending on extraction (F1) working.
     public let seedMemories: [String]
+    /// The model runs its own tools, as FoundationModels does: one
+    /// model call per turn reports each call already executed, then the
+    /// reply. Aria then saves the turn as the user message, one
+    /// assistant message carrying the reply *and* the calls, and the
+    /// results after it, which is the history shape the device sees.
+    public let providerRunsTools: Bool
     public let turns: [ConversationTurn]
+
+    /// The same script with the model running its own tools.
+    public func withProviderRunningTools(name: String) -> ConversationScript {
+        ConversationScript(
+            name: name,
+            note: self.note + " The model runs its own tools.",
+            tools: self.tools,
+            seedMemories: self.seedMemories,
+            providerRunsTools: true,
+            turns: self.turns
+        )
+    }
 }

@@ -91,7 +91,7 @@ public enum ConversationRunner {
         await Self.seed(script.seedMemories, into: system)
 
         for (index, turn) in script.turns.enumerated() {
-            let provider = MockLLMProvider(scenes: Self.scenes(for: turn, index: index))
+            let provider = MockLLMProvider(scenes: Self.scenes(for: turn, index: index, in: script))
             let environment = ConversationTurnEnvironment(
                 script: script,
                 turnIndex: index,
@@ -104,7 +104,7 @@ public enum ConversationRunner {
             let agent = await system.makeAgent(environment)
             let outcome = await Self.stream(agent, user: turn.user)
             let duration = ContinuousClock.now - started
-            expected.append(contentsOf: Self.expectedKeys(for: turn, index: index))
+            expected.append(contentsOf: Self.expectedKeys(for: turn, index: index, in: script))
 
             let persisted = await (try? system.history.messages(threadId: threadId)) ?? []
             let isCheckpoint = (index + 1).isMultiple(of: options.historyCheckInterval) || index == script.turns
@@ -163,7 +163,14 @@ public enum ConversationRunner {
         let toolsCalled: [String]
     }
 
-    private static func scenes(for turn: ConversationTurn, index: Int) -> [MockLLMProvider.Scene] {
+    private static func scenes(
+        for turn: ConversationTurn,
+        index: Int,
+        in script: ConversationScript
+    ) -> [MockLLMProvider.Scene] {
+        if script.providerRunsTools {
+            return [self.providerRunScene(for: turn, index: index, in: script)]
+        }
         var scenes = turn.calls.enumerated().map { offset, call in
             MockLLMProvider.Scene.toolCall(
                 id: Self.callId(turn: index, call: offset),
@@ -175,6 +182,29 @@ public enum ConversationRunner {
             scenes.append(.text(turn.reply))
         }
         return scenes
+    }
+
+    /// One model call that reports every call as already executed,
+    /// then replies: how FoundationModels surfaces tools it ran itself.
+    private static func providerRunScene(
+        for turn: ConversationTurn,
+        index: Int,
+        in script: ConversationScript
+    ) -> MockLLMProvider.Scene {
+        var events: [ProviderEvent] = [.messageStart(messageId: "t\(index)")]
+        for (offset, call) in turn.calls.enumerated() {
+            let output = script.tools.first { $0.definition.name == call.name }?.output ?? .object([:])
+            events.append(.toolCallExecuted(
+                call: ToolCall(id: Self.callId(turn: index, call: offset), name: call.name, arguments: call.arguments),
+                result: ToolExecutionResult(output: output, isError: false, duration: .zero)
+            ))
+        }
+        if turn.modelFails {
+            return MockLLMProvider.Scene(events)
+        }
+        events.append(.textDelta(turn.reply))
+        events.append(.messageStop(.endTurn))
+        return MockLLMProvider.Scene(events)
     }
 
     private static func seed(_ memories: [String], into system: ConversationSystem) async {
@@ -189,8 +219,20 @@ public enum ConversationRunner {
     /// What a correct history holds after this turn: the user message,
     /// one assistant call plus its result per scripted call, then the
     /// reply, unless the model failed before giving one.
-    private static func expectedKeys(for turn: ConversationTurn, index: Int) -> [String] {
+    private static func expectedKeys(
+        for turn: ConversationTurn,
+        index: Int,
+        in script: ConversationScript
+    ) -> [String] {
         var keys = [HistoryIntegrity.key(.user(turn.user))]
+        if script.providerRunsTools, !turn.modelFails {
+            let calls = turn.calls.enumerated().map { offset, call in
+                ToolCall(id: Self.callId(turn: index, call: offset), name: call.name, arguments: call.arguments)
+            }
+            keys.append(HistoryIntegrity.key(.assistant(turn.reply, toolCalls: calls)))
+            keys.append(contentsOf: calls.map { HistoryIntegrity.key(.tool(callId: $0.id, text: "")) })
+            return keys
+        }
         for (offset, call) in turn.calls.enumerated() {
             let id = Self.callId(turn: index, call: offset)
             keys.append(HistoryIntegrity.key(.assistant(

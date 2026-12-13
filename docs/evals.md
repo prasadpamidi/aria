@@ -212,7 +212,8 @@ verdicts, so none of these depend on size within the ranges tested.
 | S1 | history | Every message of a 200–1,000-turn chat is saved exactly once, in order. | holds | holds | holds |
 | S2 | cost | Tokens per request stay flat as a chat grows: the last tenth of turns costs ≤ 1.25× the second tenth. | fails | holds | holds |
 | S3 | context | Every request fits a 4,096-token on-device window, at any chat length, tool count or result size. | fails | holds | holds |
-| S12 | context | Every request's conversation starts at a user message, and every tool result arrives with its call. | holds | fails | fails |
+| S12 | context | Every tool result in a request arrives with the call that produced it. | holds | fails | fails |
+| S12b | context | Every request's conversation starts at a user message. | holds | fails | fails |
 | S4 | recall | Hundreds of turns after a fact changes, asking about it recalls the latest value and not the old ones. | inconclusive | fails | fails |
 | S5 | recall | Facts stated in the first turns are still recalled hundreds of turns later. | inconclusive | holds | holds |
 | T3 | tools | With 50–200 tools whose names overlap, the tool a turn needs is offered. | holds | fails | fails |
@@ -251,42 +252,46 @@ Full-tier numbers for avyra-today:
   over to pile up. Saved history grows by the full payload, 2.7 MB after six
   500 KB results (S8): expected until the roadmap's result digests exist.
 
-- **Requests start mid-turn.** From turn 5 of every long chat (turn 3 with
-  tools), 1,873 of 1,900 requests open with the assistant's reply instead of a
-  user message (S12): summarization keeps the last four *messages*, not the
-  last turns, so the kept slice starts wherever the count lands. The token
-  window also cuts a call from its result (18 requests with an orphaned tool
-  result). The first Mac run failed every turn from turn 5 with "Unable to
-  tokenize prompt"; a FoundationModels transcript that opens with a response
-  is the suspected cause (see the device section).
+- **Tool results get cut from their calls (S12).** This is what broke the
+  device. FoundationModels runs tools itself, so Aria saves such a turn as
+  the user message, one reply carrying the calls, then the results.
+  Summarization keeps the last four *messages* and the window the last
+  sixteen, so the cut can land between a call and its result, and the request
+  goes system → tool → user. The `-device-shape` scripts replay the long and
+  many-tools chats in that shape (`ConversationScript.providerRunsTools`):
+  the 200-turn chat first orphans a result at turn 15, two turns after its
+  weather lookup. The token window does the same to large results (S9b). 26
+  of 2,113 requests are affected in the full tier.
+- **Requests start mid-turn (S12b).** From turn 5 of every long chat (turn 3
+  with tools), almost every request opens with the assistant's reply, by the
+  same count-based cut. The device has not shown this to fail on its own.
 
-`StressKnownIssueTests` pins S9, S9b and both halves of S12 as known issues,
+`StressKnownIssueTests` pins S9, S9b, S12 (summary, window and token
+window) and S12b as known issues,
 and pins S9's cause: without the token window, the assembler alone keeps the
 result, cut to size.
 
-### On device (first Mac run, 2026-12-13)
+### On device: first baseline (Mac, 2026-12-13)
 
-The macOS build and tests passed and all 13 deterministic verdicts matched
-Linux. On the device, 233 of 242 turns errored:
+FoundationModels on Prasad's Mac, `harness_stress` on PR 54. The macOS build
+and tests pass and every deterministic verdict matches Linux.
 
-- **"Unable to tokenize prompt"** on every turn from turn 5 of the 200-turn
-  chat and of both many-tools chats. Turn 5 is exactly where S12 starts
-  failing in the deterministic tier, so the leading suspect is summarization
-  handing FoundationModels a transcript that opens with a response.
-  `testTokenizeIsolationOnDevice` runs a 30-turn chat through history only,
-  the window only, summarization only and Avyra's defaults to confirm or
-  rule that out, and each failed turn now reports the role sequence of the
-  request that failed and its full error.
-- **Large results overflow FoundationModels' own window (S13).**
-  FoundationModels runs a tool inside its own session, so the result goes
-  straight to the model and never meets Aria's window or assembler. Avyra's
-  MCP bridge (`MCPToolFMBridge`) returns the server's text whole, so on device
-  a 50–500 KB result overflows the 4,096-token window. That is a product bug,
-  not only a runner one: `testLargeResultsOnDevice` now runs each size twice,
-  `raw results` (as shipped) and `bounded results` (cut to Aria's per-result
-  limit inside the bridge, the way the assembler would), to measure what
-  routing results through Aria's bound fixes.
-- Thermal state stayed `fair`; the test process peaked at 66 MB (the model
+- **"Unable to tokenize prompt" is S12.** The first run errored on 233 of 242
+  turns. `testTokenizeIsolationOnDevice` (30 turns per stack) found the
+  trigger: history alone passes all 30 turns, adding the window fails from
+  turn 11, adding summarization fails from turn 5, and both many-tools chats
+  fail from turn 3. At every first failure the request was system → tool →
+  user: the cut had kept a tool result and dropped its call. A request that
+  merely opens with a reply (S12b) was not what failed.
+- **Large results (S13).** FoundationModels runs a tool inside its own
+  session, so the result goes straight to the model and never meets Aria's
+  window or assembler; Avyra's `MCPToolFMBridge` returns the server's text
+  whole. Raw 50 and 500 KB results failed every time. Cut to Aria's
+  per-result limit inside the bridge, most turns worked, but slowly: about
+  10–17 s per turn, p95 26–59 s, and 2 of 8 still overflowed.
+- **Latency grows with the chat.** History only: about 1.5 s per turn at the
+  start, 4.9 s by turn 30.
+- Thermal state stayed `fair`; the test process peaked at 67 MB (the model
   runs out of process).
 
 ### Open hypotheses from the stress tier
@@ -298,7 +303,17 @@ Linux. On the device, 233 of 242 turns errored:
   so the assembler sees them.
 - **S12 fix direction** (not tried): summarize and window by turn
   boundaries (cut only before a user message, never between a call and its
-  result) instead of by message count.
+  result) instead of by message count. Success: S12 and S12b hold, and the
+  device isolation test passes every stack for 30 turns.
+- **S13b** (device, measured once): even with results bounded, 2 of 8 large
+  result turns overflowed and turns took 10–17 s. The 749-token share may be
+  too large for FoundationModels' real tokenizer, or the bound misses what
+  the session adds around a result.
+- **S14** (device, measured once): per-turn latency triples over 30 turns
+  with history alone (1.5 → 4.9 s). That is expected with no window, since
+  every request carries the whole chat. Whether Avyra's stack keeps latency
+  flat, as S2 says it keeps tokens flat, needs a 200-turn device run once
+  S12 is fixed.
 
 - **S10** (measured, no verdict): the harness's own time per turn grows with
   chat length, 1.0 ms to 4.5 ms per turn from the first to the last tenth of a
@@ -325,7 +340,8 @@ ARIA_STRESS_DEVICE_TURNS=1000 ARIA_STRESS_DEVICE_REPORT=/tmp/device.md bundle ex
 
 The device runs take minutes (a 200-turn chat is 200 real model calls). The
 runner changes after the first Mac run (isolation test, bounded results,
-full errors with request shapes) have not been compiled on macOS yet.
+full errors with request shapes) ran on macOS once `GenerationOptions` was
+qualified as `Aria.GenerationOptions`, which the branch now does.
 
 ## Running
 

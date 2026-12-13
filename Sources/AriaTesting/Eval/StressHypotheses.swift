@@ -24,11 +24,13 @@ public enum StressHypotheses {
         let chats = StressFixtures.longChats(scale)
         let tools = StressFixtures.manyToolsChats(scale)
         let results = StressFixtures.largeResultChats(scale)
+        let deviceShape = StressFixtures.providerToolChats(scale)
         return [
-            Self.historyAtScale(chats),
+            Self.historyAtScale(chats + deviceShape),
             Self.tokensFlat(chats),
             Self.fitsWindow(chats + tools + results),
-            Self.requestsStartAtUserTurn(chats + tools + results),
+            Self.toolResultsKeepTheirCall(chats + tools + results + deviceShape),
+            Self.requestsStartAtUserTurn(chats + tools + results + deviceShape),
             Self.latestValueRecalled(chats),
             Self.earlyFactsRecalled(chats),
             Self.rightToolOffered(tools),
@@ -125,35 +127,67 @@ public enum StressHypotheses {
 
     // MARK: Any scenario
 
-    public static func requestsStartAtUserTurn(_ scripts: [ConversationScript]) -> Hypothesis {
+    /// The trigger of FoundationModels' "Unable to tokenize prompt"
+    /// on the Mac: at every first failure the request went system →
+    /// tool → user, a result whose call the window or the summary had
+    /// cut. History alone passed all 30 turns.
+    public static func toolResultsKeepTheirCall(_ scripts: [ConversationScript]) -> Hypothesis {
         Hypothesis(
             id: "S12",
             layer: .context,
-            claim: "Every request's conversation starts at a user message, and every tool result arrives with its call.",
+            claim: "Every tool result in a request arrives with the call that produced it.",
+            scripts: scripts
+        ) { traces in
+            let steps = traces.flatMap(\.turns).flatMap(\.steps)
+            let orphaned = steps.filter { $0.orphanedToolResults > 0 }
+            let evidence = traces.compactMap { trace -> String? in
+                for turn in trace.turns {
+                    if let step = turn.steps.first(where: { $0.orphanedToolResults > 0 }) {
+                        let role = step.firstConversationRole.map { "\($0)" } ?? "none"
+                        return "\(trace.script.name): first at turn \(turn.index + 1), request opens with \(role)"
+                    }
+                }
+                return nil
+            }
+            let count = Measurement(
+                "requests with a result but not its call",
+                Double(orphaned.count),
+                unit: "of \(steps.count)"
+            )
+            return Assessment(
+                orphaned.isEmpty ? .holds : .fails,
+                [count],
+                evidence: Array(evidence.prefix(4))
+            )
+        }
+    }
+
+    /// Weaker than S12: the device has not shown a request that opens
+    /// with a reply to fail on its own, but chat templates expect a
+    /// user message first and the cut that causes it is the same one.
+    public static func requestsStartAtUserTurn(_ scripts: [ConversationScript]) -> Hypothesis {
+        Hypothesis(
+            id: "S12b",
+            layer: .context,
+            claim: "Every request's conversation starts at a user message.",
             scripts: scripts
         ) { traces in
             let steps = traces.flatMap(\.turns).flatMap(\.steps)
             let midTurn = steps.filter { $0.firstConversationRole != nil && $0.firstConversationRole != .user }
-            let orphaned = steps.filter { $0.orphanedToolResults > 0 }
             let evidence = traces.compactMap { trace -> String? in
                 for turn in trace.turns {
                     if let step = turn.steps.first(where: {
-                        ($0.firstConversationRole != nil && $0.firstConversationRole != .user) || $0
-                            .orphanedToolResults > 0
+                        $0.firstConversationRole != nil && $0.firstConversationRole != .user
                     }) {
                         let role = step.firstConversationRole.map { "\($0)" } ?? "none"
-                        return "\(trace.script.name): first at turn \(turn.index + 1), starts with \(role), "
-                            + "\(step.orphanedToolResults) orphaned results"
+                        return "\(trace.script.name): first at turn \(turn.index + 1), starts with \(role)"
                     }
                 }
                 return nil
             }
             return Assessment(
-                midTurn.isEmpty && orphaned.isEmpty ? .holds : .fails,
-                [
-                    Measurement("requests starting mid-turn", Double(midTurn.count), unit: "of \(steps.count)"),
-                    Measurement("requests with orphaned tool results", Double(orphaned.count)),
-                ],
+                midTurn.isEmpty ? .holds : .fails,
+                [Measurement("requests starting mid-turn", Double(midTurn.count), unit: "of \(steps.count)")],
                 evidence: Array(evidence.prefix(4))
             )
         }

@@ -49,10 +49,11 @@
         /// Which middleware makes FoundationModels refuse the prompt?
         ///
         /// The first Mac run failed every turn from turn 5 with "Unable
-        /// to tokenize prompt". Turn 5 is where summarization first
-        /// fires, and S12 shows its kept slice then opens with the
-        /// assistant's reply. The same 30-turn chat through one
-        /// middleware at a time says whether that is the cause.
+        /// to tokenize prompt". This run found the trigger: history
+        /// alone passes, the window fails from turn 11, summarization
+        /// from turn 5, and each first failure sends system → tool →
+        /// user, a result whose call was cut (S12). Kept as the check
+        /// that a fix makes every stack pass.
         func testTokenizeIsolationOnDevice() async throws {
             let script = StressFixtures.longChat(turns: 30)
             let base = ReferenceStackConfiguration.bare
@@ -442,7 +443,7 @@
         func stream(
             messages: [Message],
             tools: [ToolDefinition],
-            options: GenerationOptions
+            options: Aria.GenerationOptions
         ) -> AsyncThrowingStream<ProviderEvent, any Error> {
             self.recorder.record(messages)
             return self.inner.stream(messages: messages, tools: tools, options: options)
@@ -451,7 +452,7 @@
         func stream(
             messages: [Message],
             executableTools: [AnyTool],
-            options: GenerationOptions
+            options: Aria.GenerationOptions
         ) -> AsyncThrowingStream<ProviderEvent, any Error> {
             self.recorder.record(messages)
             return self.inner.stream(messages: messages, executableTools: executableTools, options: options)

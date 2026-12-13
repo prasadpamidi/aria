@@ -54,14 +54,41 @@ struct StressKnownIssueTests {
         }
     }
 
-    // MARK: S12 — requests that start mid-turn
+    // MARK: S12 — a tool result cut from its call
 
-    /// Suspected cause of "Unable to tokenize prompt" on every turn
-    /// from turn 5 of the on-device run: summarization keeps the last
-    /// four *messages*, so after four plain turns the kept slice opens
-    /// with the assistant's reply, and FoundationModels gets a
-    /// transcript whose first entry is a response with no prompt.
-    @Test("S12: a summarized request still starts at a user message")
+    /// The trigger of "Unable to tokenize prompt" on the Mac: with the
+    /// model running its own tools (FoundationModels), Aria saves each
+    /// turn as user, reply-with-calls, results. Summarization keeps the
+    /// last four messages and the window the last sixteen, so the cut
+    /// can land between a call and its result, and the request goes
+    /// system → tool → user.
+    @Test("S12: with the model running its own tools, summary and window keep each result with its call")
+    func deviceShapeKeepsCallWithResult() async {
+        // 40 turns: the weather lookup lands on turn 13.
+        let script = StressFixtures.longChat(turns: 40).withProviderRunningTools(name: "device-shape")
+        let summarized = await Self.orphanedTurns(script, ReferenceStackConfiguration.bare.with {
+            $0.summarization = ReferenceStackConfiguration.Summarization(triggerAfterTurns: 8, keepRecentTurns: 4)
+        })
+        let windowed = await Self.orphanedTurns(script, ReferenceStackConfiguration.bare.with {
+            $0.windowMaxTurns = 16
+            $0.windowMaxTokens = 4000
+        })
+        let historyOnly = await Self.orphanedTurns(script, .bare)
+        // History alone is clean, as it was on the device.
+        #expect(historyOnly.isEmpty)
+        withKnownIssue("S12: HistorySummarizationMiddleware keeps a slice that can start at a tool result") {
+            #expect(summarized.isEmpty, "turns \(summarized)")
+        }
+        withKnownIssue("S12: HistoryWindowMiddleware's edge can fall between a call and its result") {
+            #expect(windowed.isEmpty, "turns \(windowed)")
+        }
+    }
+
+    // MARK: S12b — a request that starts with a reply
+
+    /// Not shown to fail on the device by itself (S12 is the trigger
+    /// there), but the same count-based cut makes it.
+    @Test("S12b: a summarized request still starts at a user message")
     func summarizedRequestStartsAtUser() async throws {
         let history = InMemoryChatHistory()
         var last: MockLLMProvider?
@@ -79,7 +106,7 @@ struct StressKnownIssueTests {
             last = provider
         }
         let request = try #require(last?.invocations.last?.messages)
-        withKnownIssue("S12: HistorySummarizationMiddleware keeps a slice that can open with a reply") {
+        withKnownIssue("S12b: HistorySummarizationMiddleware keeps a slice that can open with a reply") {
             #expect(request.first { $0.role != .system }?.role == .user)
         }
     }
@@ -111,6 +138,15 @@ struct StressKnownIssueTests {
     }
 
     // MARK: Private
+
+    /// Turns (1-based) with a request carrying a result but not its call.
+    private static func orphanedTurns(
+        _ script: ConversationScript,
+        _ configuration: ReferenceStackConfiguration
+    ) async -> [Int] {
+        let trace = await ConversationRunner.run(script, system: ReferenceStack.system(configuration))
+        return trace.turns.filter { $0.steps.contains { $0.orphanedToolResults > 0 } }.map { $0.index + 1 }
+    }
 
     private static let thread = "stress-known-issue"
     private static let tool = StressFixtures.largeResultTools(kilobytes: 50)[1]
