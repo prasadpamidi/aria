@@ -138,6 +138,12 @@ platform :ios do
     UI.success("Core tests passed")
   end
 
+  desc "Run the harness eval and known-issue tests (Linux-safe). Set ARIA_EVAL_REPORT to save the report"
+  lane :harness_evals do
+    in_root("swift test --filter 'HarnessEvalTests|KnownIssueRegressionTests'")
+    UI.success("Harness evals ran")
+  end
+
   desc "Run the CLI demo (`swift run AriaCLI`)"
   lane :cli_demo do
     in_root("swift run AriaCLI")

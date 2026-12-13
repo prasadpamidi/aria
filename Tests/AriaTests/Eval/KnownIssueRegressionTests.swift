@@ -1,0 +1,166 @@
+import Aria
+import AriaTesting
+import Foundation
+import Testing
+
+// MARK: - KnownIssueRegressionTests
+
+/// Focused reproductions of bugs the harness eval found, run through
+/// the real `Agent` loop rather than by calling a middleware directly.
+///
+/// Each is wrapped in `withKnownIssue`, so CI stays green while the bug
+/// exists and turns red the moment it is fixed: Swift Testing fails a
+/// known-issue block that records no issue. When that happens, delete
+/// the wrapper and keep the test as a regression guard.
+@Suite("Known issues: middleware composition")
+struct KnownIssueRegressionTests {
+    // MARK: R1 — history persistence
+
+    @Test("R1: saved history keeps every turn once the window trims the prompt")
+    func historySurvivesWindow() async throws {
+        let history = InMemoryChatHistory()
+        let turns = (1...8).map { "message \($0)" }
+        try await Self.run(turns) {
+            [HistoryMiddleware(history: history), HistoryWindowMiddleware(maxTurns: 6)]
+        }
+        let saved = try await history.messages(threadId: Self.thread).map(\.textContent)
+        withKnownIssue("R1: HistoryMiddleware saves by index; the window shifts indices") {
+            #expect(saved == Self.transcript(turns))
+        }
+    }
+
+    @Test("R1: saved history keeps every turn once summarization kicks in")
+    func historySurvivesSummarization() async throws {
+        let history = InMemoryChatHistory()
+        let turns = (1...6).map { "message \($0)" }
+        try await Self.run(turns) {
+            [
+                HistoryMiddleware(history: history),
+                HistorySummarizationMiddleware(triggerAfterTurns: 4, keepRecentTurns: 2) { _ in "summary" },
+            ]
+        }
+        let saved = try await history.messages(threadId: Self.thread).map(\.textContent)
+        withKnownIssue("R1: summarization shrinks the list below the saved count, so later turns are not saved") {
+            #expect(saved == Self.transcript(turns))
+        }
+    }
+
+    @Test("R1: recalled memories are not saved into chat history")
+    func recallBlockNotSaved() async throws {
+        let history = InMemoryChatHistory()
+        let memory = DefaultMemoryStore(
+            embedder: BagOfWordsEmbedder(),
+            store: InMemoryVectorStore(dimensions: 256)
+        )
+        _ = try await memory.remember(MemoryItem(content: "user is vegetarian"), namespace: ["user"])
+        try await Self.run(["plan a vegetarian dinner"]) {
+            [
+                HistoryMiddleware(history: history),
+                RAGMiddleware(memoryStore: memory, namespace: ["user"], instructionPrefix: "## Memories"),
+            ]
+        }
+        let roles = try await history.messages(threadId: Self.thread).map(\.role)
+        withKnownIssue("R1: RAG inserts its block after the saved count, so it is saved as conversation") {
+            #expect(!roles.contains(.system))
+        }
+    }
+
+    // MARK: F1 — fact extraction
+
+    @Test("F1: automatic fact extraction runs on a real turn")
+    func extractionRunsInLoop() async throws {
+        let probe = ConversationProbe()
+        let extractor = probe.counting("extract") { (message: Message) in
+            PatternFactExtractor.extract(message.textContent)
+        }
+        let gate = probe.gate(wrapping: AcceptingGate())
+        try await Self.run(["I'm vegetarian, by the way"]) {
+            [FactExtractionMiddleware(gate: gate, extractor: extractor)]
+        }
+        let snapshot = probe.drain()
+        withKnownIssue("F1: afterStep requires the last message to be the user's; the loop always appends the reply first") {
+            #expect(snapshot.auxiliaryCalls["extract"] == 1)
+            #expect(snapshot.proposals.map(\.fact) == ["user is vegetarian"])
+        }
+    }
+
+    // MARK: R2 — unknown tool
+
+    @Test("R2: a call to a tool that doesn't exist does not end the turn")
+    func unknownToolIsRecoverable() async throws {
+        let provider = MockLLMProvider(scenes: [
+            .toolCall(id: "c1", name: "weather_lookup", arguments: [:]),
+            .text("I couldn't check that."),
+        ])
+        let agent = Agent(config: AgentConfig(provider: provider, tools: [ConversationFixtures.weatherTool]))
+        var failed = false
+        do {
+            for try await _ in agent.stream(.message(.user("weather in Rome?"))) { }
+        } catch {
+            failed = true
+        }
+        withKnownIssue("R2: AgentToolExecution throws toolNotFound, which ends the run") {
+            #expect(!failed)
+        }
+    }
+
+    // MARK: Controls
+
+    /// The same loop with nothing reshaping the list saves correctly,
+    /// which pins the failures above on middleware composition.
+    @Test("Control: history alone saves every turn")
+    func historyAloneIsIntact() async throws {
+        let history = InMemoryChatHistory()
+        let turns = (1...8).map { "message \($0)" }
+        try await Self.run(turns) { [HistoryMiddleware(history: history)] }
+        let saved = try await history.messages(threadId: Self.thread).map(\.textContent)
+        #expect(saved == Self.transcript(turns))
+    }
+
+    @Test("Control: the candidate run-scoped history fixes the window case")
+    func candidateHistorySurvivesWindow() async throws {
+        let history = InMemoryChatHistory()
+        let turns = (1...8).map { "message \($0)" }
+        try await Self.run(turns) {
+            [RunScopedHistoryMiddleware(history: history), HistoryWindowMiddleware(maxTurns: 6)]
+        }
+        let saved = try await history.messages(threadId: Self.thread).map(\.textContent)
+        #expect(saved == Self.transcript(turns))
+    }
+
+    // MARK: Private
+
+    private static let thread = "known-issues"
+
+    private static func transcript(_ turns: [String]) -> [String] {
+        turns.flatMap { [$0, "reply to \($0)"] }
+    }
+
+    /// One agent per turn, as Avyra's chat builds them.
+    private static func run(
+        _ turns: [String],
+        middleware: () -> [any AgentMiddleware]
+    ) async throws {
+        for turn in turns {
+            let provider = MockLLMProvider(scenes: [.text("reply to \(turn)")])
+            let agent = Agent(config: AgentConfig(
+                provider: provider,
+                threadId: Self.thread,
+                middleware: middleware()
+            ))
+            for try await _ in agent.stream(.message(.user(turn))) { }
+        }
+    }
+}
+
+// MARK: - AcceptingGate
+
+private struct AcceptingGate: MemoryGate {
+    func propose(
+        fact: String,
+        source _: MemorySource,
+        metadata _: [String: JSONValue]
+    ) async throws -> MemoryGateDecision {
+        .accepted(memoryId: UUID().uuidString, normalizedContent: fact)
+    }
+}

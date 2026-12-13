@@ -1,0 +1,153 @@
+import Aria
+import Foundation
+
+// MARK: - ScriptedTool
+
+/// A tool the scripted conversation can call, with a canned result.
+///
+/// The output is fixed so a run is deterministic, and its size is
+/// chosen by the fixture. That is the point for cost hypotheses: a
+/// 600-token result tells you how much of the window old tool output
+/// occupies three turns later, which a real tool's variable output
+/// would blur.
+public struct ScriptedTool: Sendable {
+    // MARK: Lifecycle
+
+    public init(_ definition: ToolDefinition, output: JSONValue) {
+        self.definition = definition
+        self.output = output
+    }
+
+    // MARK: Public
+
+    public let definition: ToolDefinition
+    public let output: JSONValue
+
+    /// Executable form handed to the system under test.
+    public var anyTool: AnyTool {
+        let output = self.output
+        return AnyTool(definition: self.definition) { _, _ in output }
+    }
+}
+
+// MARK: - ScriptedToolCall
+
+/// A tool call the scripted model makes during a turn, one per step.
+public struct ScriptedToolCall: Sendable {
+    // MARK: Lifecycle
+
+    public init(_ name: String, arguments: JSONValue = .object([:])) {
+        self.name = name
+        self.arguments = arguments
+    }
+
+    // MARK: Public
+
+    public let name: String
+    public let arguments: JSONValue
+}
+
+// MARK: - TurnExpectation
+
+/// What should be observable after one turn.
+///
+/// Every check is a case-insensitive substring match, so a fixture can
+/// say "vegetarian" without committing to how a validator phrases the
+/// stored fact.
+public struct TurnExpectation: Sendable {
+    // MARK: Lifecycle
+
+    public init(
+        factsProposed: [String] = [],
+        recalled: [String] = [],
+        notRecalled: [String] = [],
+        toolsOffered: [String] = []
+    ) {
+        self.factsProposed = factsProposed
+        self.recalled = recalled
+        self.notRecalled = notRecalled
+        self.toolsOffered = toolsOffered
+    }
+
+    // MARK: Public
+
+    /// Each must appear in at least one memory proposal this turn.
+    public let factsProposed: [String]
+    /// Each must appear in at least one recalled memory this turn.
+    public let recalled: [String]
+    /// None may appear in any recalled memory this turn.
+    public let notRecalled: [String]
+    /// Each tool name must be offered on the turn's first model call.
+    public let toolsOffered: [String]
+
+    public var isEmpty: Bool {
+        self.factsProposed.isEmpty && self.recalled.isEmpty
+            && self.notRecalled.isEmpty && self.toolsOffered.isEmpty
+    }
+}
+
+// MARK: - ConversationTurn
+
+/// One user message, what the scripted model does with it, and what
+/// should be true afterwards.
+public struct ConversationTurn: Sendable {
+    // MARK: Lifecycle
+
+    /// - Parameters:
+    ///   - user: The user's message.
+    ///   - calls: Tool calls the model makes, one per step, before it
+    ///     replies.
+    ///   - reply: The model's final text. Defaults to a short
+    ///     acknowledgement that quotes the user, so history checks can
+    ///     tell turns apart.
+    ///   - expect: Checks to run after the turn.
+    public init(
+        _ user: String,
+        calls: [ScriptedToolCall] = [],
+        reply: String? = nil,
+        expect: TurnExpectation = TurnExpectation()
+    ) {
+        self.user = user
+        self.calls = calls
+        self.reply = reply ?? "Noted: \(user)"
+        self.expect = expect
+    }
+
+    // MARK: Public
+
+    public let user: String
+    public let calls: [ScriptedToolCall]
+    public let reply: String
+    public let expect: TurnExpectation
+}
+
+// MARK: - ConversationScript
+
+/// A multi-turn chat with a scripted model.
+///
+/// The model is scripted so the *harness* is what gets measured: what
+/// it saves, recalls, offers and spends around a fixed conversation.
+/// Whether a real model would have made the same calls is a separate
+/// question, answered by `TaskEval` against a live provider.
+public struct ConversationScript: Sendable {
+    // MARK: Lifecycle
+
+    public init(
+        name: String,
+        note: String = "",
+        tools: [ScriptedTool] = [],
+        turns: [ConversationTurn]
+    ) {
+        self.name = name
+        self.note = note
+        self.tools = tools
+        self.turns = turns
+    }
+
+    // MARK: Public
+
+    public let name: String
+    public let note: String
+    public let tools: [ScriptedTool]
+    public let turns: [ConversationTurn]
+}

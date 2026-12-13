@@ -7,6 +7,17 @@ and Aria adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- **Harness eval in `AriaTesting`.** Scripted multi-turn conversations run
+  against configurable middleware stacks and test one hypothesis per harness
+  layer (history, context, memory, recall, tools, cost, loop, device), with a
+  markdown report comparing arms. See `docs/evals.md` and
+  `bundle exec fastlane harness_evals`.
+- Known-issue regression tests for history loss when middleware rewrites
+  messages, fact extraction never firing in the agent loop, and unknown tool
+  calls ending the run.
+
 ## [0.13.0] - 2026-09-09
 
 ### Added

@@ -1,0 +1,96 @@
+import Aria
+import AriaTesting
+import Foundation
+import Testing
+
+// MARK: - HarnessEvalTests
+
+@Suite("Harness eval")
+struct HarnessEvalTests {
+    // MARK: The eval itself
+
+    /// If the control arm loses history, the runner is wrong, not the
+    /// harness: it has nothing that reshapes messages.
+    @Test("Control arm saves every message, so the history check is sound")
+    func controlArmIsIntact() async {
+        let system = ReferenceStack.system(.bare)
+        let trace = await ConversationRunner.run(ConversationFixtures.longChat, system: system)
+        #expect(trace.turns.count == 20)
+        #expect(trace.turns.allSatisfy { $0.error == nil })
+        #expect(trace.finalHistory.isIntact, "missing: \(trace.finalHistory.missing.prefix(3))")
+    }
+
+    @Test("Runner measures tool definitions and results on each request")
+    func runnerMeasuresToolCost() async {
+        let system = ReferenceStack.system(.bare)
+        let trace = await ConversationRunner.run(ConversationFixtures.toolHeavy, system: system)
+        let first = try? #require(trace.turns.first?.steps.last)
+        #expect((first?.toolDefinitionTokens ?? 0) > 0)
+        #expect((first?.toolResultTokens ?? 0) > 0)
+        // Bare arm keeps every result, so the last request carries the most.
+        let results = trace.turns.compactMap { $0.steps.last?.toolResultTokens }
+        #expect(results.last ?? 0 > results.first ?? 0)
+    }
+
+    @Test("Turn expectations are checked against what the probe saw")
+    func expectationsAreChecked() async {
+        let script = ConversationScript(
+            name: "expectations",
+            tools: [],
+            turns: [ConversationTurn("hello", expect: TurnExpectation(factsProposed: ["anything"]))]
+        )
+        let trace = await ConversationRunner.run(script, system: ReferenceStack.system(.bare))
+        #expect(trace.turns.first?.expectationFailures == ["fact not proposed: anything"])
+    }
+
+    // MARK: Doubles
+
+    @Test("Pattern extractor recognizes first-person facts and skips chatter")
+    func patternExtractor() {
+        #expect(PatternFactExtractor.extract("I'm vegetarian, by the way") == ["user is vegetarian"])
+        #expect(PatternFactExtractor.extract("Actually I moved to Austin last week") == ["user lives in austin"])
+        #expect(PatternFactExtractor.extract("I live in Dublin, CA") == ["user lives in dublin ca"])
+        #expect(PatternFactExtractor.extract("I'm not sure what to cook tonight").isEmpty)
+        #expect(PatternFactExtractor.extract("What is 17 times 23?").isEmpty)
+    }
+
+    @Test("Bag-of-words embedder scores shared vocabulary above unrelated text")
+    func bagOfWords() async throws {
+        let embedder = BagOfWordsEmbedder()
+        let vectors = try await embedder.embed(["user lives in austin", "where do I live", "17 times 23"])
+        func cosine(_ lhs: [Float], _ rhs: [Float]) -> Float {
+            zip(lhs, rhs).reduce(0) { $0 + $1.0 * $1.1 }
+        }
+        #expect(cosine(vectors[0], vectors[1]) > cosine(vectors[0], vectors[2]))
+    }
+
+    // MARK: Baseline
+
+    /// Runs the whole catalog against three arms and prints the table.
+    ///
+    /// Asserts only what must be true for the numbers to mean
+    /// anything; the verdicts themselves are the output. Set
+    /// `ARIA_EVAL_REPORT` to a file path to keep the Markdown.
+    @Test("Baseline: hypothesis catalog across control, today, and candidate fixes")
+    func baseline() async throws {
+        let report = await HarnessEval(hypotheses: HarnessHypotheses.all).run(arms: Self.arms)
+        let markdown = report.markdown()
+        print(markdown)
+        if let path = ProcessInfo.processInfo.environment["ARIA_EVAL_REPORT"] {
+            try markdown.write(toFile: path, atomically: true, encoding: .utf8)
+        }
+        #expect(report.results.count == HarnessHypotheses.all.count * Self.arms.count)
+        #expect(report.result("R1", arm: "control")?.assessment.verdict == .holds)
+    }
+
+    // MARK: Internal
+
+    static let arms: [HarnessArm] = [
+        ReferenceStack.arm("control", .bare),
+        ReferenceStack.arm("avyra-today", .avyraDefaults),
+        ReferenceStack.arm("avyra+fixes", ReferenceStackConfiguration.avyraDefaults.with {
+            $0.candidates = [.runScopedHistory, .runEndExtraction]
+            $0.ragMinimumScore = 0.3
+        }),
+    ]
+}

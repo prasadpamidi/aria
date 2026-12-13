@@ -1,0 +1,250 @@
+import Aria
+import Foundation
+
+// MARK: - ReferenceStackConfiguration
+
+/// The knobs of a chat harness built from Aria's own middleware.
+///
+/// `avyraDefaults` mirrors how Avyra wires its chat today (middleware
+/// order, window, summarization, recall, extraction, dedup, budget), so
+/// a hypothesis measured against it says something about the shipping
+/// app without needing the app. Variants change one knob at a time,
+/// which is what makes an arm comparison mean anything.
+public struct ReferenceStackConfiguration: Sendable {
+    // MARK: Lifecycle
+
+    public init(
+        historyEnabled: Bool = true,
+        summarization: Summarization? = nil,
+        windowMaxTurns: Int? = nil,
+        windowMaxTokens: Int? = nil,
+        ragTopK: Int? = nil,
+        ragMinimumScore: Float? = nil,
+        factExtraction: Bool = false,
+        dedupThreshold: Float? = 0.85,
+        contextBudget: ContextBudget? = nil,
+        useAssembler: Bool = false,
+        pinnedToolNames: Set<String> = [],
+        unrankedFillLimit: Int? = nil,
+        systemPrompt: String = "You are a helpful assistant.",
+        candidates: Set<CandidateFix> = []
+    ) {
+        self.historyEnabled = historyEnabled
+        self.summarization = summarization
+        self.windowMaxTurns = windowMaxTurns
+        self.windowMaxTokens = windowMaxTokens
+        self.ragTopK = ragTopK
+        self.ragMinimumScore = ragMinimumScore
+        self.factExtraction = factExtraction
+        self.dedupThreshold = dedupThreshold
+        self.contextBudget = contextBudget
+        self.useAssembler = useAssembler
+        self.pinnedToolNames = pinnedToolNames
+        self.unrankedFillLimit = unrankedFillLimit
+        self.systemPrompt = systemPrompt
+        self.candidates = candidates
+    }
+
+    // MARK: Public
+
+    /// Proposed fixes to swap in for the shipped middleware; see
+    /// `CandidateMiddleware.swift`.
+    public enum CandidateFix: String, Sendable, Hashable {
+        /// `RunScopedHistoryMiddleware` instead of `HistoryMiddleware`.
+        case runScopedHistory
+        /// `RunEndFactExtractionMiddleware` instead of
+        /// `FactExtractionMiddleware`.
+        case runEndExtraction
+    }
+
+    public struct Summarization: Sendable {
+        public init(triggerAfterTurns: Int, keepRecentTurns: Int) {
+            self.triggerAfterTurns = triggerAfterTurns
+            self.keepRecentTurns = keepRecentTurns
+        }
+
+        public let triggerAfterTurns: Int
+        public let keepRecentTurns: Int
+    }
+
+    /// Avyra's chat as of avyra 8f41248: `AvyraSettings` defaults and
+    /// `ChatScreen.makeMiddleware` / `contextBudget(for:)` for a
+    /// 4,096-token on-device provider.
+    public static let avyraDefaults = ReferenceStackConfiguration(
+        summarization: Summarization(triggerAfterTurns: 8, keepRecentTurns: 4),
+        windowMaxTurns: 16,
+        windowMaxTokens: 4000,
+        ragTopK: 4,
+        factExtraction: true,
+        contextBudget: ContextBudget(total: 4096, reservedForOutput: 768, maxTools: 6),
+        useAssembler: true,
+        unrankedFillLimit: 0
+    )
+
+    /// History persistence and nothing else: the control arm. If a
+    /// hypothesis fails here, suspect the eval before the harness.
+    public static let bare = ReferenceStackConfiguration()
+
+    public var historyEnabled: Bool
+    public var summarization: Summarization?
+    public var windowMaxTurns: Int?
+    public var windowMaxTokens: Int?
+    public var ragTopK: Int?
+    public var ragMinimumScore: Float?
+    public var factExtraction: Bool
+    public var dedupThreshold: Float?
+    public var contextBudget: ContextBudget?
+    public var useAssembler: Bool
+    public var pinnedToolNames: Set<String>
+    public var unrankedFillLimit: Int?
+    public var systemPrompt: String
+    public var candidates: Set<CandidateFix>
+
+    /// A copy with some fields changed, for building variant arms.
+    public func with(_ change: (inout Self) -> Void) -> Self {
+        var copy = self
+        change(&copy)
+        return copy
+    }
+}
+
+// MARK: - ReferenceStack
+
+/// Builds conversation systems from a `ReferenceStackConfiguration`.
+public enum ReferenceStack {
+    // MARK: Public
+
+    /// Prefix of the recalled-memory block, matching Avyra's.
+    public static let memoryPrefix = "## What you know about the user (not about yourself)"
+
+    /// An arm for `HarnessEval`.
+    public static func arm(
+        _ label: String,
+        _ configuration: ReferenceStackConfiguration,
+        embedder: any Embedder = BagOfWordsEmbedder()
+    ) -> HarnessArm {
+        HarnessArm(label) { _ in
+            Self.system(configuration, embedder: embedder)
+        }
+    }
+
+    /// A fresh system: empty history, empty memory.
+    public static func system(
+        _ configuration: ReferenceStackConfiguration,
+        embedder: any Embedder = BagOfWordsEmbedder()
+    ) -> ConversationSystem {
+        let history = InMemoryChatHistory()
+        let namespace = ["user"]
+        let memory = DefaultMemoryStore(
+            embedder: embedder,
+            store: InMemoryVectorStore(dimensions: embedder.dimensions)
+        )
+        return ConversationSystem(history: history, memory: memory, memoryNamespace: namespace) { environment in
+            let middleware = Self.middleware(
+                configuration,
+                history: history,
+                memory: memory,
+                namespace: namespace,
+                probe: environment.probe
+            )
+            let assembler: (any ContextAssembler)? =
+                configuration.useAssembler
+                    ? DefaultContextAssembler(
+                        pinnedToolNames: configuration.pinnedToolNames,
+                        unrankedFillLimit: configuration.unrankedFillLimit,
+                        memoryMessagePrefix: Self.memoryPrefix,
+                        onAllocation: { environment.probe.recordAllocation($0) }
+                    )
+                    : nil
+            return Agent(config: AgentConfig(
+                provider: environment.provider,
+                tools: environment.tools,
+                systemPrompt: configuration.systemPrompt,
+                threadId: environment.threadId,
+                middleware: middleware,
+                contextAssembler: assembler,
+                contextBudget: configuration.contextBudget
+            ))
+        }
+    }
+
+    /// A summary that is deterministic and says what it covered.
+    public static func summarize(_ messages: [Message]) -> String {
+        let users = messages.filter { $0.role == .user }.map { String($0.textContent.prefix(40)) }
+        return "Covered \(messages.count) messages. User said: " + users.joined(separator: "; ")
+    }
+
+    // MARK: Private
+
+    /// Same order as Avyra's `ChatScreen.makeMiddleware`.
+    private static func middleware(
+        _ configuration: ReferenceStackConfiguration,
+        history: any ChatHistory,
+        memory: any MemoryStore,
+        namespace: [String],
+        probe: ConversationProbe
+    ) -> [any AgentMiddleware] {
+        var middleware: [any AgentMiddleware] = []
+        if configuration.historyEnabled {
+            if configuration.candidates.contains(.runScopedHistory) {
+                middleware.append(RunScopedHistoryMiddleware(history: history))
+            } else {
+                middleware.append(HistoryMiddleware(history: history))
+            }
+        }
+        if let summarization = configuration.summarization {
+            middleware.append(HistorySummarizationMiddleware(
+                triggerAfterTurns: summarization.triggerAfterTurns,
+                keepRecentTurns: summarization.keepRecentTurns,
+                summarizer: probe.counting("summarize") { messages in Self.summarize(messages) }
+            ))
+        }
+        if configuration.windowMaxTurns != nil || configuration.windowMaxTokens != nil {
+            middleware.append(HistoryWindowMiddleware(
+                maxTurns: configuration.windowMaxTurns,
+                maxTokens: configuration.windowMaxTokens
+            ))
+        }
+        if let topK = configuration.ragTopK {
+            middleware.append(RAGMiddleware(
+                memoryStore: memory,
+                namespace: namespace,
+                topK: topK,
+                minimumScore: configuration.ragMinimumScore,
+                instructionPrefix: Self.memoryPrefix,
+                onRecall: { probe.recordRecall($0) }
+            ))
+        }
+        if configuration.factExtraction {
+            let gate = ValidatingMemoryGate(
+                store: memory,
+                namespace: namespace,
+                dedupThreshold: configuration.dedupThreshold,
+                normalize: { fact, _ in
+                    // Identity: Avyra's validator is a model call, so
+                    // it is counted as one, but its rewriting is not
+                    // reproduced.
+                    probe.recordAuxiliaryCall("normalize")
+                    return fact
+                }
+            )
+            let extractor = probe.counting("extract") { (message: Message) in
+                PatternFactExtractor.extract(message.textContent)
+            }
+            if configuration.candidates.contains(.runEndExtraction) {
+                let probedGate = probe.gate(wrapping: gate)
+                middleware.append(RunEndFactExtractionMiddleware(gate: probedGate, extractor: extractor))
+            } else {
+                middleware.append(FactExtractionMiddleware(
+                    gate: probe.gate(wrapping: gate),
+                    extractor: extractor,
+                    extraMetadata: { state in
+                        let userText = state.messages.last { $0.role == .user }?.textContent ?? ""
+                        return ["thread_id": .string(state.threadId), "sourceText": .string(userText)]
+                    }
+                ))
+            }
+        }
+        return middleware
+    }
+}
