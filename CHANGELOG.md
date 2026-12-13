@@ -17,6 +17,17 @@ and Aria adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Known-issue regression tests for history loss when middleware rewrites
   messages, fact extraction never firing in the agent loop, and unknown tool
   calls ending the run.
+- History persistence matrix test (summarization × window × recall) and a
+  new R1d hypothesis for turns that end in a model error.
+
+### Fixed
+
+- **Chat history lost in long chats.** `HistoryMiddleware` saved by position,
+  so once `HistoryWindowMiddleware` or `HistorySummarizationMiddleware`
+  shortened the message list, later turns were never saved, and
+  `RAGMiddleware`'s recalled-memory block could be saved as conversation. It
+  now tracks saved messages by identity and never saves injected `.system`
+  context.
 
 ## [0.13.0] - 2026-09-09
 

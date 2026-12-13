@@ -96,7 +96,7 @@ Auto-installed by `Agent.init` when their dependencies are present:
 
 - `LoggingMiddleware` — emits `swift-log` lines for each step.
 - `CheckpointMiddleware` — writes a checkpoint after every step (if `checkpointer` is configured).
-- `HistoryMiddleware` — loads persisted history on `beforeRun` and writes new messages to `ChatHistory` after every step (if `history` is configured).
+- `HistoryMiddleware` — loads persisted history on `beforeRun` and, after every step, saves the run's conversation to `ChatHistory`: the run's input, then each assistant and tool message the loop appended, once and in order. It tracks what is already stored by identity rather than by position, so the window, summarization and recall middleware can reshape `state.messages` freely; `.system` context they inject (summaries, recalled memories) is never saved.
 
 User-composable (you add these to `AgentConfig.middleware` as needed):
 
