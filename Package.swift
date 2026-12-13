@@ -137,7 +137,8 @@ let package = Package(
     dependencies: [
         // MARK: - Always-on dependencies
 
-        .package(url: "https://github.com/apple/swift-log.git", from: "1.5.0"),
+        // Capped below 1.18: 1.18.0 uses @nonexhaustive, which the Xcode 26.0.1 CI runner rejects.
+        .package(url: "https://github.com/apple/swift-log.git", "1.5.0" ..< "1.18.0"),
         .package(url: "https://github.com/apple/swift-collections.git", from: "1.1.0"),
         // OpenTelemetry-compatible tracing + metrics. The libraries are
         // protocol-only and ship with no-op defaults; consumers wire up

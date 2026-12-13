@@ -1,0 +1,231 @@
+import Aria
+import Foundation
+
+// MARK: - ConversationTurnEnvironment
+
+/// What a system under test receives to build its agent for one turn.
+public struct ConversationTurnEnvironment: Sendable {
+    public let script: ConversationScript
+    public let turnIndex: Int
+    public let threadId: String
+    /// Scripted for exactly this turn: its tool calls, then its reply.
+    public let provider: MockLLMProvider
+    /// The script's tools, executable.
+    public let tools: [AnyTool]
+    /// Wire into middleware hooks; see `ConversationProbe`.
+    public let probe: ConversationProbe
+}
+
+// MARK: - ConversationSystem
+
+/// A harness configuration under test, for one script run.
+///
+/// Built fresh per script so no state leaks between scripts. The agent
+/// is then built per turn, which is how Avyra's chat runs today; a
+/// system that keeps a long-lived session can capture it in the
+/// closure instead.
+public struct ConversationSystem: Sendable {
+    // MARK: Lifecycle
+
+    public init(
+        history: any ChatHistory,
+        memory: (any MemoryStore)? = nil,
+        memoryNamespace: [String] = ["user"],
+        makeAgent: @escaping @Sendable (ConversationTurnEnvironment) async -> Agent
+    ) {
+        self.history = history
+        self.memory = memory
+        self.memoryNamespace = memoryNamespace
+        self.makeAgent = makeAgent
+    }
+
+    // MARK: Public
+
+    public let history: any ChatHistory
+    public let memory: (any MemoryStore)?
+    public let memoryNamespace: [String]
+    public let makeAgent: @Sendable (ConversationTurnEnvironment) async -> Agent
+}
+
+// MARK: - ConversationRunner
+
+/// Drives a script through a system and records what happened.
+public enum ConversationRunner {
+    // MARK: Public
+
+    public static func run(
+        _ script: ConversationScript,
+        system: ConversationSystem,
+        tokenCounter: any TokenCounter = HeuristicTokenCounter()
+    ) async -> ConversationTrace {
+        let threadId = "eval-\(script.name)"
+        let probe = ConversationProbe()
+        let tools = script.tools.map(\.anyTool)
+        var expected: [String] = []
+        var turns: [TurnTrace] = []
+
+        for (index, turn) in script.turns.enumerated() {
+            let provider = MockLLMProvider(scenes: Self.scenes(for: turn, index: index))
+            let environment = ConversationTurnEnvironment(
+                script: script,
+                turnIndex: index,
+                threadId: threadId,
+                provider: provider,
+                tools: tools,
+                probe: probe
+            )
+            let agent = await system.makeAgent(environment)
+            let outcome = await Self.stream(agent, user: turn.user)
+            expected.append(contentsOf: Self.expectedKeys(for: turn, index: index))
+
+            let persisted = await (try? system.history.messages(threadId: threadId)) ?? []
+            let memories = await Self.memories(in: system)
+            let snapshot = probe.drain()
+            let steps = provider.invocations.map { Self.measure($0, counter: tokenCounter) }
+            let failures = Self.check(turn.expect, steps: steps, probe: snapshot)
+            turns.append(TurnTrace(
+                index: index,
+                user: turn.user,
+                answer: outcome.answer,
+                error: outcome.error,
+                toolsCalled: outcome.toolsCalled,
+                steps: steps,
+                probe: snapshot,
+                history: HistoryIntegrity(expected: expected, persisted: persisted.map(HistoryIntegrity.key)),
+                memories: memories,
+                expectationFailures: failures,
+                expectationCount: Self.count(turn.expect)
+            ))
+        }
+        return ConversationTrace(script: script, turns: turns)
+    }
+
+    // MARK: Internal
+
+    static func callId(turn: Int, call: Int) -> String {
+        "t\(turn)c\(call)"
+    }
+
+    // MARK: Private
+
+    private struct StreamOutcome {
+        let answer: String
+        let error: String?
+        let toolsCalled: [String]
+    }
+
+    private static func scenes(for turn: ConversationTurn, index: Int) -> [MockLLMProvider.Scene] {
+        var scenes = turn.calls.enumerated().map { offset, call in
+            MockLLMProvider.Scene.toolCall(
+                id: Self.callId(turn: index, call: offset),
+                name: call.name,
+                arguments: call.arguments
+            )
+        }
+        scenes.append(.text(turn.reply))
+        return scenes
+    }
+
+    /// What a correct history holds after this turn: the user message,
+    /// one assistant call plus its result per scripted call, then the
+    /// reply.
+    private static func expectedKeys(for turn: ConversationTurn, index: Int) -> [String] {
+        var keys = [HistoryIntegrity.key(.user(turn.user))]
+        for (offset, call) in turn.calls.enumerated() {
+            let id = Self.callId(turn: index, call: offset)
+            keys.append(HistoryIntegrity.key(.assistant(
+                "",
+                toolCalls: [ToolCall(id: id, name: call.name, arguments: call.arguments)]
+            )))
+            keys.append(HistoryIntegrity.key(.tool(callId: id, text: "")))
+        }
+        keys.append(HistoryIntegrity.key(.assistant(turn.reply)))
+        return keys
+    }
+
+    private static func stream(_ agent: Agent, user: String) async -> StreamOutcome {
+        var answer = ""
+        var called: [String] = []
+        var failure: String?
+        do {
+            for try await event in agent.stream(.message(.user(user))) {
+                switch event {
+                case let .textDelta(delta):
+                    answer += delta
+                case let .toolCallRequested(call):
+                    called.append(call.name)
+                case let .error(error):
+                    failure = String(describing: error)
+                default:
+                    break
+                }
+            }
+        } catch {
+            failure = failure ?? String(describing: error)
+        }
+        return StreamOutcome(answer: answer, error: failure, toolsCalled: called)
+    }
+
+    private static func memories(in system: ConversationSystem) async -> [String] {
+        guard let memory = system.memory else {
+            return []
+        }
+        let items = await (try? memory.list(namespace: system.memoryNamespace, limit: 1000)) ?? []
+        return items.map(\.content)
+    }
+
+    private static func measure(
+        _ invocation: MockLLMProvider.Invocation,
+        counter: any TokenCounter
+    ) -> StepMeasurement {
+        var toolResults = 0
+        var system = 0
+        var conversation = 0
+        for message in invocation.messages {
+            let cost = counter.count(message: message)
+            switch message.role {
+            case .tool: toolResults += cost
+            case .system: system += cost
+            case .user, .assistant: conversation += cost
+            }
+        }
+        return StepMeasurement(
+            toolNames: invocation.tools.map(\.name),
+            toolDefinitionTokens: invocation.tools.reduce(0) { $0 + counter.count(tool: $1) },
+            toolResultTokens: toolResults,
+            systemTokens: system,
+            conversationTokens: conversation,
+            messageCount: invocation.messages.count
+        )
+    }
+
+    private static func count(_ expect: TurnExpectation) -> Int {
+        expect.factsProposed.count + expect.recalled.count + expect.notRecalled.count + expect.toolsOffered.count
+    }
+
+    private static func check(
+        _ expect: TurnExpectation,
+        steps: [StepMeasurement],
+        probe: ProbeSnapshot
+    ) -> [String] {
+        func contains(_ haystack: [String], _ needle: String) -> Bool {
+            haystack.contains { $0.localizedCaseInsensitiveContains(needle) }
+        }
+        var failures: [String] = []
+        let proposed = probe.proposals.map(\.fact)
+        for fact in expect.factsProposed where !contains(proposed, fact) {
+            failures.append("fact not proposed: \(fact)")
+        }
+        for fact in expect.recalled where !contains(probe.recalled, fact) {
+            failures.append("not recalled: \(fact)")
+        }
+        for fact in expect.notRecalled where contains(probe.recalled, fact) {
+            failures.append("recalled but should not be: \(fact)")
+        }
+        let offered = steps.first?.toolNames ?? []
+        for tool in expect.toolsOffered where !offered.contains(tool) {
+            failures.append("tool not offered: \(tool)")
+        }
+        return failures
+    }
+}
