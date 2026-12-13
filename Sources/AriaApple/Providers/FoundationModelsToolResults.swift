@@ -18,16 +18,21 @@
     /// replaces it: `ContextAssembler` sends a `ToolCard` when the full
     /// definitions don't fit the tool share (S15), and the session tool
     /// has to say the same thing or the card saves nothing on device.
+    ///
+    /// `onCall` runs as the session calls the tool, before it runs: the
+    /// model has finished the arguments, which is how `RunawayGuard`
+    /// knows the turn is making progress (S15b).
     @available(iOS 26.0, macOS 26.0, *)
     func boundingResults(
         of tool: any FoundationModels.Tool,
         policy: ToolResultPolicy,
         readerAvailable: Bool,
-        description: String? = nil
+        description: String? = nil,
+        onCall: (@Sendable () -> Void)? = nil
     ) -> any FoundationModels.Tool {
         let shorter = description.flatMap { $0.count < tool.description.count ? $0 : nil }
         let bounds = policy.maxTokens < .max && tool.name != ReadToolResultTool.name
-        guard bounds || shorter != nil else {
+        guard bounds || shorter != nil || onCall != nil else {
             return tool
         }
         func wrap(_ base: some FoundationModels.Tool) -> any FoundationModels.Tool {
@@ -35,7 +40,8 @@
                 base: base,
                 policy: bounds ? policy : .unbounded,
                 readerAvailable: readerAvailable,
-                descriptionOverride: shorter
+                descriptionOverride: shorter,
+                onCall: onCall
             )
         }
         return wrap(tool)
@@ -53,6 +59,7 @@
         let policy: ToolResultPolicy
         let readerAvailable: Bool
         var descriptionOverride: String?
+        var onCall: (@Sendable () -> Void)?
 
         var name: String { self.base.name }
         var description: String { self.descriptionOverride ?? self.base.description }
@@ -71,6 +78,7 @@
         }
 
         func call(arguments: Base.Arguments) async throws -> String {
+            self.onCall?()
             let output = try await self.base.call(arguments: arguments)
             return await self.policy.bound(
                 Self.text(of: output),

@@ -256,6 +256,22 @@ Concrete implementations live in `AriaApple/Providers/` and conform to the proto
 
 The agent layer never sees the provider's native types.
 
+### Runaway turns (`RunawayGuard`)
+
+A model call can go silent and never come back: on FoundationModels about
+one tool turn in six generated unseen for 70–90 s and then failed with
+`contextWindowExceeded` (S15b in `docs/evals.md`). `RunawayGuard` (core)
+holds an attempt's events back until it makes progress: visible text, a
+tool call event, or `Progress.mark()` from inside a tool the provider's own
+session runs. An attempt silent past `silenceLimit` (30 s), or that
+overflows before progress, is sent again (`retriesWithTools`, default 1),
+then once with no tools. An attempt that made progress is committed and
+never resent, since a tool may have side effects and text may be on screen.
+`FoundationModelsProvider` applies it to every request (`runawayGuard:`,
+`.off` to disable) and marks progress as each session tool is called;
+`RunawayGuardedProvider` wraps providers whose tool calls arrive as
+events.
+
 ### Foundation Models multimodal prompts
 
 With the iOS 27 SDK and an iOS 27-family runtime,

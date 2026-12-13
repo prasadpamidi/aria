@@ -1,0 +1,264 @@
+import Aria
+import AriaTesting
+import Foundation
+import Testing
+
+// MARK: - RunawayGuardTests
+
+/// S15b: a model call that goes silent, or overflows before showing
+/// anything, is sent again, then sent with no tools; one that has shown
+/// text or called a tool is never sent again.
+@Suite("RunawayGuard")
+struct RunawayGuardTests {
+    // MARK: Internal
+
+    @Test("an overflow before any output is sent again")
+    func overflowRetries() async throws {
+        let attempts = AttemptLog()
+        let retries = AttemptLog()
+        let stream = RunawayGuard().stream(
+            onRetry: { retries.add("\($0.abandoned)/\($0.silent)") },
+            attempt: { attempt, _ in
+                attempts.add("\(attempt)")
+                return attempts.count == 1 ? Self.overflow() : Self.answer("hello")
+            }
+        )
+        let (text, error) = await Self.drain(stream)
+        #expect(error == nil)
+        #expect(text == "hello")
+        #expect(attempts.entries == ["withTools(retry: 0)", "withTools(retry: 1)"])
+        #expect(retries.entries == ["withTools(retry: 0)/false"])
+    }
+
+    @Test("an attempt silent past the limit is cut short and sent again")
+    func silenceRetries() async throws {
+        let attempts = AttemptLog()
+        let retries = AttemptLog()
+        let runawayGuard = RunawayGuard(silenceLimit: .milliseconds(50))
+        let started = ContinuousClock.now
+        let stream = runawayGuard.stream(
+            onRetry: { retries.add("\($0.silent)") },
+            attempt: { _, _ in
+                attempts.add("attempt")
+                return attempts.count == 1 ? Self.silent() : Self.answer("back")
+            }
+        )
+        let (text, error) = await Self.drain(stream)
+        #expect(error == nil)
+        #expect(text == "back")
+        #expect(retries.entries == ["true"])
+        #expect(ContinuousClock.now - started < .seconds(5))
+    }
+
+    @Test("after the retries, the last attempt offers no tools")
+    func fallsBackWithoutTools() async throws {
+        let provider = MockLLMProvider(scenes: [MockLLMProvider.Scene(.textDelta("plain answer"), .messageStop(.endTurn))])
+        let failing = FailingFirst(provider, failures: 2)
+        let guarded = RunawayGuardedProvider(failing)
+        let tool = ToolDefinition(name: "lookup", description: "Look something up.", inputSchema: .object(properties: [:]))
+        let (text, error) = await Self.drain(guarded.stream(messages: [.user("hi")], tools: [tool], options: .init()))
+        #expect(error == nil)
+        #expect(text == "plain answer")
+        #expect(provider.invocations.count == 1)
+        #expect(provider.invocations.first?.tools.isEmpty == true)
+    }
+
+    @Test("text on screen is never sent again, error and all")
+    func committedTextStands() async throws {
+        let attempts = AttemptLog()
+        let stream = RunawayGuard().stream { _, _ in
+            attempts.add("attempt")
+            return AsyncThrowingStream { continuation in
+                continuation.yield(.textDelta("partial"))
+                continuation.finish(throwing: Self.overflowError)
+            }
+        }
+        let (text, error) = await Self.drain(stream)
+        #expect(text == "partial")
+        #expect(error != nil)
+        #expect(attempts.count == 1)
+    }
+
+    @Test("a tool call is progress: a slow tool is not cut short")
+    func markedProgressHolds() async throws {
+        let attempts = AttemptLog()
+        let runawayGuard = RunawayGuard(silenceLimit: .milliseconds(50))
+        let stream = runawayGuard.stream { _, progress in
+            attempts.add("attempt")
+            return AsyncThrowingStream { continuation in
+                let task = Task {
+                    continuation.yield(.messageStart(messageId: "m"))
+                    progress.mark()
+                    try? await Task.sleep(for: .milliseconds(300))
+                    continuation.yield(.textDelta("done"))
+                    continuation.finish()
+                }
+                continuation.onTermination = { _ in task.cancel() }
+            }
+        }
+        let (text, error) = await Self.drain(stream)
+        #expect(error == nil)
+        #expect(text == "done")
+        #expect(attempts.count == 1)
+    }
+
+    @Test("a tool call event commits the attempt; a later overflow is not retried")
+    func toolCallCommits() async throws {
+        let attempts = AttemptLog()
+        let stream = RunawayGuard().stream { _, _ in
+            attempts.add("attempt")
+            return AsyncThrowingStream { continuation in
+                continuation.yield(.toolCallStart(ToolCall(id: "1", name: "lookup", arguments: .object([:]))))
+                continuation.finish(throwing: Self.overflowError)
+            }
+        }
+        let (_, error) = await Self.drain(stream)
+        #expect(error != nil)
+        #expect(attempts.count == 1)
+    }
+
+    @Test("a request with no tools, or the guard off, passes through")
+    func unguarded() async throws {
+        for (runawayGuard, offersTools) in [(RunawayGuard(), false), (RunawayGuard.off, true)] {
+            let attempts = AttemptLog()
+            let stream = runawayGuard.stream(offersTools: offersTools) { _, _ in
+                attempts.add("attempt")
+                return Self.overflow()
+            }
+            let (_, error) = await Self.drain(stream)
+            #expect(error != nil)
+            #expect(attempts.count == 1)
+        }
+    }
+
+    @Test("other errors are not retried")
+    func otherErrorsPassThrough() async throws {
+        let attempts = AttemptLog()
+        let stream = RunawayGuard().stream { _, _ in
+            attempts.add("attempt")
+            return AsyncThrowingStream { $0.finish(throwing: AgentError.providerFailed("offline")) }
+        }
+        let (_, error) = await Self.drain(stream)
+        #expect(error as? AgentError == .providerFailed("offline"))
+        #expect(attempts.count == 1)
+    }
+
+    // MARK: Private
+
+    private static let overflowError = AgentError.providerRejected(ProviderFailure(
+        kind: .contextWindowExceeded,
+        message: "Provided 4,100 tokens, but the maximum allowed is 4,096."
+    ))
+
+    private static func overflow() -> AsyncThrowingStream<ProviderEvent, any Error> {
+        AsyncThrowingStream { continuation in
+            continuation.yield(.messageStart(messageId: "runaway"))
+            continuation.finish(throwing: Self.overflowError)
+        }
+    }
+
+    private static func silent() -> AsyncThrowingStream<ProviderEvent, any Error> {
+        AsyncThrowingStream { continuation in
+            let task = Task {
+                continuation.yield(.messageStart(messageId: "silent"))
+                try? await Task.sleep(for: .seconds(60))
+                continuation.finish(throwing: Self.overflowError)
+            }
+            continuation.onTermination = { _ in task.cancel() }
+        }
+    }
+
+    private static func answer(_ text: String) -> AsyncThrowingStream<ProviderEvent, any Error> {
+        AsyncThrowingStream { continuation in
+            continuation.yield(.messageStart(messageId: "ok"))
+            continuation.yield(.textDelta(text))
+            continuation.yield(.messageStop(.endTurn))
+            continuation.finish()
+        }
+    }
+
+    private static func drain(_ stream: AsyncThrowingStream<ProviderEvent, any Error>) async -> (String, (any Error)?) {
+        var text = ""
+        do {
+            for try await event in stream {
+                if case let .textDelta(chunk) = event {
+                    text += chunk
+                }
+            }
+        } catch {
+            return (text, error)
+        }
+        return (text, nil)
+    }
+}
+
+// MARK: - AttemptLog
+
+private final class AttemptLog: @unchecked Sendable {
+    // MARK: Internal
+
+    var entries: [String] {
+        self.lock.lock()
+        defer { self.lock.unlock() }
+        return self.items
+    }
+
+    var count: Int {
+        self.entries.count
+    }
+
+    func add(_ entry: String) {
+        self.lock.lock()
+        self.items.append(entry)
+        self.lock.unlock()
+    }
+
+    // MARK: Private
+
+    private let lock = NSLock()
+    private var items: [String] = []
+}
+
+// MARK: - FailingFirst
+
+/// `base`, with its first `failures` calls overflowing before output.
+private final class FailingFirst: LLMProvider, @unchecked Sendable {
+    // MARK: Lifecycle
+
+    init(_ base: MockLLMProvider, failures: Int) {
+        self.base = base
+        self.remaining = failures
+    }
+
+    // MARK: Internal
+
+    var capabilities: ProviderCapabilities {
+        self.base.capabilities
+    }
+
+    func stream(
+        messages: [Message],
+        tools: [ToolDefinition],
+        options: GenerationOptions
+    ) -> AsyncThrowingStream<ProviderEvent, any Error> {
+        self.lock.lock()
+        let fails = self.remaining > 0
+        self.remaining -= fails ? 1 : 0
+        self.lock.unlock()
+        guard fails else {
+            return self.base.stream(messages: messages, tools: tools, options: options)
+        }
+        return AsyncThrowingStream { continuation in
+            continuation.finish(throwing: AgentError.providerRejected(ProviderFailure(
+                kind: .contextWindowExceeded,
+                message: "overflow"
+            )))
+        }
+    }
+
+    // MARK: Private
+
+    private let base: MockLLMProvider
+    private let lock = NSLock()
+    private var remaining: Int
+}

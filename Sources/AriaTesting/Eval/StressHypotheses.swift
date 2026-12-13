@@ -40,6 +40,7 @@ public enum StressHypotheses {
             Self.toolCostIndependentOfSurface(tools),
             Self.toolListStable(tools),
             Self.toolsFitTheirShare(verbose),
+            Self.runawayTurnsAnswer(StressFixtures.runawayChats()),
             Self.resultBounded(results),
             Self.resultsDontPileUp(results),
             Self.resultSurvivesFollowUp(results),

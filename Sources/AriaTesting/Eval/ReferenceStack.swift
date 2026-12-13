@@ -28,6 +28,7 @@ public struct ReferenceStackConfiguration: Sendable {
         pinnedToolNames: Set<String> = [],
         unrankedFillLimit: Int? = nil,
         systemPrompt: String = "You are a helpful assistant.",
+        runawayGuard: RunawayGuard? = nil,
         candidates: Set<CandidateFix> = []
     ) {
         self.historyEnabled = historyEnabled
@@ -44,6 +45,7 @@ public struct ReferenceStackConfiguration: Sendable {
         self.pinnedToolNames = pinnedToolNames
         self.unrankedFillLimit = unrankedFillLimit
         self.systemPrompt = systemPrompt
+        self.runawayGuard = runawayGuard
         self.candidates = candidates
     }
 
@@ -87,7 +89,10 @@ public struct ReferenceStackConfiguration: Sendable {
         factExtraction: true,
         contextBudget: ContextBudget(total: 4096, reservedForOutput: 768, maxTools: 6),
         useAssembler: true,
-        unrankedFillLimit: 0
+        unrankedFillLimit: 0,
+        // FoundationModelsProvider's own default (S15b). On device the
+        // provider applies it, so `agent(...)` leaves it out.
+        runawayGuard: RunawayGuard()
     )
 
     /// History persistence and nothing else: the control arm. If a
@@ -110,6 +115,11 @@ public struct ReferenceStackConfiguration: Sendable {
     public var pinnedToolNames: Set<String>
     public var unrankedFillLimit: Int?
     public var systemPrompt: String
+    /// Guards the scripted model as `FoundationModelsProvider` guards
+    /// the real one: a turn whose model call runs away is sent again,
+    /// then sent with no tools. Applied by `system(...)` only; the
+    /// device runner's provider guards itself.
+    public var runawayGuard: RunawayGuard?
     public var candidates: Set<CandidateFix>
 
     /// A copy with some fields changed, for building variant arms.
@@ -158,7 +168,8 @@ public enum ReferenceStack {
         return ConversationSystem(history: history, memory: memory, memoryNamespace: namespace) { environment in
             Self.agent(
                 configuration,
-                provider: environment.provider,
+                provider: configuration.runawayGuard.map { RunawayGuardedProvider(environment.model, guard: $0) }
+                    ?? environment.model,
                 tools: environment.tools,
                 threadId: environment.threadId,
                 history: history,

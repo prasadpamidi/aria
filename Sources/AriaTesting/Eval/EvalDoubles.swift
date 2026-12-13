@@ -135,3 +135,59 @@ public enum PatternFactExtractor {
         return nil
     }
 }
+
+// MARK: - RunawayScriptedProvider
+
+/// `base`, whose first `runaways` calls run away: nothing streamed,
+/// then `contextWindowExceeded`, as a FoundationModels session fails
+/// after generating unseen for 70–90 s (S15b). Later calls play
+/// `base`'s scenes as scripted.
+final class RunawayScriptedProvider: LLMProvider, @unchecked Sendable {
+    // MARK: Lifecycle
+
+    init(_ base: MockLLMProvider, runaways: Int) {
+        self.base = base
+        self.remaining = runaways
+    }
+
+    // MARK: Internal
+
+    static let failure = AgentError.providerRejected(ProviderFailure(
+        kind: .contextWindowExceeded,
+        message: "Provided 4,100 tokens, but the maximum allowed is 4,096."
+    ))
+
+    var capabilities: ProviderCapabilities {
+        self.base.capabilities
+    }
+
+    func stream(
+        messages: [Message],
+        tools: [ToolDefinition],
+        options: GenerationOptions
+    ) -> AsyncThrowingStream<ProviderEvent, any Error> {
+        guard self.takeRunaway() else {
+            return self.base.stream(messages: messages, tools: tools, options: options)
+        }
+        return AsyncThrowingStream { continuation in
+            continuation.yield(.messageStart(messageId: "runaway"))
+            continuation.finish(throwing: Self.failure)
+        }
+    }
+
+    // MARK: Private
+
+    private let base: MockLLMProvider
+    private let lock = NSLock()
+    private var remaining: Int
+
+    private func takeRunaway() -> Bool {
+        self.lock.lock()
+        defer { self.lock.unlock() }
+        guard self.remaining > 0 else {
+            return false
+        }
+        self.remaining -= 1
+        return true
+    }
+}

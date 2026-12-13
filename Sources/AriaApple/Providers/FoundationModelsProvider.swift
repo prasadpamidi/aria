@@ -33,7 +33,8 @@
             capabilities: ProviderCapabilities = .foundationModelsDefault,
             typedTools: [FoundationModelsToolFactory] = [],
             profileConfiguration: FoundationModelsProfileConfiguration? = nil,
-            toolResultPolicy: ToolResultPolicy? = nil
+            toolResultPolicy: ToolResultPolicy? = nil,
+            runawayGuard: RunawayGuard = RunawayGuard()
         ) {
             self.init(
                 defaultInstructions: defaultInstructions,
@@ -41,6 +42,7 @@
                 typedTools: typedTools,
                 profileConfiguration: profileConfiguration,
                 toolResultPolicy: toolResultPolicy,
+                runawayGuard: runawayGuard,
                 sessionFactory: .systemDefault
             )
         }
@@ -54,7 +56,8 @@
                 capabilities: ProviderCapabilities,
                 typedTools: [FoundationModelsToolFactory] = [],
                 profileConfiguration: FoundationModelsProfileConfiguration? = nil,
-                toolResultPolicy: ToolResultPolicy? = nil
+                toolResultPolicy: ToolResultPolicy? = nil,
+                runawayGuard: RunawayGuard = RunawayGuard()
             ) {
                 self.init(
                     defaultInstructions: defaultInstructions,
@@ -62,6 +65,7 @@
                     typedTools: typedTools,
                     profileConfiguration: profileConfiguration,
                     toolResultPolicy: toolResultPolicy,
+                    runawayGuard: runawayGuard,
                     sessionFactory: .injected(
                         model: model,
                         declaredCapabilities: capabilities
@@ -76,8 +80,10 @@
             typedTools: [FoundationModelsToolFactory] = [],
             profileConfiguration: FoundationModelsProfileConfiguration? = nil,
             toolResultPolicy: ToolResultPolicy? = nil,
+            runawayGuard: RunawayGuard = RunawayGuard(),
             sessionFactory: FoundationModelsSessionFactory
         ) {
+            self.runawayGuard = runawayGuard
             self.defaultInstructions = defaultInstructions
             self.capabilities = capabilities
             self.typedTools = typedTools
@@ -176,6 +182,18 @@
         /// reads the same digest now that history keeps for later.
         /// Pass `.unbounded` to hand results over whole.
         let toolResultPolicy: ToolResultPolicy
+
+        /// Sends a turn again when the session goes silent before any
+        /// text or tool call (S15b).
+        ///
+        /// About one tool turn in six on the Mac generated for 70–90 s
+        /// with nothing to show and then failed at 4,096 tokens from a
+        /// start under 700, with the reply cap set; sent again, the same
+        /// request answered in a few seconds. The guard gives each
+        /// attempt `silenceLimit` to show text or call a tool (every
+        /// session tool marks progress as it is called), sends it once
+        /// more, then once with no tools. `.off` turns it off.
+        let runawayGuard: RunawayGuard
 
         static func maximumResponseTokens(for options: Aria.GenerationOptions) -> Int {
             max(1, options.maxTokens ?? self.defaultMaximumResponseTokens)
@@ -376,37 +394,17 @@
             }
         }
 
-        // MARK: Private
+        // MARK: Fileprivate
 
         // Transcript construction helpers live in
         // FoundationModelsTranscript.swift to keep this type body small.
 
-        private func streamCore(
-            messages: [Message],
-            executableTools: [AnyTool],
-            honourSelection: Bool,
-            options: Aria.GenerationOptions
-        ) -> AsyncThrowingStream<ProviderEvent, any Error> {
-            let maximumResponseTokens = Self.maximumResponseTokens(for: options)
-            return AsyncThrowingStream { continuation in
-                let task = Task {
-                    await self.runHandlingErrors(
-                        messages: messages,
-                        executableTools: executableTools,
-                        honourSelection: honourSelection,
-                        maximumResponseTokens: maximumResponseTokens,
-                        continuation: continuation
-                    )
-                }
-                continuation.onTermination = { _ in task.cancel() }
-            }
-        }
-
-        private func runHandlingErrors(
+        fileprivate func runHandlingErrors(
             messages: [Message],
             executableTools: [AnyTool],
             honourSelection: Bool,
             maximumResponseTokens: Int,
+            progress: RunawayGuard.Progress,
             continuation: AsyncThrowingStream<ProviderEvent, any Error>.Continuation
         ) async {
             do {
@@ -415,6 +413,7 @@
                     executableTools: executableTools,
                     honourSelection: honourSelection,
                     maximumResponseTokens: maximumResponseTokens,
+                    progress: progress,
                     continuation: continuation
                 )
             } catch {
@@ -422,12 +421,16 @@
             }
         }
 
+        // MARK: Private
+
         /// `tools` as the session gets them: results bounded by the
-        /// policy, and each description the assembler's when it sent a
-        /// shorter one (a `ToolCard`, S15).
+        /// policy, each description the assembler's when it sent a
+        /// shorter one (a `ToolCard`, S15), and each call marking the
+        /// attempt's progress for the runaway guard (S15b).
         private func sessionTools(
             _ tools: [any FoundationModels.Tool],
-            selection: [AnyTool]
+            selection: [AnyTool],
+            progress: RunawayGuard.Progress
         ) -> [any FoundationModels.Tool] {
             let readerAvailable = tools.contains { $0.name == ReadToolResultTool.name }
             let descriptions = Dictionary(
@@ -439,7 +442,8 @@
                     of: tool,
                     policy: self.toolResultPolicy,
                     readerAvailable: readerAvailable,
-                    description: descriptions[tool.name]
+                    description: descriptions[tool.name],
+                    onCall: { progress.mark() }
                 )
             }
         }
@@ -449,6 +453,7 @@
             executableTools: [AnyTool],
             honourSelection: Bool,
             maximumResponseTokens: Int,
+            progress: RunawayGuard.Progress,
             continuation: AsyncThrowingStream<ProviderEvent, any Error>.Continuation
         ) async throws {
             // Build the typed FM tools. Each factory is invoked with a
@@ -469,7 +474,7 @@
             let builtTools: [any FoundationModels.Tool] = self.typedTools.map { factory in
                 factory { event in continuation.yield(event) }
             }
-            let allTools = self.sessionTools(builtTools, selection: executableTools)
+            let allTools = self.sessionTools(builtTools, selection: executableTools, progress: progress)
             // An empty selection means the caller expressed no
             // preference — the definition-only entry point supplies
             // none — so offer everything rather than nothing.
@@ -547,6 +552,50 @@
 
             continuation.yield(.messageStop(.endTurn))
             continuation.finish()
+        }
+    }
+
+    // MARK: - Runaway guard
+
+    @available(iOS 26.0, macOS 26.0, *)
+    extension FoundationModelsProvider {
+        /// Every request goes through `runawayGuard` (S15b): an attempt
+        /// with no text and no tool call by the silence limit, or that
+        /// overflows first, is sent again, then sent with no tools.
+        func streamCore(
+            messages: [Message],
+            executableTools: [AnyTool],
+            honourSelection: Bool,
+            options: Aria.GenerationOptions
+        ) -> AsyncThrowingStream<ProviderEvent, any Error> {
+            let maximumResponseTokens = Self.maximumResponseTokens(for: options)
+            let offersTools = executableTools.isEmpty ? !honourSelection && !self.typedTools.isEmpty : true
+            return self.runawayGuard.stream(
+                offersTools: offersTools,
+                onRetry: { Self.logRetry($0) },
+                attempt: { attempt, progress in
+                    let withoutTools = attempt == .withoutTools
+                    return AsyncThrowingStream { continuation in
+                        let task = Task {
+                            await self.runHandlingErrors(
+                                messages: messages,
+                                executableTools: withoutTools ? [] : executableTools,
+                                honourSelection: withoutTools || honourSelection,
+                                maximumResponseTokens: maximumResponseTokens,
+                                progress: progress,
+                                continuation: continuation
+                            )
+                        }
+                        continuation.onTermination = { _ in task.cancel() }
+                    }
+                }
+            )
+        }
+
+        private static func logRetry(_ retry: RunawayGuard.Retry) {
+            let how = retry.silent ? "went silent" : "overflowed"
+            let next = String(describing: retry.next)
+            fmLog.error("runaway turn \(how, privacy: .public); sending again as \(next, privacy: .public)")
         }
     }
 
