@@ -63,6 +63,13 @@ and Aria adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- **Follow-up turns keep their tools (T1).** `DefaultContextAssembler` ranked
+  tools on the latest message alone, so "And tomorrow?" after a weather
+  question was offered nothing. It now keeps a working set of the tools
+  called in the last three turns (`workingSetTurns:`), plus tools named like
+  them. On a 200-tool server, follow-ups are offered their tool 24 of 24
+  times, up from 18.
+
 - **Tools now fit their share of the window (S15).** `DefaultContextAssembler`
   capped how many tools it sent but not what they cost. Six verbose MCP tools
   took 4,021 tokens against a 1,198-token share. It now sends cards for the

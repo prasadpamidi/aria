@@ -11,7 +11,7 @@
 | F2 | memory | When a fact changes (a move), the new value replaces the old one. | inconclusive | fails | fails |
 | F3 | recall | Turns unrelated to the user recall no personal memories. | inconclusive | fails | holds |
 | F3b | recall | Turns about the user recall the relevant, current fact. | inconclusive | fails | fails |
-| T1 | tools | A follow-up turn that doesn't name its tool is still offered it. | holds | fails | fails |
+| T1 | tools | A follow-up turn that doesn't name its tool is still offered it. | holds | holds | holds |
 | T2 | cost | Tokens spent on tools per request stay flat as the chat grows (last 3 turns ≤ 1.25× turns 2–4). | fails | holds | holds |
 | A1 | context | Every request the assembler builds fits its context budget. | inconclusive | holds | holds |
 | M5 | cost | A turn makes at most one hidden model call (summary, extraction, validation). | holds | fails | fails |
@@ -73,10 +73,7 @@
   - turn 8: recalled but should not be: vegetarian
 - **F3b / avyra-today**: fails. expectations met 2 of 3 · rate 66.67 %
   - turn 7: recalled but should not be: dublin
-- **T1 / avyra-today**: fails. expectations met 1 of 4 · rate 25 %
-  - turn 2: tool not offered: simplemcp__get_forecast
-  - turn 3: tool not offered: simplemcp__get_weather
-  - turn 5: tool not offered: simplemcp__get_forecast
+- **T1 / avyra-today**: holds. expectations met 4 of 4 · rate 100 %
 - **T2 / avyra-today**: holds. tool tokens, turns 2–4 1255 · tool tokens, last 3 1255 · growth 1 × · peak share of request 94.78 %
   - per turn: 690 1255 1255 1255 1255 1255 1255 1255 1255 1255
 - **A1 / avyra-today**: holds. requests over budget 0 of 42 · tool results truncated 0 · messages dropped 0
@@ -105,10 +102,7 @@
 - **F3 / avyra+fixes**: holds. expectations met 6 of 6 · rate 100 %
 - **F3b / avyra+fixes**: fails. expectations met 2 of 3 · rate 66.67 %
   - turn 7: not recalled: austin
-- **T1 / avyra+fixes**: fails. expectations met 1 of 4 · rate 25 %
-  - turn 2: tool not offered: simplemcp__get_forecast
-  - turn 3: tool not offered: simplemcp__get_weather
-  - turn 5: tool not offered: simplemcp__get_forecast
+- **T1 / avyra+fixes**: holds. expectations met 4 of 4 · rate 100 %
 - **T2 / avyra+fixes**: holds. tool tokens, turns 2–4 1443 · tool tokens, last 3 1632 · growth 1.13 × · peak share of request 94.78 %
   - per turn: 690 1255 1255 1820 1255 1820 1255 1820 1255 1820
 - **A1 / avyra+fixes**: holds. requests over budget 0 of 42 · tool results truncated 0 · messages dropped 0
