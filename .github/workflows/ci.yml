@@ -20,6 +20,9 @@ jobs:
   # ------------------------------------------------------------------
   linux-core:
     name: Linux — Core Build & Test
+    # Disabled for now: CI is paused. Run `bundle exec fastlane
+    # core_tests` locally instead. Remove this `if` to turn it back on.
+    if: false
     runs-on: ubuntu-latest
     container:
       # Swift 6.2 — required because the `VoiceKokoro` trait's
