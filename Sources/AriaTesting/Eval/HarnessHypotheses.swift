@@ -96,11 +96,42 @@ public enum HarnessHypotheses {
         claim: "A call to a tool that doesn't exist is reported to the model, not fatal to the turn.",
         scripts: [ConversationFixtures.unknownTool]
     ) { traces in
-        let errored = traces.flatMap(\.turns).filter { $0.error != nil }
+        let turns = traces.flatMap(\.turns)
+        let errored = turns.filter { $0.error != nil }
+        // Reported, not just survived: the step after the bad call reads
+        // a result that names the bad tool and lists a real one.
+        let results = turns.flatMap(\.steps).compactMap(\.lastToolResult)
+        let offered = Set(turns.flatMap(\.steps).flatMap(\.toolNames))
+        let told = results.contains { result in
+            result.contains("weather_lookup") && offered.contains { result.contains($0) }
+        }
         return Assessment(
-            errored.isEmpty ? .holds : .fails,
-            [Measurement("turns ended by an error", Double(errored.count))],
+            errored.isEmpty && told ? .holds : .fails,
+            [
+                Measurement("turns ended by an error", Double(errored.count)),
+                Measurement("model told the real tool names", told ? 1 : 0),
+            ],
             evidence: errored.map { "turn \($0.index + 1): \(($0.error ?? "").prefix(80))" }
+                + results.prefix(1).map { "result: \($0.prefix(100))" }
+        )
+    }
+
+    public static let unknownToolLoopEnds = Hypothesis(
+        id: "R2b",
+        layer: .loop,
+        claim: "A model that keeps calling a made-up tool still answers the turn.",
+        scripts: [ConversationFixtures.unknownToolRepeated]
+    ) { traces in
+        let turns = traces.flatMap(\.turns)
+        let unanswered = turns.filter(\.answer.isEmpty)
+        let steps = turns.map(\.steps.count).max() ?? 0
+        return Assessment(
+            unanswered.isEmpty ? .holds : .fails,
+            [
+                Measurement("turns left without an answer", Double(unanswered.count), unit: "of \(turns.count)"),
+                Measurement("most steps in a turn", Double(steps)),
+            ],
+            evidence: unanswered.map { "turn \($0.index + 1): \($0.toolsCalled.count) made-up calls, no answer" }
         )
     }
 
@@ -345,6 +376,7 @@ public enum HarnessHypotheses {
             injectedContextNotSaved,
             interruptedTurnSaved,
             unknownToolRecoverable,
+            unknownToolLoopEnds,
             extractionRunsEachTurn,
             statedFactsProposed,
             proposalCarriesSource,

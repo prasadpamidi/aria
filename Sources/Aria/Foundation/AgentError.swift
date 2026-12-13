@@ -14,7 +14,12 @@ public enum AgentError: Error, Sendable, Equatable {
     /// optional `underlying` carries the original error if available.
     case providerFailed(String, underlying: ErrorBox? = nil)
 
-    /// The agent received a tool call referencing a name not in its tool set.
+    /// A tool call referenced a name not in the tool set.
+    ///
+    /// `Agent` no longer throws this: an unknown name is reported to the
+    /// model as a failed tool result and the run continues (see
+    /// `ToolFailure.unknownTool(named:offered:)`). Kept for callers and
+    /// runtimes that resolve tools themselves.
     case toolNotFound(String)
 
     /// A tool's `call` method threw. Carries the tool name and the underlying

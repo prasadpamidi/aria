@@ -56,6 +56,7 @@ extension Agent {
 
         let toolMessages = try await self.executeToolCalls(
             response.toolCalls,
+            offered: assembled.tools.map(\.name),
             continuation: continuation
         )
         workingState.messages.append(contentsOf: toolMessages)

@@ -17,6 +17,9 @@ public struct StepMeasurement: Sendable {
     /// User and assistant messages.
     public let conversationTokens: Int
     public let messageCount: Int
+    /// The newest tool result in the request: what the model reads
+    /// about the call it just made.
+    public let lastToolResult: String?
 
     public var totalTokens: Int {
         self.toolDefinitionTokens + self.toolResultTokens + self.systemTokens + self.conversationTokens
