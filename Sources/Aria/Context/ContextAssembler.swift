@@ -114,6 +114,12 @@ public struct DefaultContextAssembler: ContextAssembler {
 
     // MARK: Public
 
+    /// The fewest tokens a result in a crowded turn is cut to: a
+    /// digest's header and footer (about 110 tokens priced at three
+    /// characters a token) and a line of the result, so the model
+    /// still knows what the tool returned and how to read the rest.
+    public static let minimumResultShare = 160
+
     public func assemble(
         systemPrompt: String?,
         tools: [AnyTool],
@@ -235,6 +241,31 @@ public struct DefaultContextAssembler: ContextAssembler {
             }
         }
         return names
+    }
+
+    /// Water-filling: every cost gets an equal part of `limit`; what a
+    /// smaller cost leaves is shared among the rest. No share drops
+    /// below `floor`.
+    static func shares(of costs: [Int], within limit: Int, floor: Int) -> [Int] {
+        var shares = costs
+        var open = Array(costs.indices)
+        var left = limit
+        while !open.isEmpty {
+            let part = max(floor, left / open.count)
+            let fitting = open.filter { costs[$0] <= part }
+            if fitting.isEmpty {
+                for index in open {
+                    shares[index] = part
+                }
+                break
+            }
+            for index in fitting {
+                shares[index] = costs[index]
+                left -= costs[index]
+            }
+            open.removeAll { costs[$0] <= part }
+        }
+        return shares
     }
 
     // MARK: Private
@@ -656,36 +687,6 @@ public struct DefaultContextAssembler: ContextAssembler {
         return selected
     }
 
-    /// Cap each tool result at `limit` tokens, returning the bounded
-    /// messages and how many were cut.
-    ///
-    /// Truncation is marked rather than silent. A model handed a
-    /// fragment it believes is complete will answer confidently from
-    /// half a document; one told the result was cut can say so, or call
-    /// again more narrowly.
-    private func boundToolResults(
-        _ messages: [Message],
-        limit: Int
-    ) -> (messages: [Message], truncated: Int) {
-        guard limit > 0 else {
-            return (messages, 0)
-        }
-        var truncated = 0
-        let bounded = messages.map { message -> Message in
-            guard message.role == .tool else {
-                return message
-            }
-            let text = message.textContent
-            guard self.tokenCounter.count(text: text) > limit,
-                  let shortened = self.truncate(text, to: limit) else {
-                return message
-            }
-            truncated += 1
-            return .tool(callId: message.toolCallId ?? "", text: shortened)
-        }
-        return (bounded, truncated)
-    }
-
     /// Longest prefix of `text` that fits in `limit` tokens once the
     /// marker is included.
     ///
@@ -740,5 +741,79 @@ public struct DefaultContextAssembler: ContextAssembler {
             dropped: trimmed.dropped,
             tokens: trimmed.messages.reduce(0) { $0 + cost($1) }
         )
+    }
+}
+
+// MARK: - Turn result shares
+
+extension DefaultContextAssembler {
+    /// Cap each tool result at `limit` tokens, and each turn's results
+    /// at `limit` together, returning the bounded messages and how many
+    /// were cut.
+    ///
+    /// Truncation is marked rather than silent. A model handed a
+    /// fragment it believes is complete will answer confidently from
+    /// half a document; one told the result was cut can say so, or call
+    /// again more narrowly.
+    ///
+    /// The turn allowance (S13c): a result is digested to the share on
+    /// its own, so a turn that fetched four results cost four shares,
+    /// in its own answer and in every request after it. Now a turn's
+    /// results split the share between them: each keeps what it costs
+    /// up to an equal part, and what small results leave
+    /// goes to the larger ones. A digest keeps its header and footer
+    /// and loses opening; anything else is cut like an oversized result.
+    private func boundToolResults(
+        _ messages: [Message],
+        limit: Int
+    ) -> (messages: [Message], truncated: Int) {
+        guard limit > 0 else {
+            return (messages, 0)
+        }
+        var bounded = messages
+        var truncated = 0
+        var turn: [Int] = []
+        func settle() {
+            truncated += self.shareTurnResults(turn, of: &bounded, limit: limit)
+            turn.removeAll()
+        }
+        for index in bounded.indices {
+            let message = bounded[index]
+            if message.role == .user {
+                settle()
+            }
+            guard message.role == .tool else {
+                continue
+            }
+            turn.append(index)
+        }
+        settle()
+        return (bounded, truncated)
+    }
+
+    /// Fit the results at `indices` into `limit` tokens together; the
+    /// number of results cut.
+    func shareTurnResults(_ indices: [Int], of messages: inout [Message], limit: Int) -> Int {
+        guard !indices.isEmpty else {
+            return 0
+        }
+        let costs = indices.map { self.tokenCounter.count(text: messages[$0].textContent) }
+        guard costs.reduce(0, +) > limit else {
+            return 0
+        }
+        let shares = Self.shares(of: costs, within: limit, floor: Self.minimumResultShare)
+        var cut = 0
+        for (position, index) in indices.enumerated() where costs[position] > shares[position] {
+            let message = messages[index]
+            let text = message.textContent
+            let shortened = ToolResultDigest.shrink(text, to: shares[position], tokenCounter: self.tokenCounter)
+                ?? self.truncate(text, to: shares[position])
+            guard let shortened else {
+                continue
+            }
+            cut += 1
+            messages[index] = .tool(callId: message.toolCallId ?? "", text: shortened, metadata: message.metadata)
+        }
+        return cut
     }
 }

@@ -31,6 +31,9 @@ public struct StepMeasurement: Sendable {
     public let orphanedToolResults: Int
     /// Call ids of the tool results in the request, in order.
     public let toolResultCallIds: [String]
+    /// Tool result tokens in the request, summed by the turn whose call
+    /// produced them (from the scripted call ids, `t<turn>c<call>`).
+    public let toolResultTokensByTurn: [Int: Int]
     /// The newest tool result in the request: what the model reads
     /// about the call it just made.
     public let lastToolResult: String?

@@ -283,10 +283,18 @@ compared.
 | `ConversationRunOptions` | Lets a 1,000-turn chat compare its saved history every 50 or 100 turns (and after the last) instead of after every turn. `HistoryIntegrity` now compares in linear time. |
 | `StressDeviceTests` | The same scenarios against the real on-device model (FoundationModels) through the same reference stack: latency per turn by tenth, p95, first-token time, whether answers name the latest city or an old one, whether the right tool was called, thermal states seen, peak memory. Mac only. |
 
-### Stress baseline (2026-12-13, after tool cards and the reply cap, S15)
+### Stress baseline (2026-12-13, after the turn result allowance, S13c)
 
 Same arms as the main baseline. The quick and full tiers give identical
 verdicts, so none of these depend on size within the ranges tested.
+S13c is new with the turn result allowance. Its scripts
+(`stress-turn-results-50kb` and its device shape) fetch four 50 KB results
+in turn 1 and three in turn 4. Before, every arm failed: on both Avyra arms
+13 of 15 requests carried one turn's results over the 749-token share, peak
+2,246 tokens. Now the assembler splits the share between a turn's results
+and both Avyra arms hold, peak 748. The quick tier's peak request (S3) fell
+from 2,554 to 1,424 tokens; no other verdict moved, in the eval or the
+stress tier.
 S15b is new with the runaway guard: before it, all three arms answered 0 of
 the 10 runaway turns; with `FoundationModelsProvider`'s guard (both Avyra
 arms) all 10 answer and run their tool exactly once. The control has no
@@ -321,6 +329,7 @@ digest from, and is unchanged by design.
 | S7 | cost | Old large results don't pile up: the request after the last result carries ≤ 1.25× the result tokens of the one after the first. | fails | holds | holds |
 | S9 | context | The question right after a large result can still see that result (cut down, not dropped). | holds | holds | holds |
 | S9b | context | The model answering from a large result still sees the question that asked for it. | holds | holds | holds |
+| S13c | context | The tool results one turn fetched fit the result share (25% of the window) together, in that turn's answer and every later request. | fails | holds | holds |
 | S8 | history | Saved history grows with the conversation, not the payload: a large result adds ≤ 8 KB to it. | fails | holds | holds |
 
 Full-tier numbers for avyra-today:
@@ -580,10 +589,15 @@ no-tools attempt.
   missed: it searched for "Q1" in data that doesn't spell quarters that way,
   then reported nothing found. A digest could list a few sample values per
   key so searches have something to aim at.
-- **S13c** (device, measured once): the per-result bound doesn't bound a
-  turn. Two 749-token digests in one turn plus history went to 4,832
-  tokens. A per-turn allowance for results, or a smaller share when a turn
-  calls more than one tool, would cover it.
+- **S13c** (fixed in the deterministic tier): the per-result bound didn't
+  bound a turn. On the Mac two 749-token digests in one turn plus history
+  went to 4,832 tokens. The assembler now fits each turn's results into the
+  share together, and `FoundationModelsProvider` gives one attempt's tools a
+  shared `ToolResultAllowance`, so results the session runs itself are
+  bounded to what earlier ones left (down to 160 tokens each). Still open:
+  the allowance counts with the heuristic, which reads results low on
+  device (S15c), and parallel calls in one attempt may each get the same
+  remainder.
 - **S16c** (not probed): many servers wrap text in a JSON object
   (`{"text": "..."}`, MCP's `content` array). The digest then shows escaped
   text, `\n` instead of lines, and the shape line says "a JSON object with
@@ -638,9 +652,9 @@ no-tools attempt.
   real tokens from about 9,000 characters the heuristic let through), with
   tools or without. Now an attempt that overflows at once is resent with
   earlier turns' tool results left out (`RunawayGuard.omittedResult`). The
-  saved history still holds them, so each later turn pays one failed
-  request; the fix is a per-turn result allowance in the assembler (S13c)
-  and a real token count (S15c).
+  saved history still holds them, so each later turn paid one failed
+  request. The per-turn result allowance (S13c) now fits them into one
+  share in every later request; a real token count (S15c) is still open.
 - **S15b-3** (open): the silence limit. 30 s is far above the slowest
   answered tool turn seen (about 25 s, a 500 KB digest on a warm Mac), but
   has not been measured on a hot phone. Answering from results after a

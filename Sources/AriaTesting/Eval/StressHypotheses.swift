@@ -30,7 +30,7 @@ public enum StressHypotheses {
         return [
             Self.historyAtScale(chats + deviceShape),
             Self.tokensFlat(chats),
-            Self.fitsWindow(chats + tools + verbose + results),
+            Self.fitsWindow(chats + tools + verbose + results + StressFixtures.severalResultsPerTurn(kilobytes: 50)),
             Self.toolResultsKeepTheirCall(chats + tools + results + deviceShape + [longTurn]),
             Self.requestsStartAtUserTurn(chats + tools + results + deviceShape + [longTurn]),
             Self.turnKeepsItsResults([longTurn]),
@@ -46,6 +46,7 @@ public enum StressHypotheses {
             Self.resultSurvivesFollowUp(results),
             Self.questionSurvivesResult(results),
             Self.historyHoldsDigests(results),
+            Self.turnResultsFitTheirShare(StressFixtures.severalResultsPerTurn(kilobytes: 50)),
         ]
     }
 

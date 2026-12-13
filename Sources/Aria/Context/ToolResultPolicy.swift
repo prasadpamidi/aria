@@ -236,6 +236,44 @@ enum ToolResultDigest {
         return header + String(characters[0..<low]) + footer(shown: low)
     }
 
+    /// `digest`, a digest `make` built, cut to about `limit` tokens: the
+    /// header and footer stay, the opening gets shorter, and the footer's
+    /// range and offset follow it, so reading on starts where the
+    /// shorter opening stops. `nil` when `digest` isn't one.
+    static func shrink(_ digest: String, to limit: Int, tokenCounter: any TokenCounter) -> String? {
+        guard digest.hasPrefix("["),
+              let headerEnd = digest.range(of: " Only the start is shown here.]\n"),
+              let footerStart = digest.range(of: "\n[Showing characters 0–", options: .backwards),
+              headerEnd.upperBound <= footerStart.lowerBound else {
+            return nil
+        }
+        let header = String(digest[..<headerEnd.upperBound])
+        let opening = Array(digest[headerEnd.upperBound..<footerStart.lowerBound])
+        let footerText = String(digest[footerStart.lowerBound...])
+        let shownText = Self.grouped(opening.count)
+        func footer(shown: Int) -> String {
+            footerText
+                .replacingOccurrences(of: "0–\(shownText) of", with: "0–\(Self.grouped(shown)) of")
+                .replacingOccurrences(of: "offset \(opening.count);", with: "offset \(shown);")
+        }
+        let frame = tokenCounter.count(text: header) + tokenCounter.count(text: footer(shown: opening.count))
+        let room = limit - frame
+        guard room > 0 else {
+            return header + footer(shown: 0)
+        }
+        var low = 0
+        var high = opening.count
+        while low < high {
+            let middle = (low + high + 1) / 2
+            if tokenCounter.count(text: String(opening[0..<middle])) <= room {
+                low = middle
+            } else {
+                high = middle - 1
+            }
+        }
+        return header + String(opening[0..<low]) + footer(shown: low)
+    }
+
     // MARK: Private
 
     /// ", a JSON array of 3,000 items with keys a, b, c" and the like;

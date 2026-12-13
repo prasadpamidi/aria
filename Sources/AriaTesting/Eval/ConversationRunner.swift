@@ -148,6 +148,14 @@ public enum ConversationRunner {
         "t\(turn)c\(call)"
     }
 
+    /// The turn a scripted call id belongs to, or `nil`.
+    static func turn(ofCallId id: String) -> Int? {
+        guard id.hasPrefix("t"), let end = id.firstIndex(of: "c") else {
+            return nil
+        }
+        return Int(id[id.index(after: id.startIndex)..<end])
+    }
+
     /// Tool results whose call id no earlier assistant message carries.
     static func orphanedToolResults(in messages: [Message]) -> Int {
         var calls: Set<String> = []
@@ -167,6 +175,15 @@ public enum ConversationRunner {
         let answer: String
         let error: String?
         let toolsCalled: [String]
+    }
+
+    private static func resultTokensByTurn(_ messages: [Message], counter: any TokenCounter) -> [Int: Int] {
+        var totals: [Int: Int] = [:]
+        for message in messages where message.role == .tool {
+            let turn = message.toolCallId.flatMap(Self.turn(ofCallId:)) ?? -1
+            totals[turn, default: 0] += counter.count(text: message.textContent)
+        }
+        return totals
     }
 
     private static func scenes(
@@ -314,6 +331,7 @@ public enum ConversationRunner {
             firstConversationRole: invocation.messages.first { $0.role != .system }?.role,
             orphanedToolResults: Self.orphanedToolResults(in: invocation.messages),
             toolResultCallIds: invocation.messages.filter { $0.role == .tool }.compactMap(\.toolCallId),
+            toolResultTokensByTurn: Self.resultTokensByTurn(invocation.messages, counter: counter),
             lastToolResult: invocation.messages.last { $0.role == .tool }?.textContent,
             requestText: invocation.messages.map(\.textContent).joined(separator: "\n")
         )
