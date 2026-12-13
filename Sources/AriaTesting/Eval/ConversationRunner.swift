@@ -210,7 +210,8 @@ public enum ConversationRunner {
             systemTokens: system,
             conversationTokens: conversation,
             messageCount: invocation.messages.count,
-            lastToolResult: invocation.messages.last { $0.role == .tool }?.textContent
+            lastToolResult: invocation.messages.last { $0.role == .tool }?.textContent,
+            requestText: invocation.messages.map(\.textContent).joined(separator: "\n")
         )
     }
 

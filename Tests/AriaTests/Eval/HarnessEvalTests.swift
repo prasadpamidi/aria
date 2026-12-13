@@ -95,9 +95,14 @@ struct HarnessEvalTests {
             #expect(report.result("F1b", arm: arm)?.assessment.verdict == .holds, "F1b on \(arm)")
         }
         // R2 is fixed in Aria: a made-up tool name never ends the turn.
+        // R6b: reusing and extending summaries never drops a message.
         for arm in Self.arms.map(\.label) {
             #expect(report.result("R2", arm: arm)?.assessment.verdict == .holds, "R2 on \(arm)")
+            #expect(report.result("R6b", arm: arm)?.assessment.verdict == .holds, "R6b on \(arm)")
         }
+        // R6 is fixed in Aria once the app shares one summary cache
+        // across sends; avyra-today doesn't yet.
+        #expect(report.result("R6", arm: "avyra+fixes")?.assessment.verdict == .holds)
     }
 
     // MARK: Internal
@@ -106,7 +111,7 @@ struct HarnessEvalTests {
         ReferenceStack.arm("control", .bare),
         ReferenceStack.arm("avyra-today", .avyraDefaults),
         ReferenceStack.arm("avyra+fixes", ReferenceStackConfiguration.avyraDefaults.with {
-            $0.candidates = [.sourceMessageMetadata]
+            $0.candidates = [.sourceMessageMetadata, .sharedSummaryCache]
             $0.ragMinimumScore = 0.3
         }),
     ]

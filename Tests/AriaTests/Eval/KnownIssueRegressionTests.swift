@@ -199,6 +199,41 @@ struct KnownIssueRegressionTests {
         }
     }
 
+    // MARK: R6 — summary recomputed every turn
+
+    @Test("R6: agents rebuilt per turn reuse and extend one summary")
+    func summaryReusedAcrossTurns() async throws {
+        let history = InMemoryChatHistory()
+        let cache = HistorySummaryCache()
+        let inputs = SummaryInputs()
+        let turns = (1...12).map { "message \($0)" }
+        try await Self.run(turns) {
+            [
+                HistoryMiddleware(history: history),
+                HistorySummarizationMiddleware(
+                    triggerAfterTurns: 8,
+                    keepRecentTurns: 4,
+                    cache: cache,
+                    summarizer: { messages in
+                        await inputs.record(messages.count)
+                        return "summary"
+                    }
+                ),
+            ]
+        }
+        // The trigger is first met on turn 5 (9 messages before the
+        // reply). From then on, at most every third turn summarizes,
+        // and never over the whole history again: an extension reads
+        // the summary plus the six messages since it.
+        let counts = await inputs.counts
+        #expect(counts.count <= 3)
+        #expect(counts.first == 5)
+        #expect(counts.dropFirst().allSatisfy { $0 <= 7 })
+        // Saving is unaffected.
+        let saved = try await history.messages(threadId: Self.thread).map(\.textContent)
+        #expect(saved == Self.transcript(turns))
+    }
+
     // MARK: Controls
 
     /// The same loop with nothing reshaping the list saves correctly,
@@ -234,6 +269,16 @@ struct KnownIssueRegressionTests {
             ))
             for try await _ in agent.stream(.message(.user(turn))) { }
         }
+    }
+}
+
+// MARK: - SummaryInputs
+
+private actor SummaryInputs {
+    private(set) var counts: [Int] = []
+
+    func record(_ count: Int) {
+        self.counts.append(count)
     }
 }
 

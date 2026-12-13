@@ -20,6 +20,9 @@ public struct StepMeasurement: Sendable {
     /// The newest tool result in the request: what the model reads
     /// about the call it just made.
     public let lastToolResult: String?
+    /// Every message's text in the request, in order, one per line:
+    /// what reached the model, for checks on content rather than size.
+    public let requestText: String
 
     public var totalTokens: Int {
         self.toolDefinitionTokens + self.toolResultTokens + self.systemTokens + self.conversationTokens
