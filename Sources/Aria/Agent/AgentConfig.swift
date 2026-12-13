@@ -20,7 +20,8 @@ public struct AgentConfig: Sendable {
         parallelToolCalls: Bool = true,
         toolTimeout: Duration = .seconds(60),
         contextAssembler: (any ContextAssembler)? = nil,
-        contextBudget: ContextBudget? = nil
+        contextBudget: ContextBudget? = nil,
+        toolResultPolicy: ToolResultPolicy? = nil
     ) {
         self.provider = provider
         self.tools = tools
@@ -33,6 +34,7 @@ public struct AgentConfig: Sendable {
         self.toolTimeout = toolTimeout
         self.contextAssembler = contextAssembler
         self.contextBudget = contextBudget
+        self.toolResultPolicy = toolResultPolicy
     }
 
     // MARK: Public
@@ -84,6 +86,17 @@ public struct AgentConfig: Sendable {
     /// When an assembler is set and this is `nil`, the agent derives a
     /// budget from `provider.capabilities.effectiveContextTokens`.
     public let contextBudget: ContextBudget?
+
+    /// How large tool results are digested before they join the
+    /// conversation. See `ToolResultPolicy`.
+    ///
+    /// `nil` derives one when a `contextAssembler` is set, from the
+    /// same budget the assembler uses, so a result enters state already
+    /// at the size the assembler would cut it to, and the window,
+    /// summary and history never see the raw payload. With no assembler
+    /// there is no budget to derive from and results pass whole, as
+    /// before. Pass `.unbounded` to opt out with an assembler set.
+    public let toolResultPolicy: ToolResultPolicy?
 }
 
 extension AgentConfig {

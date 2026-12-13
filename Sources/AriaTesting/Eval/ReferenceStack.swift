@@ -23,6 +23,7 @@ public struct ReferenceStackConfiguration: Sendable {
         factExtraction: Bool = false,
         dedupThreshold: Float? = 0.85,
         contextBudget: ContextBudget? = nil,
+        toolResultPolicy: ToolResultPolicy? = nil,
         useAssembler: Bool = false,
         pinnedToolNames: Set<String> = [],
         unrankedFillLimit: Int? = nil,
@@ -38,6 +39,7 @@ public struct ReferenceStackConfiguration: Sendable {
         self.factExtraction = factExtraction
         self.dedupThreshold = dedupThreshold
         self.contextBudget = contextBudget
+        self.toolResultPolicy = toolResultPolicy
         self.useAssembler = useAssembler
         self.pinnedToolNames = pinnedToolNames
         self.unrankedFillLimit = unrankedFillLimit
@@ -101,6 +103,9 @@ public struct ReferenceStackConfiguration: Sendable {
     public var factExtraction: Bool
     public var dedupThreshold: Float?
     public var contextBudget: ContextBudget?
+    /// `AgentConfig.toolResultPolicy`; `nil` derives it from the
+    /// budget when the assembler is on, as Avyra gets it.
+    public var toolResultPolicy: ToolResultPolicy?
     public var useAssembler: Bool
     public var pinnedToolNames: Set<String>
     public var unrankedFillLimit: Int?
@@ -207,7 +212,8 @@ public enum ReferenceStack {
             threadId: threadId,
             middleware: middleware,
             contextAssembler: assembler,
-            contextBudget: configuration.contextBudget
+            contextBudget: configuration.contextBudget,
+            toolResultPolicy: configuration.toolResultPolicy
         ))
     }
 

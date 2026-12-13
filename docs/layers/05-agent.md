@@ -31,6 +31,11 @@ public struct AgentConfig: Sendable {
     public var parallelToolCalls: Bool              // default true
     public var toolTimeout: Duration                // default .seconds(60)
 
+    // Context
+    public var contextAssembler: (any ContextAssembler)?
+    public var contextBudget: ContextBudget?
+    public var toolResultPolicy: ToolResultPolicy?  // nil: derived from the budget when an assembler is set
+
     public init(...)
 }
 ```
@@ -224,6 +229,7 @@ Each tool execution:
 - Wrapped in `withTimeout(config.toolTimeout)`.
 - Errors caught and converted to a `ToolExecutionResult(isError: true, ...)`. The agent does not propagate the error up — failed tools become `tool` messages with error content, and the model can react.
 - Cancellation honored: if the agent's `RunOptions.cancellation` is cancelled, in-flight tools are cancelled too.
+- Large results are digested before they join the conversation (`ToolResultPolicy`). A result over the policy's `maxTokens` becomes a header (tool, size, JSON shape or line count), the opening of the result, and a footer; the whole result is saved in a `ToolResultStore` under a content-derived reference (`result-<hash>`). With `ReadToolResultTool` (`read_tool_result`) registered, the footer tells the model how to read on by offset or search by text. Results a provider ran itself (`toolCallExecuted`) take the same path, and `FoundationModelsProvider` applies its own policy to every tool it hands its session, since the session feeds a tool's output straight back to the model. Both default to the budget's `toolResultTokenLimit` and the shared in-memory store, so the digest the model reads in-turn is the one history saves.
 
 ## Cancellation
 

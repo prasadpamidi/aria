@@ -44,7 +44,24 @@ and Aria adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   calls than the window), a `longTurn(lookups:)` stress script, and
   `StepMeasurement.toolResultCallIds`.
 
+- **Tool result digests.** `ToolResultPolicy` turns a tool result over its
+  size budget into a digest (tool, size, JSON shape or line count, the start
+  of the result, and a footer) and saves the whole result in a
+  `ToolResultStore` (`InMemoryToolResultStore.shared` by default) under a
+  content-derived reference. `ReadToolResultTool` (`read_tool_result`) and
+  `FoundationModelsToolResultReader` page or search a saved result.
+  `AgentConfig.toolResultPolicy` (derived from the budget when an assembler
+  is set) and `FoundationModelsProvider(toolResultPolicy:)` (derived from the
+  model's window) apply it. Stress guards S8, S9 and S16.
+
 ### Fixed
+
+- Large tool results no longer vanish or overflow (stress S9, S8, S13).
+  The window used to drop a 50–500 KB result whole, history saved it whole,
+  and FoundationModels handed tool output straight to the model past every
+  Aria bound. Results now enter the conversation as a digest within the
+  budget's per-result share, and `FoundationModelsProvider` bounds the
+  output of every tool it gives its session, including app-built bridges.
 
 - **Chat history lost in long chats.** `HistoryMiddleware` saved by position,
   so once `HistoryWindowMiddleware` or `HistorySummarizationMiddleware`

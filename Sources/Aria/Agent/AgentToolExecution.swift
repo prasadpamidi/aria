@@ -110,7 +110,8 @@ extension Agent {
         if result.isError {
             span.setStatus(SpanStatus(code: .error))
         }
-        return Message.tool(callId: call.id, text: Self.renderToolResult(result))
+        let text = await self.boundToolResult(Self.renderToolResult(result), toolName: call.name)
+        return Message.tool(callId: call.id, text: text)
     }
 
     /// Answer a call to a tool that isn't registered with a failed
