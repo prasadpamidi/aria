@@ -6,8 +6,9 @@ import Testing
 // MARK: - RunawayGuardTests
 
 /// S15b: a model call that goes silent, or overflows before showing
-/// anything, is sent again, then sent with no tools; one that has shown
-/// text or called a tool is never sent again.
+/// anything, is sent again, then sent with no tools. One whose own tools
+/// have run is never sent again, but when it then stalls, loops or
+/// overflows it is answered from their results. Text on screen stands.
 @Suite("RunawayGuard")
 struct RunawayGuardTests {
     // MARK: Internal
@@ -17,7 +18,7 @@ struct RunawayGuardTests {
         let attempts = AttemptLog()
         let retries = AttemptLog()
         let stream = RunawayGuard().stream(
-            onRetry: { retries.add("\($0.abandoned)/\($0.silent)") },
+            onRetry: { retries.add("\($0.abandoned)/\($0.reason.rawValue)") },
             attempt: { attempt, _ in
                 attempts.add("\(attempt)")
                 return attempts.count == 1 ? Self.overflow() : Self.answer("hello")
@@ -27,7 +28,7 @@ struct RunawayGuardTests {
         #expect(error == nil)
         #expect(text == "hello")
         #expect(attempts.entries == ["withTools(retry: 0)", "withTools(retry: 1)"])
-        #expect(retries.entries == ["withTools(retry: 0)/false"])
+        #expect(retries.entries == ["withTools(retry: 0)/overflowBeforeProgress"])
     }
 
     @Test("every attempt is reported: how it ended and when it first showed progress")
@@ -43,10 +44,101 @@ struct RunawayGuardTests {
         #expect(error == nil)
         #expect(text == "ok")
         let outcomes = reports.entries.map(\.outcome)
-        #expect(outcomes == [.abandonedSilent, .abandonedOverflow, .committed(by: "text")])
+        #expect(outcomes == [.stopped(.silentBeforeProgress), .stopped(.overflowBeforeProgress), .committed(by: "text")])
         #expect(reports.entries.map(\.attempt) == [.withTools(retry: 0), .withTools(retry: 1), .withoutTools])
         #expect(reports.entries[0].elapsed >= .milliseconds(50))
         #expect(reports.entries[2].firstProgress != nil)
+    }
+
+    @Test("a tool the provider ran, then silence: answered from its result, never resent")
+    func stallAfterToolAnswersFromResults() async throws {
+        let attempts = AttemptLog()
+        let retries = AttemptLog()
+        let runawayGuard = RunawayGuard(silenceLimit: .milliseconds(80))
+        let stream = runawayGuard.stream(
+            onRetry: { retries.add($0.reason.rawValue) },
+            attempt: { attempt, _ in
+                attempts.add("\(attempt)")
+                if case let .answerFromResults(calls) = attempt {
+                    return Self.answer("from \(calls.count) result")
+                }
+                return Self.toolThenSilence()
+            }
+        )
+        let (events, error) = await Self.drainEvents(stream)
+        let text = events.map { if case let .textDelta(chunk) = $0 { chunk } else { "" } }.joined()
+        #expect(error == nil)
+        #expect(text == "from 1 result")
+        #expect(attempts.entries == ["withTools(retry: 0)", "answerFromResults(1 results)"])
+        #expect(retries.entries == ["stalledAfterTools"])
+        #expect(events.contains { if case .toolCallExecuted = $0 { true } else { false } })
+    }
+
+    @Test("a tool the provider ran, then an overflow: answered from its result")
+    func overflowAfterToolAnswersFromResults() async throws {
+        let retries = AttemptLog()
+        let stream = RunawayGuard().stream(
+            onRetry: { retries.add($0.reason.rawValue) },
+            attempt: { attempt, _ in
+                if case .answerFromResults = attempt {
+                    return Self.answer("recovered")
+                }
+                return AsyncThrowingStream { continuation in
+                    continuation.yield(.toolCallExecuted(call: Self.call, result: Self.result))
+                    continuation.finish(throwing: Self.overflowError)
+                }
+            }
+        )
+        let (text, error) = await Self.drain(stream)
+        #expect(error == nil)
+        #expect(text == "recovered")
+        #expect(retries.entries == ["overflowAfterTools"])
+    }
+
+    @Test("past the tool call limit, tools refuse and the turn is answered from results")
+    func toolCallLimit() async throws {
+        let refused = AttemptLog()
+        let retries = AttemptLog()
+        let runawayGuard = RunawayGuard(silenceLimit: .milliseconds(200), maxToolCalls: 3)
+        let stream = runawayGuard.stream(
+            onRetry: { retries.add($0.reason.rawValue) },
+            attempt: { attempt, progress in
+                if case .answerFromResults = attempt {
+                    return Self.answer("done")
+                }
+                return AsyncThrowingStream { continuation in
+                    let task = Task {
+                        for _ in 0..<20 {
+                            if progress.mark() {
+                                progress.markFinished()
+                                continuation.yield(.toolCallExecuted(call: Self.call, result: Self.result))
+                            } else {
+                                refused.add("refused")
+                            }
+                            try? await Task.sleep(for: .milliseconds(20))
+                        }
+                        continuation.finish(throwing: Self.overflowError)
+                    }
+                    continuation.onTermination = { _ in task.cancel() }
+                }
+            }
+        )
+        let (text, error) = await Self.drain(stream)
+        #expect(error == nil)
+        #expect(text == "done")
+        #expect(retries.entries == ["tooManyToolCalls"])
+        #expect(refused.count >= 1)
+    }
+
+    @Test("answer messages carry the results as text, after the conversation")
+    func answerMessages() {
+        let messages = RunawayGuard.answerMessages(
+            [.user("Find the login crash issues")],
+            from: [RunawayGuard.ExecutedCall(call: Self.call, result: Self.result)]
+        )
+        #expect(messages.count == 2)
+        #expect(messages.last?.role == .user)
+        #expect(messages.last?.textContent.contains("lookup: 3 issues found") == true)
     }
 
     @Test("an attempt silent past the limit is cut short and sent again")
@@ -56,7 +148,7 @@ struct RunawayGuardTests {
         let runawayGuard = RunawayGuard(silenceLimit: .milliseconds(50))
         let started = ContinuousClock.now
         let stream = runawayGuard.stream(
-            onRetry: { retries.add("\($0.silent)") },
+            onRetry: { retries.add($0.reason.rawValue) },
             attempt: { _, _ in
                 attempts.add("attempt")
                 return attempts.count == 1 ? Self.silent() : Self.answer("back")
@@ -65,7 +157,7 @@ struct RunawayGuardTests {
         let (text, error) = await Self.drain(stream)
         #expect(error == nil)
         #expect(text == "back")
-        #expect(retries.entries == ["true"])
+        #expect(retries.entries == ["silentBeforeProgress"])
         #expect(ContinuousClock.now - started < .seconds(5))
     }
 
@@ -109,6 +201,7 @@ struct RunawayGuardTests {
                     continuation.yield(.messageStart(messageId: "m"))
                     progress.mark()
                     try? await Task.sleep(for: .milliseconds(300))
+                    progress.markFinished()
                     continuation.yield(.textDelta("done"))
                     continuation.finish()
                 }
@@ -168,6 +261,35 @@ struct RunawayGuardTests {
         kind: .contextWindowExceeded,
         message: "Provided 4,100 tokens, but the maximum allowed is 4,096."
     ))
+
+    private static let call = ToolCall(id: "c1", name: "lookup", arguments: .object([:]))
+    private static let result = ToolExecutionResult(output: .string("3 issues found"))
+
+    private static func toolThenSilence() -> AsyncThrowingStream<ProviderEvent, any Error> {
+        AsyncThrowingStream { continuation in
+            let task = Task {
+                continuation.yield(.messageStart(messageId: "loop"))
+                continuation.yield(.toolCallExecuted(call: Self.call, result: Self.result))
+                try? await Task.sleep(for: .seconds(60))
+                continuation.finish(throwing: Self.overflowError)
+            }
+            continuation.onTermination = { _ in task.cancel() }
+        }
+    }
+
+    private static func drainEvents(
+        _ stream: AsyncThrowingStream<ProviderEvent, any Error>
+    ) async -> ([ProviderEvent], (any Error)?) {
+        var events: [ProviderEvent] = []
+        do {
+            for try await event in stream {
+                events.append(event)
+            }
+        } catch {
+            return (events, error)
+        }
+        return (events, nil)
+    }
 
     private static func overflow() -> AsyncThrowingStream<ProviderEvent, any Error> {
         AsyncThrowingStream { continuation in

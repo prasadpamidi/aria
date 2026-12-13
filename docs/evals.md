@@ -288,9 +288,9 @@ compared.
 Same arms as the main baseline. The quick and full tiers give identical
 verdicts, so none of these depend on size within the ranges tested.
 S15b is new with the runaway guard: before it, all three arms answered 0 of
-the 8 runaway turns; with `FoundationModelsProvider`'s guard (both Avyra
-arms) all 8 answer and call their tool. The control has no guard. No other
-verdict moved.
+the 10 runaway turns; with `FoundationModelsProvider`'s guard (both Avyra
+arms) all 10 answer and run their tool exactly once. The control has no
+guard. No other verdict moved.
 The S15 change adds the verbose-server chats. Before it, they failed S15 and
 S3 on both Avyra arms: six selected tools cost 4,021 tokens against a
 1,198-token tool share, and 78 of 1,978 requests went over the window
@@ -308,7 +308,7 @@ digest from, and is unchanged by design.
 | S2 | cost | Tokens per request stay flat as a chat grows: the last tenth of turns costs ≤ 1.25× the second tenth. | fails | holds | holds |
 | S3 | context | Every request fits a 4,096-token on-device window, at any chat length, tool count or result size. | fails | holds | holds |
 | S15 | context | Tool definitions stay within their share of the window (40%), however verbose the server, and a turn that names its tool is still offered it. | fails | holds | holds |
-| S15b | tools | A turn whose model call runs away before showing anything still gets its answer, and its tool when it needs one. | fails | holds | holds |
+| S15b | tools | A turn whose model call runs away, before showing anything or after running its tool, still gets its answer, and its tool exactly once. | fails | holds | holds |
 | S12 | context | Every tool result in a request arrives with the call that produced it. | holds | holds | holds |
 | S12b | context | Every request's conversation starts at a user message. | holds | holds | holds |
 | S12c | context | The step that answers a turn still sees every result that turn fetched. | holds | fails | fails |
@@ -581,31 +581,35 @@ is offered but often not first.
   verbosely, so the share fit above stays. It just wasn't what failed on
   the Mac.
 - **S15b** (fixed by `RunawayGuard`; device run pending): sometimes a turn
-  with tools fails after 70–90 s with "Content contains 4,097–4,100 tokens".
-  It makes no tool call, and its session transcript holds only about 680
-  tokens. Capping the reply at 768 tokens didn't stop it, so the tokens
-  aren't the reply text. `testRunawayArgumentsOnDevice` sent the 200-tool
-  opener six times per shape: with Avyra's free `argumentsJSON` argument one
-  trial in six ran away (78 s, 0 calls), the other five answered in 3–6 s;
-  with no tools none did. The planned fix, a `.pattern` guide bounding the
-  argument string's length, can't be tested: FoundationModels refuses it
-  ("A generation guide with an unsupported pattern was used") before
-  generating. So Aria doesn't try to stop the runaway; it stops waiting for
-  it. `FoundationModelsProvider` sends every request through a
-  `RunawayGuard`: an attempt that shows no text and calls no tool within 30 s
-  (each session tool marks progress as it is called), or that overflows
-  first, is sent again, then once with no tools. The deterministic probe
-  (`stress-runaway-200`, both tool shapes, four runaway turns, one of them
-  twice) went from 0 of 8 runaway turns answered to 8 of 8, each with its
-  tool.
+  with tools fails after 66–90 s at 4,097–4,117 tokens from a start of about
+  680. Capping the reply at 768 tokens didn't stop it. A `.pattern` guide
+  bounding the argument string can't be tried: FoundationModels refuses it
+  ("A generation guide with an unsupported pattern was used"). The guard's
+  per-attempt report on the Mac found the shape: in 5 of 5 natural runaways
+  (104 turns, about 1 in 20) the model called a tool within 1.6–3.1 s and
+  then stalled or kept calling tools (one turn saved 12 results) until the
+  window filled. Silent runaways (no call at all) were seen in the earlier
+  probe (1 in 6 trials). `FoundationModelsProvider` now sends every request
+  through a `RunawayGuard`. A silent attempt (30 s without text or a tool
+  call, or an overflow first) is sent again, then once with no tools. After
+  a tool has run nothing is resent; a stall (30 s with no tool running and no
+  text), a ninth tool call (the tool refuses and says so), or an overflow ends
+  the attempt and the model answers from the results it has, with no tools
+  offered. Forced on device (silence limit below the first token), 6 of 6
+  trials went through both resends and answered without tools in 1.3–2.6 s.
+  The deterministic probe (`stress-runaway-200`, both tool shapes: four
+  silent runaway turns, one of them twice, and two that run their tool and
+  then overflow) went from 0 of 10 runaway turns answered to 10 of 10, each
+  tool run exactly once.
 - **S15b-2** (open): what runs away. A free JSON string argument is the
   suspect, since no-tools turns never ran away, but nothing visible proves
   it. A typed `DynamicGenerationSchema` built from the MCP input schema
   would constrain the arguments and would show whether the runaway goes
   away; that is Avyra's bridge to change.
 - **S15b-3** (open): the silence limit. 30 s is far above the slowest
-  answered tool turn seen (about 6 s on a warm Mac), but has not been
-  measured on a hot phone.
+  answered tool turn seen (about 25 s, a 500 KB digest on a warm Mac), but
+  has not been measured on a hot phone. Answering from results after a
+  stall still costs the 30 s.
 - **S15c** (device, measured): Aria's heuristic is off in both directions.
   On FoundationModels a single tool costs 2.0× the estimate (1.65× in
   Avyra's bridge shape), six tools about 1.0×, and 200 tools 0.69× (0.94×).

@@ -110,13 +110,18 @@ public struct ConversationTurn: Sendable {
     ///     `contextWindowExceeded`, as a FoundationModels session does
     ///     about one tool turn in six (S15b). Sent again, the request
     ///     plays the turn as scripted.
+    ///   - runsAwayAfterTools: With the model running its own tools, the
+    ///     first model call runs the turn's tools and then overflows
+    ///     instead of replying, as FoundationModels does more often than
+    ///     the silent kind (S15b). A later call without tools replies.
     public init(
         _ user: String,
         calls: [ScriptedToolCall] = [],
         reply: String? = nil,
         expect: TurnExpectation = TurnExpectation(),
         modelFails: Bool = false,
-        runsAway: Int = 0
+        runsAway: Int = 0,
+        runsAwayAfterTools: Bool = false
     ) {
         self.user = user
         self.calls = calls
@@ -124,6 +129,7 @@ public struct ConversationTurn: Sendable {
         self.expect = expect
         self.modelFails = modelFails
         self.runsAway = max(0, runsAway)
+        self.runsAwayAfterTools = runsAwayAfterTools
     }
 
     // MARK: Public
@@ -134,6 +140,7 @@ public struct ConversationTurn: Sendable {
     public let expect: TurnExpectation
     public let modelFails: Bool
     public let runsAway: Int
+    public let runsAwayAfterTools: Bool
 }
 
 // MARK: - ConversationScript

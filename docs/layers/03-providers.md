@@ -258,110 +258,20 @@ The agent layer never sees the provider's native types.
 
 ### Runaway turns (`RunawayGuard`)
 
-A model call can go silent and never come back: on FoundationModels about
-one tool turn in six generated unseen for 70–90 s and then failed with
-`contextWindowExceeded` (S15b in `docs/evals.md`). `RunawayGuard` (core)
-holds an attempt's events back until it makes progress: visible text, a
-tool call event, or `Progress.mark()` from inside a tool the provider's own
-session runs. An attempt silent past `silenceLimit` (30 s), or that
-overflows before progress, is sent again (`retriesWithTools`, default 1),
-then once with no tools. An attempt that made progress is committed and
-never resent, since a tool may have side effects and text may be on screen.
+A model call can run away: on FoundationModels about one tool turn in six
+to twenty generated for 66–90 s and then failed with
+`contextWindowExceeded` (S15b in `docs/evals.md`), usually after calling a
+tool, sometimes with no call at all. `RunawayGuard` (core) watches each
+attempt that offers tools. Until it makes progress (visible text, a tool
+call event, or `Progress.mark()` from inside a tool the provider's own
+session runs) its events are held back; silent past `silenceLimit` (30 s),
+or overflowing first, it is sent again (`retriesWithTools`, default 1),
+then once with no tools. Once a tool the provider runs has been called the
+request is never resent, but a stall (no running tool and no text for the
+limit), more than `maxToolCalls` calls (8; the tool refuses with
+`toolCallLimitMessage`), or an overflow ends the attempt with an
+`answerFromResults` attempt: no tools, and the results as text
+(`answerMessages(_:from:)`). Text on screen stands, errors and all.
 `FoundationModelsProvider` applies it to every request (`runawayGuard:`,
-`.off` to disable) and marks progress as each session tool is called;
-`RunawayGuardedProvider` wraps providers whose tool calls arrive as
-events.
-
-### Foundation Models multimodal prompts
-
-With the iOS 27 SDK and an iOS 27-family runtime,
-`FoundationModelsProvider` carries image parts from the final Aria `Message`
-into the native Foundation Models `Prompt`. The same conversion is used by
-plain streaming and `Agent.respond(_:as:)`, so guided generation does not lose
-the image while producing typed output.
-
-- `ImageContent.Source.data` accepts declared JPEG or PNG data, verifies the
-  encoded type, decodes it, and passes an Apple image attachment. Decoding also
-  removes encoded metadata from the prompt payload.
-- `ImageContent.Source.url` and `ImageContent.Source.identifier` must be
-  resolved to in-memory data by the application before calling the provider.
-- Invalid or unresolved sources fail as `AgentError.configurationInvalid`
-  before a model session is created.
-- Image prompts explicitly request the Foundation Models vision capability and
-  fail on older runtime versions instead of silently dropping the image.
-
-The existing text-only path remains available on iOS 26. Consumers injecting a
-custom `LanguageModel` must describe its real vision support in the supplied
-`ProviderCapabilities`. Aria rejects image input when that declaration is
-false, then validates the requested vision capability against the model before
-generation.
-
-### Foundation Models model injection
-
-On iOS 27 and related Apple platform releases, `FoundationModelsProvider` can
-accept any concrete Foundation Models `LanguageModel`. Both Apple's default
-system model and an injected model use the same transcript, tool, streaming,
-and structured-output paths.
-
-The two initializers deliberately have different ownership rules:
-
-- `FoundationModelsProvider()` checks `SystemLanguageModel.default.availability`.
-- `FoundationModelsProvider(model:capabilities:)` uses only the supplied model.
-  It does not check system-model availability or fall back to the system model.
-- Declared capabilities that the injected model cannot provide fail with
-  `AgentError.configurationInvalid` before generation starts.
-- Session-construction and model-execution errors continue through the existing
-  `AgentError.providerFailed(..., underlying:)` stream error path.
-
-Aria does not load custom model resources and does not choose a fallback. The
-consumer owns the runtime package, assets, device eligibility, and routing
-policy. In particular, the root `Aria` target does not depend on Core AI;
-`AriaApple` integrates through Foundation Models protocols only.
-
-#### Niora integration map
-
-Once Core AI can coexist with Niora's normal simulator builds, Niora can add a
-developer-only custom-local subtype beneath its existing `.useLocal` resolution.
-It should not add a new cloud or server resolution for an on-device model. The
-relevant seams in Niora are:
-
-- `iOS/Niora/Services/AI/Runtime/AgentWiring.swift:63` — construct the injected
-  provider for seeded agents.
-- `iOS/Niora/LLMs/Aria/AriaContext.swift:557` — construct it for capability-based
-  agents while preserving the existing tool and middleware setup.
-- `iOS/Niora/Services/AICapabilityRouter.swift:96` — select the developer-only
-  custom-local subtype without changing production routing.
-
-`FoundationModelsWorkflowProvider` remains a separate Niora adapter until its
-workflow surface is migrated to Aria's `LLMProvider`; this integration must not
-silently bypass that boundary.
-
-## What this layer does NOT include
-
-- Concrete provider implementations. Those live in `AriaApple`.
-- HTTP clients. `Aria` does not import `URLSession`. If a remote provider is needed, the user injects an `HTTPClient`.
-- The agent loop. Providers are providers; the loop is in Layer 5.
-- Memory. Embedders live here, but `VectorStore` and `MemoryStore` are Layer 4.
-
-## Testing
-
-The Provider layer is tested via `MockLLMProvider` (in `AriaTesting`):
-
-```swift
-public final class MockLLMProvider: LLMProvider, @unchecked Sendable {
-    public var scriptedResponses: [[ProviderEvent]]
-    public init(scripted: [[ProviderEvent]]) { ... }
-    public func stream(...) -> AsyncThrowingStream<ProviderEvent, Error> {
-        // emits the next scripted response
-    }
-}
-```
-
-Used in agent tests to drive deterministic agent behavior.
-
-## Future considerations
-
-- **Provider lifecycle.** Today providers are stateless `Sendable` values. If a provider needs initialization (loading weights), it can do so in `init` or expose a `prepare()` method. Avoid building a complex lifecycle protocol prematurely.
-- **Streaming embedders.** Long-input embedding could stream chunks. Defer until a real embedder needs it.
-- **Tool versioning.** `ToolDefinition` doesn't include a version. If tool definitions need to evolve while old agent runs are mid-flight, add `version: String?` to the definition.
-- **Multimodal output.** Today providers emit text and tool calls. Audio/image output would extend `ProviderEvent` with new cases.
+`.off` to disable) and marks every session tool's start and finish;
+`RunawayGuardedProvider` wraps providers whose tool calls arrive as events.

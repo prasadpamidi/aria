@@ -63,15 +63,18 @@ and Aria adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
-- **Runaway turns are sent again instead of failing (S15b).** About one
-  tool turn in six on FoundationModels generated unseen for 70–90 s and then
-  failed at 4,096 tokens, from a start under 700. `FoundationModelsProvider`
-  now runs every request through a `RunawayGuard`: an attempt with no text
-  and no tool call after 30 s, or that overflows first, is sent again, then
-  once with no tools. An attempt that has shown text or called a tool is
-  never sent again. Pass `runawayGuard: .off` to turn it off;
-  `RunawayGuardedProvider` gives other providers the same guard. New S15b
-  stress hypothesis and `ConversationTurn(runsAway:)`.
+- **Runaway turns end in an answer instead of an error (S15b).** On
+  FoundationModels about one tool turn in six to twenty generated for 66–90 s
+  and then failed at 4,096 tokens, from a start under 700. Most called a tool
+  first and then stalled or kept calling tools. `FoundationModelsProvider`
+  now runs every request through a `RunawayGuard`: a silent attempt (30 s,
+  or an overflow first) is sent again, then once with no tools; after a tool
+  has run, a stall, a ninth tool call or an overflow ends the attempt and the
+  model answers from the results it has, with no tools offered. Nothing that
+  ran a tool or showed text is ever resent. `runawayGuard: .off` turns it
+  off; `RunawayGuardedProvider` gives other providers the same guard. New
+  S15b stress hypothesis, `ConversationTurn(runsAway:runsAwayAfterTools:)`,
+  and an attempt report for diagnostics.
 - **Follow-up turns keep their tools (T1).** `DefaultContextAssembler` ranked
   tools on the latest message alone, so "And tomorrow?" after a weather
   question was offered nothing. It now keeps a working set of the tools

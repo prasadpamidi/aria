@@ -100,7 +100,9 @@ public enum ConversationRunner {
                 turnIndex: index,
                 threadId: threadId,
                 provider: provider,
-                model: turn.runsAway > 0 ? RunawayScriptedProvider(provider, runaways: turn.runsAway) : provider,
+                model: turn.runsAway > 0 || turn.runsAwayAfterTools
+                    ? RunawayScriptedProvider(provider, runaways: turn.runsAway, afterTools: turn.runsAwayAfterTools)
+                    : provider,
                 tools: tools,
                 probe: probe
             )

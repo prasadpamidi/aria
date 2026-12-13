@@ -183,16 +183,16 @@
         /// Pass `.unbounded` to hand results over whole.
         let toolResultPolicy: ToolResultPolicy
 
-        /// Sends a turn again when the session goes silent before any
-        /// text or tool call (S15b).
+        /// Keeps a runaway turn from costing the turn (S15b).
         ///
-        /// About one tool turn in six on the Mac generated for 70–90 s
-        /// with nothing to show and then failed at 4,096 tokens from a
-        /// start under 700, with the reply cap set; sent again, the same
-        /// request answered in a few seconds. The guard gives each
-        /// attempt `silenceLimit` to show text or call a tool (every
-        /// session tool marks progress as it is called), sends it once
-        /// more, then once with no tools. `.off` turns it off.
+        /// About one tool turn in six to twenty on the Mac generated for
+        /// 70–90 s and then failed at 4,096 tokens from a start under
+        /// 700, with the reply cap set: sometimes silently, more often
+        /// after calling a tool (then stalling, or calling tools again
+        /// and again). Every session tool marks progress as it is
+        /// called and refuses to run past `maxToolCalls`; see
+        /// `RunawayGuard` for what happens to each shape. `.off` turns
+        /// it off.
         let runawayGuard: RunawayGuard
 
         static func maximumResponseTokens(for options: Aria.GenerationOptions) -> Int {
@@ -443,7 +443,7 @@
                     policy: self.toolResultPolicy,
                     readerAvailable: readerAvailable,
                     description: descriptions[tool.name],
-                    onCall: { progress.mark() }
+                    progress: progress
                 )
             }
         }
@@ -561,7 +561,9 @@
     extension FoundationModelsProvider {
         /// Every request goes through `runawayGuard` (S15b): an attempt
         /// with no text and no tool call by the silence limit, or that
-        /// overflows first, is sent again, then sent with no tools.
+        /// overflows first, is sent again, then sent with no tools; one
+        /// that stalls, loops or overflows after its tools ran is
+        /// answered from their results with no tools offered.
         func streamCore(
             messages: [Message],
             executableTools: [AnyTool],
@@ -574,11 +576,15 @@
                 offersTools: offersTools,
                 onRetry: { Self.logRetry($0) },
                 attempt: { attempt, progress in
-                    let withoutTools = attempt == .withoutTools
-                    return AsyncThrowingStream { continuation in
+                    let withoutTools = !attempt.offersTools
+                    var sent = messages
+                    if case let .answerFromResults(calls) = attempt {
+                        sent = RunawayGuard.answerMessages(messages, from: calls)
+                    }
+                    return AsyncThrowingStream { [sent] continuation in
                         let task = Task {
                             await self.runHandlingErrors(
-                                messages: messages,
+                                messages: sent,
                                 executableTools: withoutTools ? [] : executableTools,
                                 honourSelection: withoutTools || honourSelection,
                                 maximumResponseTokens: maximumResponseTokens,
@@ -593,9 +599,9 @@
         }
 
         private static func logRetry(_ retry: RunawayGuard.Retry) {
-            let how = retry.silent ? "went silent" : "overflowed"
+            let how = retry.reason.rawValue
             let next = String(describing: retry.next)
-            fmLog.error("runaway turn \(how, privacy: .public); sending again as \(next, privacy: .public)")
+            fmLog.error("runaway turn (\(how, privacy: .public)); next \(next, privacy: .public)")
         }
     }
 

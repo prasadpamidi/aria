@@ -10,6 +10,10 @@ extension StressFixtures {
     /// resort (no tools) is exercised too.
     public static let runawayTurns: [Int: Int] = [0: 1, 6: 1, 9: 1, 13: 2]
 
+    /// Turns of the device-shape chat that run their tool, then overflow:
+    /// a follow-up and an opener.
+    public static let runawayAfterToolTurns: Set<Int> = [2, 10]
+
     /// The 200-tool chat with runaway turns, as Aria runs tools and as
     /// FoundationModels does.
     public static func runawayChats() -> [ConversationScript] {
@@ -32,6 +36,26 @@ extension StressFixtures {
             tools: plain.tools,
             turns: runaway
         )
-        return [script, script.withProviderRunningTools(name: "stress-runaway-200-device-shape")]
+        // The model running its own tools also runs away after them:
+        // a follow-up and an opener run their tool, then overflow.
+        let afterTools = runaway.enumerated().map { index, turn in
+            ConversationTurn(
+                turn.user,
+                calls: turn.calls,
+                reply: turn.reply,
+                expect: turn.expect,
+                modelFails: turn.modelFails,
+                runsAway: turn.runsAway,
+                runsAwayAfterTools: Self.runawayAfterToolTurns.contains(index)
+            )
+        }
+        let deviceShape = ConversationScript(
+            name: "stress-runaway-200-device-shape",
+            note: script.note + " Turns 3 and 11 run their tool, then overflow. The model runs its own tools.",
+            tools: plain.tools,
+            providerRunsTools: true,
+            turns: afterTools
+        )
+        return [script, deviceShape]
     }
 }
