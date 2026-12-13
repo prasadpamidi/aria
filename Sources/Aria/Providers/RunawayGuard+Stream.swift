@@ -323,7 +323,7 @@ private final class AttemptWatch: @unchecked Sendable {
             if let stop = self.stop {
                 return self.ending(stop)
             }
-            guard self.watched, Self.isOverflow(error), !self.textShown, !self.callerRunsTools else {
+            guard self.watched, RunawayGuard.isContextOverflow(error), !self.textShown, !self.callerRunsTools else {
                 return nil
             }
             let reason: RunawayGuard.StopReason
@@ -357,13 +357,6 @@ private final class AttemptWatch: @unchecked Sendable {
     /// Tools the provider ran (or began to run) during the attempt.
     private var ranTools: Bool {
         !self.executed.isEmpty || self.first?.kind == "mark" || self.progress.isMarked
-    }
-
-    private static func isOverflow(_ error: any Error) -> Bool {
-        if case let .providerRejected(failure) = error as? AgentError {
-            return failure.kind == .contextWindowExceeded
-        }
-        return false
     }
 
     private func ending(_ reason: RunawayGuard.StopReason) -> AttemptEnding {

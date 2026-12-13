@@ -33,17 +33,17 @@
         ) -> AgentError {
             switch reason {
             case .deviceNotEligible, .appleIntelligenceNotEnabled:
-                return self.rejected(
+                self.rejected(
                     .providerUnavailable,
                     message: "Foundation Models is unavailable: \(String(describing: reason))"
                 )
             case .modelNotReady:
-                return self.rejected(
+                self.rejected(
                     .assetsUnavailable,
                     message: "Foundation Models assets are not ready"
                 )
             @unknown default:
-                return self.rejected(
+                self.rejected(
                     .providerUnavailable,
                     message: "Foundation Models availability is unknown"
                 )
@@ -133,6 +133,14 @@
             _ error: any Error
         ) -> AgentError {
             let underlying = ErrorBox(error)
+            // The window filling up is worded "Provided 4,411 tokens, but
+            // the maximum allowed is 4,096" as well as "Content contains
+            // … exceeds the maximum allowed context size"; classify both
+            // as an overflow when the framework's case didn't (S15b).
+            let lowered = underlying.message.lowercased()
+            let kind = kind == .unknown && lowered.contains("tokens") && lowered.contains("maximum allowed")
+                ? .contextWindowExceeded
+                : kind
             return .providerRejected(.init(
                 kind: kind,
                 message: underlying.message,

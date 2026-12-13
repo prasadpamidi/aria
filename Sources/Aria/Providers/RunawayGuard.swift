@@ -274,14 +274,52 @@ public struct RunawayGuard: Sendable {
     /// then a request to answer the last user message from `calls`.
     ///
     /// The results go in as text, not as tool call and result entries,
-    /// so the request is valid with no tools offered.
-    public static func answerMessages(_ messages: [Message], from calls: [ExecutedCall]) -> [Message] {
-        let results = calls.isEmpty
+    /// so the request is valid with no tools offered. They are cut to
+    /// fit `maxCharacters` together: a looping turn can gather eight
+    /// pages of a large result, and handed back whole they overflowed
+    /// the window again (25,397 tokens on the Mac). A call repeated with
+    /// the same arguments is listed once, with its latest result.
+    public static func answerMessages(
+        _ messages: [Message],
+        from calls: [ExecutedCall],
+        maxCharacters: Int = 2400
+    ) -> [Message] {
+        var seen = Set<String>()
+        var distinct: [ExecutedCall] = []
+        for executed in calls.reversed() {
+            let key = executed.call.name + "\u{1F}" + Self.text(of: executed.call.arguments)
+            if seen.insert(key).inserted {
+                distinct.insert(executed, at: 0)
+            }
+        }
+        let share = max(200, maxCharacters / max(1, distinct.count))
+        let results = distinct.isEmpty
             ? "None of them returned a result."
-            : calls.map { "\($0.call.name): \(Self.text(of: $0.result.output))" }.joined(separator: "\n\n")
+            : distinct.map { executed in
+                let text = Self.text(of: executed.result.output)
+                let cut = text.count > share ? String(text.prefix(share)) + " … (cut)" : text
+                return "\(executed.call.name): \(cut)"
+            }
+            .joined(separator: "\n\n")
         let note = "You already called tools for my last message. Their results:\n\n\(results)\n\n"
             + "Answer my last message from these results now, without calling any tool."
         return messages + [.user(note)]
+    }
+
+    /// Whether `error` is the window filling up, by kind or, when a
+    /// provider could not classify it, by its message. FoundationModels
+    /// words it two ways ("Content contains 4,098 tokens, which exceeds
+    /// the maximum allowed context size", "Provided 4,411 tokens, but
+    /// the maximum allowed is 4,096").
+    public static func isContextOverflow(_ error: any Error) -> Bool {
+        guard case let .providerRejected(failure) = error as? AgentError else {
+            return false
+        }
+        if failure.kind == .contextWindowExceeded {
+            return true
+        }
+        let message = failure.message.lowercased()
+        return message.contains("tokens") && message.contains("maximum allowed")
     }
 
     // MARK: Internal

@@ -141,6 +141,32 @@ struct RunawayGuardTests {
         #expect(messages.last?.textContent.contains("lookup: 3 issues found") == true)
     }
 
+    @Test("answer messages fit their budget and list a repeated call once")
+    func answerMessagesFit() {
+        let page = ToolExecutionResult(output: .string(String(repeating: "row ", count: 5000)))
+        let calls = (0..<8).map { index in
+            RunawayGuard.ExecutedCall(
+                call: ToolCall(id: "c\(index)", name: "read_tool_result", arguments: .object(["offset": .integer(Int64(index % 2))])),
+                result: page
+            )
+        }
+        let note = RunawayGuard.answerMessages([.user("Summarise the export")], from: calls).last?.textContent ?? ""
+        #expect(note.count < 3200)
+        #expect(note.components(separatedBy: "read_tool_result:").count - 1 == 2)
+        #expect(note.contains("(cut)"))
+    }
+
+    @Test("an overflow is recognised by kind or by FoundationModels' wording")
+    func overflowWording() {
+        let unknown = AgentError.providerRejected(ProviderFailure(
+            kind: .unknown,
+            message: "Provided 4,411 tokens, but the maximum allowed is 4,096."
+        ))
+        #expect(RunawayGuard.isContextOverflow(unknown))
+        #expect(RunawayGuard.isContextOverflow(Self.overflowError))
+        #expect(!RunawayGuard.isContextOverflow(AgentError.providerFailed("offline")))
+    }
+
     @Test("an attempt silent past the limit is cut short and sent again")
     func silenceRetries() async throws {
         let attempts = AttemptLog()

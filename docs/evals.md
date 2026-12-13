@@ -606,6 +606,10 @@ is offered but often not first.
   it. A typed `DynamicGenerationSchema` built from the MCP input schema
   would constrain the arguments and would show whether the runaway goes
   away; that is Avyra's bridge to change.
+- **S15b-4** (open): loops are common, not rare. With the guard on, 11 of
+  104 many-tools turns on the Mac reached the 8-call limit in 8–13 s and
+  were answered from their results in 0.7–1.6 s (0 errors in 4 runs, against
+  1–3 per run before). A repeated identical call could be refused sooner.
 - **S15b-3** (open): the silence limit. 30 s is far above the slowest
   answered tool turn seen (about 25 s, a 500 KB digest on a warm Mac), but
   has not been measured on a hot phone. Answering from results after a
