@@ -166,6 +166,34 @@ public actor InMemoryToolResultStore: ToolResultStore {
 enum ToolResultDigest {
     // MARK: Internal
 
+    /// What stands in for a result there is no room to show: which
+    /// tool returned it, and how to get it back (the saved reference
+    /// when the result is a digest that offers the reader, otherwise
+    /// calling the tool again). Keeps the call id, so the result still
+    /// answers its call.
+    static func leftOutNote(for result: Message, toolName: String?) -> Message {
+        let name = toolName ?? "the tool"
+        var text = "(\(name)'s result left out to fit the window"
+        if let reference = Self.readerReference(in: result.textContent) {
+            text += "; it is saved as \(reference): read it with \(ReadToolResultTool.name) if the answer needs it.)"
+        } else {
+            text += ". Call \(name) again if the answer needs it.)"
+        }
+        return .tool(callId: result.toolCallId ?? "", text: text, metadata: result.metadata)
+    }
+
+    /// The saved reference a digest offers the reader, if it offers one.
+    static func readerReference(in text: String) -> String? {
+        guard let start = text.range(of: "call \(ReadToolResultTool.name) with id \"") else {
+            return nil
+        }
+        let rest = text[start.upperBound...]
+        guard let end = rest.firstIndex(of: "\"") else {
+            return nil
+        }
+        return String(rest[..<end])
+    }
+
     /// The result as a person would read it: a JSON string's contents
     /// rather than its escaped literal, so logs keep their lines and an
     /// offset into the stored copy means the same thing as an offset

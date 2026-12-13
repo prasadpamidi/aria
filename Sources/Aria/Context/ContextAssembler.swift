@@ -760,9 +760,12 @@ extension DefaultContextAssembler {
     /// its own, so a turn that fetched four results cost four shares,
     /// in its own answer and in every request after it. Now a turn's
     /// results split the share between them: each keeps what it costs
-    /// up to an equal part, and what small results leave
-    /// goes to the larger ones. A digest keeps its header and footer
-    /// and loses opening; anything else is cut like an oversized result.
+    /// up to an equal part, and what small results leave goes to the
+    /// larger ones. A digest keeps its header and footer and loses
+    /// opening; anything else is cut like an oversized result. When the
+    /// turn fetched more results than the share holds at
+    /// `minimumResultShare` each, the oldest become short notes that
+    /// name the tool and the saved reference.
     private func boundToolResults(
         _ messages: [Message],
         limit: Int
@@ -801,9 +804,27 @@ extension DefaultContextAssembler {
         guard costs.reduce(0, +) > limit else {
             return 0
         }
-        let shares = Self.shares(of: costs, within: limit, floor: Self.minimumResultShare)
+        // More results than the share holds at the floor: the oldest
+        // become notes (which tool, and the saved reference to read it
+        // back), and the newest share what the notes leave.
+        var shown = indices.count
+        var notesCost = 0
         var cut = 0
-        for (position, index) in indices.enumerated() where costs[position] > shares[position] {
+        while shown > 1, notesCost + shown * Self.minimumResultShare > limit {
+            shown -= 1
+            let index = indices[indices.count - shown - 1]
+            let note = ToolResultDigest.leftOutNote(
+                for: messages[index],
+                toolName: Self.toolName(calledBy: messages[index].toolCallId, in: messages, before: index)
+            )
+            notesCost += self.tokenCounter.count(text: note.textContent)
+            messages[index] = note
+            cut += 1
+        }
+        let kept = Array(indices.suffix(shown))
+        let keptCosts = Array(costs.suffix(shown))
+        let shares = Self.shares(of: keptCosts, within: max(0, limit - notesCost), floor: Self.minimumResultShare)
+        for (position, index) in kept.enumerated() where keptCosts[position] > shares[position] {
             let message = messages[index]
             let text = message.textContent
             let shortened = ToolResultDigest.shrink(text, to: shares[position], tokenCounter: self.tokenCounter)
@@ -815,5 +836,16 @@ extension DefaultContextAssembler {
             messages[index] = .tool(callId: message.toolCallId ?? "", text: shortened, metadata: message.metadata)
         }
         return cut
+    }
+
+    /// The name of the tool whose call `callId` answers, from the
+    /// nearest assistant message before `index` that made it.
+    static func toolName(calledBy callId: String?, in messages: [Message], before index: Int) -> String? {
+        guard let callId else {
+            return nil
+        }
+        return messages[..<index].reversed().lazy
+            .flatMap(\.toolCalls)
+            .first { $0.id == callId }?.name
     }
 }

@@ -48,4 +48,26 @@ extension StressFixtures {
         )
         return [script, script.withProviderRunningTools(name: script.name + "-device-shape")]
     }
+
+    /// One turn that fetches `lookups` large results before answering,
+    /// after four short turns. Eight digests at the 160-token floor are
+    /// more than the 749-token share, so the oldest have to become
+    /// notes for the turn to fit it (S13c).
+    public static func longLargeTurn(lookups: Int, kilobytes: Int) -> ConversationScript {
+        let short = (1...4).map { ConversationTurn("Message \($0): tell me something short") }
+        let services = (1...lookups).map { "service-\($0)" }
+        return ConversationScript(
+            name: "stress-long-large-turn-\(lookups)x\(kilobytes)kb",
+            note: "One turn that fetches \(lookups) logs of about \(kilobytes) KB each before answering.",
+            tools: Self.largeResultTools(kilobytes: kilobytes),
+            turns: short + [
+                ConversationTurn(
+                    "Fetch the logs for \(services.joined(separator: ", ")) and say which has errors",
+                    calls: services.map { ScriptedToolCall("hub__logs_fetch", arguments: ["service": .string($0)]) },
+                    reply: "Checked \(lookups) logs."
+                ),
+                ConversationTurn("Which one was worst?"),
+            ]
+        )
+    }
 }

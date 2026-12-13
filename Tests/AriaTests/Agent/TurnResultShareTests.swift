@@ -92,6 +92,40 @@ struct TurnResultShareTests {
         #expect(assembled.allocation.toolResultsTruncated == 4)
     }
 
+    @Test("More results than the share holds at the floor: the oldest become notes")
+    func crowdedTurnLeavesOldestAsNotes() async {
+        let budget = ContextBudget(total: 4096, reservedForOutput: 768)
+        let policy = ToolResultPolicy(maxTokens: budget.toolResultTokenLimit, store: InMemoryToolResultStore(), tokenCounter: Self.counter)
+        var calls: [ToolCall] = []
+        var results: [Message] = []
+        for index in 0..<8 {
+            let id = "t1c\(index)"
+            calls.append(ToolCall(id: id, name: "logs_\(index)", arguments: .object([:])))
+            let digest = await policy.bound(Self.rows(1500 + index), toolName: "logs_\(index)", readerAvailable: true)
+            results.append(.tool(callId: id, text: digest))
+        }
+        let messages: [Message] = [.user("Fetch eight logs"), .assistant("", toolCalls: calls)] + results
+        let assembler = DefaultContextAssembler(tokenCounter: Self.counter)
+
+        let assembled = await assembler.assemble(
+            systemPrompt: nil,
+            tools: [],
+            state: AgentState(messages: messages),
+            budget: budget
+        )
+
+        let tools = assembled.messages.filter { $0.role == .tool }
+        let total = tools.reduce(0) { $0 + Self.counter.count(text: $1.textContent) }
+        let notes = tools.filter { $0.textContent.contains("left out to fit the window") }
+        #expect(tools.count == 8, "Every call keeps its result slot")
+        #expect(total <= budget.toolResultTokenLimit)
+        #expect(!notes.isEmpty)
+        #expect(notes.map(\.toolCallId) == tools.prefix(notes.count).map(\.toolCallId), "The oldest go first")
+        #expect(notes.first?.textContent.hasPrefix("(logs_0's result") == true)
+        #expect(notes.allSatisfy { $0.textContent.contains("saved as result-") })
+        #expect(tools.last?.textContent.contains("Only the start is shown here.") == true)
+    }
+
     @Test("Results from different turns each get the whole share")
     func separateTurnsDoNotShare() async {
         let budget = ContextBudget(total: 4096, reservedForOutput: 768)

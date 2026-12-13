@@ -70,7 +70,8 @@ and Aria adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   window. `DefaultContextAssembler` now splits the share between a turn's
   results (equal parts, leftovers to the larger ones, floor
   `minimumResultShare`), shrinking digests with `ToolResultDigest.shrink` so
-  their read-on offset still matches. `FoundationModelsProvider` bounds the
+  their read-on offset still matches; past what the floor allows, the oldest
+  results become notes that name the tool and the saved reference. `FoundationModelsProvider` bounds the
   tools of one attempt with a shared `ToolResultAllowance`. New S13c stress
   hypothesis and `stress-turn-results-50kb` scripts; the peak request in the
   quick stress tier went from 2,554 to 1,424 tokens.

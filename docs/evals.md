@@ -289,7 +289,9 @@ Same arms as the main baseline. The quick and full tiers give identical
 verdicts, so none of these depend on size within the ranges tested.
 S13c is new with the turn result allowance. Its scripts
 (`stress-turn-results-50kb` and its device shape) fetch four 50 KB results
-in turn 1 and three in turn 4. Before, every arm failed: on both Avyra arms
+in turn 1 and three in turn 4; `stress-long-large-turn-8x50kb` fetches
+eight in one turn, more than the share holds at the 160-token floor, so the
+oldest four are left as notes that name the tool and the saved reference. Before, every arm failed: on both Avyra arms
 13 of 15 requests carried one turn's results over the 749-token share, peak
 2,246 tokens. Now the assembler splits the share between a turn's results
 and both Avyra arms hold, peak 748. The quick tier's peak request (S3) fell
@@ -592,7 +594,9 @@ no-tools attempt.
 - **S13c** (fixed in the deterministic tier): the per-result bound didn't
   bound a turn. On the Mac two 749-token digests in one turn plus history
   went to 4,832 tokens. The assembler now fits each turn's results into the
-  share together, and `FoundationModelsProvider` gives one attempt's tools a
+  share together (when a turn fetched more than the share holds at 160
+  tokens each, the oldest become notes with their saved reference), and
+  `FoundationModelsProvider` gives one attempt's tools a
   shared `ToolResultAllowance`, so results the session runs itself are
   bounded to what earlier ones left (down to 160 tokens each). Still open:
   the allowance counts with the heuristic, which reads results low on
