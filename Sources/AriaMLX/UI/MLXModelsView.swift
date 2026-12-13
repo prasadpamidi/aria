@@ -66,9 +66,11 @@
         private var errorBinding: Binding<Bool> {
             Binding(
                 get: { self.errorMessage != nil },
-                set: { if !$0 {
-                    self.errorMessage = nil
-                } }
+                set: {
+                    if !$0 {
+                        self.errorMessage = nil
+                    }
+                }
             )
         }
 
