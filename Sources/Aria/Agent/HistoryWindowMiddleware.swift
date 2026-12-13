@@ -22,9 +22,11 @@ import Foundation
 /// without the call that produced it and the window never opens with
 /// a reply. That used to happen when the edge fell mid-turn, and
 /// FoundationModels refuses such a request ("Unable to tokenize
-/// prompt"). The newest turn always survives: if it alone is over a
-/// cap, only whole call-and-result pieces between its question and
-/// its last step go.
+/// prompt"). The newest turn always survives. While it is in progress
+/// the message cap leaves it whole (S12c); over the token cap its
+/// oldest results become notes that keep the call and a digest's saved
+/// reference, and only if those still don't fit do whole
+/// call-and-result pieces between its question and its last step go.
 ///
 /// **What it does not do.** No I/O. No persistence side-effects.
 /// `HistoryMiddleware` keeps writing every turn to storage (so future
@@ -51,7 +53,8 @@ public struct HistoryWindowMiddleware: AgentMiddleware {
     ///   - maxTurns: Maximum number of non-system messages to keep.
     ///     Counts user/assistant/tool messages; system messages are
     ///     always preserved on top. Whole turns drop, so fewer may be
-    ///     kept. `nil` disables the cap.
+    ///     kept; the steps of the turn in progress are not counted, so
+    ///     more may be. `nil` disables the cap.
     ///   - maxTokens: Maximum total token budget across ALL messages
     ///     (system + history). When exceeded, the oldest whole turns
     ///     drop until the budget fits. `nil` disables the token cap.

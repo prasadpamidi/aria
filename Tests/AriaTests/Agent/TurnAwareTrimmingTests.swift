@@ -72,11 +72,11 @@ struct TurnAwareTrimmingTests {
         Self.expectWellFormed(out)
     }
 
-    /// A turn with more steps than the cap keeps its question and its
-    /// newest step, and loses whole call/result pieces in between.
-    @Test("An oversized newest turn keeps its question and newest step")
-    func windowOversizedNewestTurn() {
-        var messages: [Message] = [.user("compare")]
+    /// S12c: the message cap is for history. A turn in progress with
+    /// more steps than the cap keeps every step; older turns go first.
+    @Test("The message cap leaves the turn in progress whole")
+    func windowCountKeepsTurnInProgress() {
+        var messages: [Message] = Self.toolTurn(1) + [.user("compare")]
         for index in 0..<6 {
             messages.append(.assistant("", toolCalls: [Self.call("c\(index)")]))
             messages.append(.tool(callId: "c\(index)", text: "r\(index)"))
@@ -87,7 +87,58 @@ struct TurnAwareTrimmingTests {
             maxTokens: nil,
             tokenCounter: { _ in 1 }
         )
-        #expect(out.map(\.textContent) == ["compare", "", "r4", "", "r5"])
+        #expect(out == Array(messages.dropFirst(4)), "Turn 1 goes; the turn in progress stays whole")
+        Self.expectWellFormed(out)
+    }
+
+    /// S12c: over the token cap, a turn in progress first swaps its
+    /// oldest results for notes that keep the call, and a digest's
+    /// saved reference.
+    @Test("The token cap replaces a long turn's oldest results with notes")
+    func windowTokensLeaveOutOldestResults() {
+        let digest = "[get_logs returned 90,000 characters. Only the start is shown here.]\n"
+            + String(repeating: "x", count: 600)
+            + "\n[Showing characters 0–600 of 90,000. The full result is saved as result-ab12. To read on, call "
+            + "read_tool_result with id \"result-ab12\" and offset 600; to search it, pass find.]"
+        var messages: [Message] = [.user("compare")]
+        for index in 0..<4 {
+            messages.append(.assistant("", toolCalls: [Self.call("c\(index)")]))
+            messages.append(.tool(callId: "c\(index)", text: index == 0 ? digest : String(repeating: "y", count: 600)))
+        }
+        let out = HistoryWindowMiddleware.window(
+            messages: messages,
+            maxTurns: nil,
+            maxTokens: 500,
+            tokenCounter: { max(1, $0.textContent.count / 4) }
+        )
+        let results = out.filter { $0.role == .tool }
+        #expect(results.map(\.toolCallId) == ["c0", "c1", "c2", "c3"], "Every call keeps its result slot")
+        #expect(results[0].textContent.contains("left out to fit the window"))
+        #expect(results[0].textContent.contains("saved as result-ab12"))
+        #expect(results[0].textContent.hasPrefix("(lookup's result"))
+        #expect(results[3].textContent == String(repeating: "y", count: 600), "The newest step is untouched")
+        #expect(out.reduce(0) { $0 + max(1, $1.textContent.count / 4) } <= 500)
+        Self.expectWellFormed(out)
+    }
+
+    /// When notes alone are still over the cap, whole units go, oldest
+    /// first, and the question and newest step stay.
+    @Test("Past the notes, a long turn loses whole units")
+    func windowTokensStillDropUnitsWhenNotesAreTooMany() {
+        var messages: [Message] = [.user("compare")]
+        for index in 0..<30 {
+            messages.append(.assistant("", toolCalls: [Self.call("c\(index)")]))
+            messages.append(.tool(callId: "c\(index)", text: String(repeating: "y", count: 400)))
+        }
+        let out = HistoryWindowMiddleware.window(
+            messages: messages,
+            maxTurns: nil,
+            maxTokens: 300,
+            tokenCounter: { max(1, $0.textContent.count / 4) }
+        )
+        #expect(out.first?.textContent == "compare")
+        #expect(out.last?.toolCallId == "c29")
+        #expect(out.count < messages.count)
         Self.expectWellFormed(out)
     }
 

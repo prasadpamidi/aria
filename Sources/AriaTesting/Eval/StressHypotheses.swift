@@ -38,6 +38,7 @@ public enum StressHypotheses {
             Self.toolResultsKeepTheirCall(chats + tools + results + deviceShape + [longTurn]),
             Self.requestsStartAtUserTurn(chats + tools + results + deviceShape + [longTurn]),
             Self.turnKeepsItsResults([longTurn]),
+            Self.largeTurnKeepsItsResults([longLargeTurn]),
             Self.latestValueRecalled(chats),
             Self.earlyFactsRecalled(chats),
             Self.rightToolOffered(tools),
@@ -209,38 +210,23 @@ public enum StressHypotheses {
     /// its own middle. The model then answers without results it
     /// fetched moments ago, and may fetch them again.
     public static func turnKeepsItsResults(_ scripts: [ConversationScript]) -> Hypothesis {
-        Hypothesis(
+        self.resultsInViewWhenAnswering(
             id: "S12c",
-            layer: .context,
             claim: "The step that answers a turn still sees every result that turn fetched.",
-            scripts: scripts
-        ) { traces in
-            var fetched = 0
-            var seen = 0
-            var evidence: [String] = []
-            for trace in traces {
-                for turn in trace.turns {
-                    let calls = trace.script.turns[turn.index].calls
-                    guard !calls.isEmpty, let last = turn.steps.last else {
-                        continue
-                    }
-                    let ids = Set(calls.indices.map { ConversationRunner.callId(turn: turn.index, call: $0) })
-                    let visible = ids.intersection(last.toolResultCallIds).count
-                    fetched += ids.count
-                    seen += visible
-                    if visible < ids.count {
-                        evidence.append(
-                            "\(trace.script.name) turn \(turn.index + 1): \(visible) of \(ids.count) results in view"
-                        )
-                    }
-                }
-            }
-            return Assessment(
-                seen == fetched ? .holds : .fails,
-                [Measurement("results in view when answering", Double(seen), unit: "of \(fetched)")],
-                evidence: Array(evidence.prefix(4))
-            )
-        }
+            scripts
+        )
+    }
+
+    /// S12d: the S12c turn with eight 50 KB digests. The result share
+    /// holds four at the floor, so the oldest four reach the model as
+    /// notes that name the tool and the saved reference (S13c). How
+    /// many does the answer see, and would more be better?
+    public static func largeTurnKeepsItsResults(_ scripts: [ConversationScript]) -> Hypothesis {
+        self.resultsInViewWhenAnswering(
+            id: "S12d",
+            claim: "A turn that fetched many large results answers with part of every one in view, not a note.",
+            scripts
+        )
     }
 
     public static func fitsWindow(_ scripts: [ConversationScript]) -> Hypothesis {
@@ -305,6 +291,40 @@ public enum StressHypotheses {
     }
 
     // MARK: Private
+
+    private static func resultsInViewWhenAnswering(
+        id: String,
+        claim: String,
+        _ scripts: [ConversationScript]
+    ) -> Hypothesis {
+        Hypothesis(id: id, layer: .context, claim: claim, scripts: scripts) { traces in
+            var fetched = 0
+            var seen = 0
+            var evidence: [String] = []
+            for trace in traces {
+                for turn in trace.turns {
+                    let calls = trace.script.turns[turn.index].calls
+                    guard !calls.isEmpty, let last = turn.steps.last else {
+                        continue
+                    }
+                    let ids = Set(calls.indices.map { ConversationRunner.callId(turn: turn.index, call: $0) })
+                    let visible = ids.intersection(last.toolResultCallIds).count
+                    fetched += ids.count
+                    seen += visible
+                    if visible < ids.count {
+                        evidence.append(
+                            "\(trace.script.name) turn \(turn.index + 1): \(visible) of \(ids.count) results in view"
+                        )
+                    }
+                }
+            }
+            return Assessment(
+                seen == fetched ? .holds : .fails,
+                [Measurement("results in view when answering", Double(seen), unit: "of \(fetched)")],
+                evidence: Array(evidence.prefix(4))
+            )
+        }
+    }
 
     /// Recall on the probe turns of the long chats.
     private static func probeAssessment(

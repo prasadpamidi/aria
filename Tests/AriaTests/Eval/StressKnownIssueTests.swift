@@ -195,9 +195,10 @@ struct StressKnownIssueTests {
     // MARK: S12c — a turn longer than the window
 
     /// Revealed by the S12 fix: a turn with more steps than the window
-    /// holds keeps its question and newest step but loses whole
-    /// call/result pieces from its middle, so the answer misses results
-    /// it fetched moments ago.
+    /// holds kept its question and newest step but lost whole
+    /// call/result pieces from its middle, so the answer missed results
+    /// it fetched moments ago. Fixed: the message cap leaves the turn in
+    /// progress whole; kept as a regression guard.
     @Test("S12c: the step that answers a turn still sees every result that turn fetched")
     func longTurnKeepsItsResults() async throws {
         let script = StressFixtures.longTurn(lookups: 8)
@@ -210,9 +211,7 @@ struct StressKnownIssueTests {
         // is still there.
         #expect(last.orphanedToolResults == 0)
         #expect(last.firstConversationRole == .user)
-        withKnownIssue("S12c: the window can only cut call/result pieces from the middle of an oversized turn") {
-            #expect(last.toolResultCallIds.count == 8)
-        }
+        #expect(last.toolResultCallIds.count == 8)
     }
 
     // MARK: Private
