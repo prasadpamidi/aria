@@ -510,6 +510,25 @@ the many-tools and large-results device tests as the before.
   turn (p95 3.7 s, recall 5 of 9, old city 2 of 9). All four isolation
   stacks ran 30 turns with no errors, and the long turn had 0 errors.
 
+### On device after the T1 working set (Mac, 2026-12-13)
+
+`package_tests` and `package_tests_ios` pass with the usual three known
+issues (R2b, R1d, S12c); the full deterministic tier passes; the 200-turn
+chat had 0 errors. `testManyToolsOnDevice` ran three times on main and three
+times on the T1 branch (the last two pairs alternated, two minutes apart,
+thermal nominal):
+
+| Tools | Right tool called, main | Right tool called, T1 | Errors, main | Errors, T1 |
+| --- | --- | --- | --- | --- |
+| 50 | 6 + 6 + 5 = 17 of 39 | 7 + 8 + 8 = 23 of 39 | 1 + 1 + 0 | 1 + 0 + 0 |
+| 200 | 6 + 6 + 6 = 18 of 39 | 3 + 7 + 9 = 19 of 39 | 1 + 0 + 1 | 3 + 1 + 1 |
+
+Every error was an S15b runaway (4,097–4,104 tokens, no call). The first T1
+run, under "fair" thermals, had two of them mid-task, which is where its
+3 of 13 came from; the two repeats had none. The model now calls the right
+tool more often at 50 tools and about as often at 200, where the right tool
+is offered but often not first.
+
 ### Open hypotheses from the stress tier
 
 - **T1b** (not probed on device): the working set offers a task's tools on
