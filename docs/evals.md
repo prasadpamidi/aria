@@ -396,22 +396,55 @@ failed with "Unable to tokenize prompt".
 - **Large results**: unchanged, still S13. Raw results fail every turn;
   bounded ones still go over by 1–2 tokens on some turns, and 4,841 on one.
 
-### On device after tool result digests
+### On device after tool result digests (Mac, 2026-12-13, PR 58)
 
-Pending the Mac run: `testLargeResultsOnDevice` now compares results
-handed over whole (`toolResultPolicy: .unbounded`, what every
-FoundationModels-run tool did before), the provider's default digest (what
-ships now: `FoundationModelsProvider` wraps every tool it gives its session,
-Avyra's MCP bridge included), and the digest with `read_tool_result`
-offered.
+`harness_stress` on the digest branch: all five device tests pass.
+`testLargeResultsOnDevice` compares results handed over whole
+(`toolResultPolicy: .unbounded`, what every FoundationModels-run tool did
+before), the provider's default digest (what ships now:
+`FoundationModelsProvider` wraps every tool it gives its session, Avyra's MCP
+bridge included), and the digest with `read_tool_result` offered. Eight
+turns each.
+
+| Script | Results | Errors | ms/turn | p95 ms |
+| --- | --- | --- | --- | --- |
+| 50 KB | whole | 8 (from turn 1) | 1,489 | 2,956 |
+| 50 KB | digest | 0 | 7,190 | 17,396 |
+| 50 KB | digest + reader | 0 | 7,768 | 19,779 |
+| 500 KB | whole | 8 (from turn 1) | 1,512 | 1,668 |
+| 500 KB | digest | 2 (turns 1 and 3) | 16,073 | 77,124 |
+| 500 KB | digest + reader | 0 | 6,685 | 17,553 |
+
+- **Whole results never fit**: 15,124 to 153,295 tokens against 4,096, so
+  every turn fails at once (S13, as before).
+- **Digests fit.** Before, results cut to the same share still overflowed on
+  2 of 8 turns (S13b). Now 0 of 32 digest turns overflow on a result alone.
+  The two 500 KB errors are other things: turn 1 is S15 (system → user, 208
+  characters, 4,099 tokens: the tool schemas alone), and turn 3 sent two
+  digests in one turn, 4,832 tokens (S13c below).
+- **The model uses the reader.** 16 reader results appear in the reader
+  arm's history. The ones inspected were `find` searches for "Q1" that
+  matched nothing, and the answer then said no Q1 data was found (S16b).
+- **Still slow**: about 7 s per turn, against about 2 s for ordinary chat
+  turns. A digest is up to 749 tokens of a 4,096 window; prefill is the cost.
+- The other device rows match PR 56's: the 200-turn chat has 0 errors at
+  1.9 → 2.3 s per turn, all four isolation stacks finish 30 turns with no
+  errors, and the many-tools chats fail only on turn 1 of the 200-tool chat
+  (S15).
 
 ### Open hypotheses from the stress tier
 
 - **S16** (guard, holds): a digest's reference reads back the whole result
   through `read_tool_result`, page by page, exactly.
-- **S16b** (device, not yet measured): offered `read_tool_result`, does the
-  on-device model use it when the digest's opening doesn't answer the
-  question, or answer from the fragment?
+- **S16b** (device, measured once): offered `read_tool_result`, the
+  on-device model calls it (16 times in 16 turns), but its `find` searches
+  missed: it searched for "Q1" in data that doesn't spell quarters that way,
+  then reported nothing found. A digest could list a few sample values per
+  key so searches have something to aim at.
+- **S13c** (device, measured once): the per-result bound doesn't bound a
+  turn. Two 749-token digests in one turn plus history went to 4,832
+  tokens. A per-turn allowance for results, or a smaller share when a turn
+  calls more than one tool, would cover it.
 - **S16c** (not probed): many servers wrap text in a JSON object
   (`{"text": "..."}`, MCP's `content` array). The digest then shows escaped
   text, `\n` instead of lines, and the shape line says "a JSON object with
@@ -426,7 +459,7 @@ offered.
   heuristic counter says they fit, so its estimate of a schema's cost is
   lower than the real tokenizer's (the same gap as S13b).
 
-- **S13** (device, fixed in Aria, Mac run pending): a tool that
+- **S13** (device, fixed in Aria, confirmed on the Mac): a tool that
   FoundationModels calls itself handed its whole result to the model.
   `FoundationModelsProvider` now wraps every tool it gives its session with
   its `toolResultPolicy`, so bridges built outside Aria (`MCPToolFMBridge`,
@@ -442,9 +475,8 @@ offered.
 - **S13b** (device, measured once, before digests): even with results
   bounded, 2 of 8 large result turns overflowed and turns took 10–17 s. The
   bound then priced results at four characters a token; digests price them
-  at three, since JSON and logs tokenize denser, so a 749-token digest is
-  about 2,250 characters rather than 3,000. The Mac run will show whether
-  that is enough.
+  at three, since JSON and logs tokenize denser. Since digests, no turn has
+  overflowed on one result; turns still take about 7 s.
 - **S14** (device, measured once): per-turn latency triples over 30 turns
   with history alone (1.5 → 4.9 s). That is expected with no window, since
   every request carries the whole chat. Whether Avyra's stack keeps latency
