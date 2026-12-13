@@ -359,14 +359,21 @@ public enum HarnessHypotheses {
         guard let first = summarizing.first else {
             return Assessment(.inconclusive, evidence: ["no summarization in this arm"])
         }
-        let after = turns.filter { $0.index >= first.index }.count
-        let rate = Double(summarizing.count) / Double(max(1, after))
+        let later = turns.filter { $0.index >= first.index }
+        let rate = Double(summarizing.count) / Double(max(1, later.count))
+        // Reused, not dropped: every turn from the first summary on
+        // still sends one.
+        let without = later.filter { turn in
+            !(turn.steps.first?.requestText.contains(HistorySummarizationMiddleware.summaryPrefix) ?? false)
+        }
         return Assessment(
-            rate <= 0.5 ? .holds : .fails,
+            rate <= 0.5 && without.isEmpty ? .holds : .fails,
             [
-                Measurement("turns that re-summarized", Double(summarizing.count), unit: "of \(after)"),
+                Measurement("turns that re-summarized", Double(summarizing.count), unit: "of \(later.count)"),
                 Measurement("rate", rate * 100, unit: "%"),
-            ]
+                Measurement("turns sent without a summary", Double(without.count)),
+            ],
+            evidence: without.prefix(3).map { "turn \($0.index + 1): no summary in the request" }
         )
     }
 
@@ -388,6 +395,7 @@ public enum HarnessHypotheses {
             requestsFitBudget,
             oneHiddenCallPerTurn,
             summariesReused,
+            summaryLosesNothing,
         ]
     }
 
@@ -423,6 +431,39 @@ public enum HarnessHypotheses {
                 Measurement("rate", rate * 100, unit: "%"),
             ],
             evidence: Array(failures.prefix(4))
+        )
+    }
+}
+
+// MARK: - Probes added by fixes
+
+extension HarnessHypotheses {
+    public static let summaryLosesNothing = Hypothesis(
+        id: "R6b",
+        layer: .history,
+        claim: "Every earlier user message reaches the model, in a summary or verbatim.",
+        scripts: [ConversationFixtures.longChat]
+    ) { traces in
+        var checked = 0
+        var lost: [String] = []
+        for trace in traces {
+            for turn in trace.turns {
+                guard let request = turn.steps.first?.requestText else {
+                    continue
+                }
+                for earlier in trace.turns.prefix(turn.index) {
+                    checked += 1
+                    // The deterministic summarizer keeps 40 characters.
+                    if !request.contains(earlier.user.prefix(40)) {
+                        lost.append("turn \(turn.index + 1) lost \(earlier.user.prefix(40))")
+                    }
+                }
+            }
+        }
+        return Assessment(
+            lost.isEmpty ? .holds : .fails,
+            [Measurement("earlier messages missing", Double(lost.count), unit: "of \(checked)")],
+            evidence: Array(lost.prefix(3))
         )
     }
 }

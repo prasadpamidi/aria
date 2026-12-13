@@ -53,6 +53,11 @@ public struct ReferenceStackConfiguration: Sendable {
         /// Extraction metadata reads the source message, not the
         /// final state (`CandidateExtractionMetadata.fromSource`).
         case sourceMessageMetadata
+        /// One `HistorySummaryCache` held for the whole conversation and
+        /// passed to the summarization middleware of every turn's agent
+        /// (Avyra builds a fresh middleware, and so a fresh cache, per
+        /// send).
+        case sharedSummaryCache
     }
 
     public struct Summarization: Sendable {
@@ -136,6 +141,7 @@ public enum ReferenceStack {
         embedder: any Embedder = BagOfWordsEmbedder()
     ) -> ConversationSystem {
         let history = InMemoryChatHistory()
+        let summaryCache = HistorySummaryCache()
         let namespace = ["user"]
         let memory = DefaultMemoryStore(
             embedder: embedder,
@@ -147,6 +153,9 @@ public enum ReferenceStack {
                 history: history,
                 memory: memory,
                 namespace: namespace,
+                summaryCache: configuration.candidates.contains(.sharedSummaryCache)
+                    ? summaryCache
+                    : HistorySummaryCache(),
                 probe: environment.probe
             )
             let assembler: (any ContextAssembler)? =
@@ -171,12 +180,40 @@ public enum ReferenceStack {
     }
 
     /// A summary that is deterministic and says what it covered.
+    ///
+    /// When it is extending a summary (the first message is the
+    /// previous one), it carries the previous summary's coverage
+    /// forward, the way a rolling summary should.
     public static func summarize(_ messages: [Message]) -> String {
-        let users = messages.filter { $0.role == .user }.map { String($0.textContent.prefix(40)) }
-        return "Covered \(messages.count) messages. User said: " + users.joined(separator: "; ")
+        var covered = 0
+        var users: [String] = []
+        for message in messages {
+            if message.role == .system, let previous = Self.parseSummary(message.textContent) {
+                covered += previous.covered
+                users += previous.users
+            } else {
+                covered += 1
+                if message.role == .user {
+                    users.append(String(message.textContent.prefix(40)))
+                }
+            }
+        }
+        return "Covered \(covered) messages. User said: " + users.joined(separator: "; ")
     }
 
     // MARK: Private
+
+    /// Reads back what `summarize` wrote.
+    private static func parseSummary(_ text: String) -> (covered: Int, users: [String])? {
+        let body = text.split(separator: "\n", maxSplits: 1).last.map(String.init) ?? text
+        guard body.hasPrefix("Covered "),
+              let said = body.range(of: " messages. User said: "),
+              let covered = Int(body[body.index(body.startIndex, offsetBy: 8)..<said.lowerBound]) else {
+            return nil
+        }
+        let users = body[said.upperBound...].components(separatedBy: "; ").filter { !$0.isEmpty }
+        return (covered, users)
+    }
 
     /// Same order as Avyra's `ChatScreen.makeMiddleware`.
     private static func middleware(
@@ -184,6 +221,7 @@ public enum ReferenceStack {
         history: any ChatHistory,
         memory: any MemoryStore,
         namespace: [String],
+        summaryCache: HistorySummaryCache,
         probe: ConversationProbe
     ) -> [any AgentMiddleware] {
         var middleware: [any AgentMiddleware] = []
@@ -194,6 +232,7 @@ public enum ReferenceStack {
             middleware.append(HistorySummarizationMiddleware(
                 triggerAfterTurns: summarization.triggerAfterTurns,
                 keepRecentTurns: summarization.keepRecentTurns,
+                cache: summaryCache,
                 summarizer: probe.counting("summarize") { messages in Self.summarize(messages) }
             ))
         }

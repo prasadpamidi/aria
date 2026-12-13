@@ -25,6 +25,10 @@ and Aria adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Harness eval: R2b hypothesis (a model that keeps calling a made-up tool
   still answers; a known issue) and an `unknown-tool-repeated` script. R2
   now also checks that the model is told the real tool names.
+- Harness eval: R6b hypothesis (no earlier user message goes missing when
+  summaries are reused and extended), a `sharedSummaryCache` candidate, and
+  an R6 regression guard. R6 now also requires each later turn to send a
+  summary.
 
 ### Fixed
 
@@ -47,6 +51,15 @@ and Aria adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   result (`ToolFailure.unknownTool(named:offered:)`) that names the tools
   offered on that step, and the model carries on. `toolNotFound` is no longer
   thrown by the loop.
+- **History summaries were recomputed on every turn.** The summary is never
+  saved, so once a thread passed the trigger every turn summarized the whole
+  older history again: a hidden model call per turn over a growing input.
+  `HistorySummarizationMiddleware` now reuses the summary, sends the few
+  messages since it verbatim, and extends it from the previous summary plus
+  only those messages once `extendAfterMessages` (default
+  `triggerAfterTurns - keepRecentTurns + 1`) pile up. Summaries live in a new
+  `HistorySummaryCache`; apps that build middleware per send must pass one
+  shared instance (`cache:`) to get the reuse.
 
 ## [0.13.0] - 2026-09-09
 
