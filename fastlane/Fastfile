@@ -153,15 +153,23 @@ platform :ios do
   desc "Heavy stress tier on a Mac: 200-1,000-turn chats, 50-200 tools, 50-500 KB results,"
   desc "then the same scenarios against the on-device model (latency, memory, heat)."
   desc "Options:"
-  desc "  device:false  - Skip the on-device model runs (deterministic heavy tier only)"
+  desc "  device:false         - Skip the on-device model runs (deterministic heavy tier only)"
+  desc "  deterministic:false  - Skip the deterministic heavy tier (device runs only)"
+  desc "  test:<name>          - Run one StressDeviceTests test, e.g. test:testToolCostOnDevice"
   desc "Reports: ARIA_STRESS_REPORT (deterministic), ARIA_STRESS_DEVICE_REPORT (on device)."
   desc "ARIA_STRESS_DEVICE_TURNS sets the on-device long chat's length (default 200)"
   lane :harness_stress do |options|
     UI.user_error!("harness_stress needs a Mac (the on-device model and the heavy tier run there)") unless FastlaneCore::Helper.mac?
 
-    in_root("ARIA_STRESS_SCALE=full swift test --filter 'StressEvalTests|StressKnownIssueTests'")
-    UI.success("Heavy stress tier ran")
+    unless options[:deterministic] == false
+      in_root("ARIA_STRESS_SCALE=full swift test --filter 'StressEvalTests|StressKnownIssueTests'")
+      UI.success("Heavy stress tier ran")
+    end
     next if options[:device] == false
+
+    # test:testToolCostOnDevice runs one device test instead of all.
+    only = "AriaAppleTests/StressDeviceTests"
+    only += "/#{options[:test]}" if options[:test]
 
     # xcodebuild only forwards TEST_RUNNER_-prefixed variables to the
     # test process, with the prefix stripped.
@@ -173,7 +181,7 @@ platform :ios do
         "TEST_RUNNER_ARIA_RUN_STRESS_DEVICE=1",
         *forwarded,
         "xcodebuild test -scheme Aria-Package -destination 'platform=macOS,arch=arm64'",
-        "-only-testing:AriaAppleTests/StressDeviceTests",
+        "-only-testing:#{only}",
         "-skipPackagePluginValidation -skipMacroValidation"
       ].join(" ")
     )
