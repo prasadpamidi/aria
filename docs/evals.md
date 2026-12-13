@@ -226,9 +226,9 @@ before it becomes a fix.
 `Tests/AriaTests/Eval/KnownIssueRegressionTests.swift` pins confirmed bugs as
 Swift Testing `withKnownIssue` tests. They pass while the bug exists and fail
 the moment it is fixed, which is the signal to delete the wrapper and keep the
-test as a regression guard. Open today: R1d, R2b, and from the stress tier S9
-and S12c (`StressKnownIssueTests.swift`). S12, S12b and S9b are unwrapped
-guards since the S12 fix. The R1, F1 and R2 tests
+test as a regression guard. Open today: R1d, R2b, and from the stress tier
+S12c (`StressKnownIssueTests.swift`). S12, S12b and S9b are unwrapped
+guards since the S12 fix, and S9 since tool result digests. The R1, F1 and R2 tests
 are now unwrapped guards; F1 adds two: a multi-step tool turn extracts
 exactly once, and extraction reads the turn's message after a window trims
 it. R2's guard also checks the model read the real tool's name and that the
@@ -255,12 +255,15 @@ compared.
 | `ConversationRunOptions` | Lets a 1,000-turn chat compare its saved history every 50 or 100 turns (and after the last) instead of after every turn. `HistoryIntegrity` now compares in linear time. |
 | `StressDeviceTests` | The same scenarios against the real on-device model (FoundationModels) through the same reference stack: latency per turn by tenth, p95, first-token time, whether answers name the latest city or an old one, whether the right tool was called, thermal states seen, peak memory. Mac only. |
 
-### Stress baseline (2026-12-13, after the S12 fix)
+### Stress baseline (2026-12-13, after tool result digests)
 
 Same arms as the main baseline. The quick and full tiers give identical
 verdicts, so none of these depend on size within the ranges tested.
-The S12 fix turned S12, S12b and S9b from fails to holds on both Avyra arms
-and moved nothing else; S12c is new.
+The S12 fix turned S12, S12b and S9b from fails to holds on both Avyra arms;
+S12c is new. Tool result digests (`ToolResultPolicy`) then turned S7, S8
+and S9 from fails or inconclusive to holds on both Avyra arms and moved
+nothing else. The control has no assembler, so no budget to derive a
+digest from, and is unchanged by design.
 
 | Id | Layer | Claim | control | avyra-today | avyra+fixes |
 | --- | --- | --- | --- | --- | --- |
@@ -276,10 +279,10 @@ and moved nothing else; S12c is new.
 | T4 | cost | Tool definitions cost the same per request with 200 tools as with 50 (≤ 1.1×). | fails | holds | holds |
 | T5 | tools | Within one task, the offered tool list stays stable from turn to turn (mean overlap ≥ 0.5). | holds | fails | fails |
 | S6 | context | A 50–500 KB tool result reaches the model cut to its share of the window (≤ 25% of 4,096 tokens). | fails | holds | holds |
-| S7 | cost | Old large results don't pile up: the request after the last result carries ≤ 1.25× the result tokens of the one after the first. | fails | inconclusive | inconclusive |
-| S9 | context | The question right after a large result can still see that result (cut down, not dropped). | holds | fails | fails |
+| S7 | cost | Old large results don't pile up: the request after the last result carries ≤ 1.25× the result tokens of the one after the first. | fails | holds | holds |
+| S9 | context | The question right after a large result can still see that result (cut down, not dropped). | holds | holds | holds |
 | S9b | context | The model answering from a large result still sees the question that asked for it. | holds | holds | holds |
-| S8 | history | Saved history grows with the conversation, not the payload: a large result adds ≤ 8 KB to it. | fails | fails | fails |
+| S8 | history | Saved history grows with the conversation, not the payload: a large result adds ≤ 8 KB to it. | fails | holds | holds |
 
 Full-tier numbers for avyra-today:
 
@@ -299,15 +302,21 @@ Full-tier numbers for avyra-today:
   of 24 follow-ups are not (T3, the T1 bug at scale), and the offered list
   changes almost completely from one turn of a task to the next (mean overlap
   0.02, T5), which defeats any prompt or KV-cache reuse of the tool block.
-- **Large results are cut to size, then lost.** The assembler bounds each
-  result to its 749-token share (S6). But `HistoryWindowMiddleware` counts the
-  raw result (13,000 to 130,000 tokens) against its 4,000-token cap and drops
-  it whole: the next turn's question about it sees no result at all, 18 of 18
-  times (S9). The step that answers from the result used to lose the user's
-  question too (S9b, 18 of 18); since the S12 fix the newest turn keeps its
-  question and the whole turn goes only once it is no longer the newest. S7 is inconclusive because nothing carries
-  over to pile up. Saved history grows by the full payload, 2.7 MB after six
-  500 KB results (S8): expected until the roadmap's result digests exist.
+- **Large results are digested, kept, and readable (S6–S9, fixed).** Before,
+  the assembler bounded each result to its 749-token share (S6), but
+  `HistoryWindowMiddleware` counted the raw result (13,000 to 130,000
+  tokens) against its 4,000-token cap and dropped it whole: the next turn's
+  question saw no result at all, 18 of 18 times (S9), and saved history grew
+  by the full payload, 2.7 MB after six 500 KB results (S8). Now the agent
+  turns a result over the budget's share into a digest as it runs the tool:
+  a header with the tool, size and JSON shape, the start of the result, and
+  a footer naming the saved copy. The largest result sent is 562 tokens
+  (S6), every follow-up sees its result (S9, 0 of 18 blind), one large
+  result adds at most 2 KB to saved history, 14 KB over the whole full tier
+  against 2,711 KB before (S8), and the
+  request after the last result carries the same result tokens as the one
+  after the first (S7, 1.0×). The whole result stays in a
+  `ToolResultStore`, and `read_tool_result` pages or searches it (S16).
 
 - **Tool results got cut from their calls (S12, fixed).** This is what broke the
   device. FoundationModels runs tools itself, so Aria saves such a turn as
@@ -332,9 +341,10 @@ Full-tier numbers for avyra-today:
   would hit the agent's `maxSteps` of 10 first, which is why the script
   makes 8.)
 
-`StressKnownIssueTests` pins S9 and S12c as known issues and pins S9's
-cause: without the token window, the assembler alone keeps the result, cut
-to size. Its S12 (summary, window and token window), S12b and S9b tests are
+`StressKnownIssueTests` pins S12c as a known issue. S9 is a guard and pins
+its cause: with `toolResultPolicy: .unbounded` the window drops the result
+again. S8 and S16 guards check that history saves the digest (≤ 8 KB) and
+that the digest's reference reads back the exact original, page by page. Its S12 (summary, window and token window), S12b and S9b tests are
 now guards.
 
 ### On device: first baseline (Mac, 2026-12-13)
@@ -386,18 +396,74 @@ failed with "Unable to tokenize prompt".
 - **Large results**: unchanged, still S13. Raw results fail every turn;
   bounded ones still go over by 1–2 tokens on some turns, and 4,841 on one.
 
+### On device after tool result digests (Mac, 2026-12-13, PR 58)
+
+`harness_stress` on the digest branch: all five device tests pass.
+`testLargeResultsOnDevice` compares results handed over whole
+(`toolResultPolicy: .unbounded`, what every FoundationModels-run tool did
+before), the provider's default digest (what ships now:
+`FoundationModelsProvider` wraps every tool it gives its session, Avyra's MCP
+bridge included), and the digest with `read_tool_result` offered. Eight
+turns each.
+
+| Script | Results | Errors | ms/turn | p95 ms |
+| --- | --- | --- | --- | --- |
+| 50 KB | whole | 8 (from turn 1) | 1,489 | 2,956 |
+| 50 KB | digest | 0 | 7,190 | 17,396 |
+| 50 KB | digest + reader | 0 | 7,768 | 19,779 |
+| 500 KB | whole | 8 (from turn 1) | 1,512 | 1,668 |
+| 500 KB | digest | 2 (turns 1 and 3) | 16,073 | 77,124 |
+| 500 KB | digest + reader | 0 | 6,685 | 17,553 |
+
+- **Whole results never fit**: 15,124 to 153,295 tokens against 4,096, so
+  every turn fails at once (S13, as before).
+- **Digests fit.** Before, results cut to the same share still overflowed on
+  2 of 8 turns (S13b). Now 0 of 32 digest turns overflow on a result alone.
+  The two 500 KB errors are other things: turn 1 is S15 (system → user, 208
+  characters, 4,099 tokens: the tool schemas alone), and turn 3 sent two
+  digests in one turn, 4,832 tokens (S13c below).
+- **The model uses the reader.** 16 reader results appear in the reader
+  arm's history. The ones inspected were `find` searches for "Q1" that
+  matched nothing, and the answer then said no Q1 data was found (S16b).
+- **Still slow**: about 7 s per turn, against about 2 s for ordinary chat
+  turns. A digest is up to 749 tokens of a 4,096 window; prefill is the cost.
+- The other device rows match PR 56's: the 200-turn chat has 0 errors at
+  1.9 → 2.3 s per turn, all four isolation stacks finish 30 turns with no
+  errors, and the many-tools chats fail only on turn 1 of the 200-tool chat
+  (S15).
+
 ### Open hypotheses from the stress tier
+
+- **S16** (guard, holds): a digest's reference reads back the whole result
+  through `read_tool_result`, page by page, exactly.
+- **S16b** (device, measured once): offered `read_tool_result`, the
+  on-device model calls it (16 times in 16 turns), but its `find` searches
+  missed: it searched for "Q1" in data that doesn't spell quarters that way,
+  then reported nothing found. A digest could list a few sample values per
+  key so searches have something to aim at.
+- **S13c** (device, measured once): the per-result bound doesn't bound a
+  turn. Two 749-token digests in one turn plus history went to 4,832
+  tokens. A per-turn allowance for results, or a smaller share when a turn
+  calls more than one tool, would cover it.
+- **S16c** (not probed): many servers wrap text in a JSON object
+  (`{"text": "..."}`, MCP's `content` array). The digest then shows escaped
+  text, `\n` instead of lines, and the shape line says "a JSON object with
+  keys text". Unwrapping a single text field, as the digest already does for
+  a bare JSON string, would read better and cost fewer tokens.
+- **S16d** (not probed): the result store is in memory, so a reference in
+  history stops resolving after a relaunch; the reader says so and the
+  model can call the tool again. A persistent store would keep them.
 
 - **S15** (device, measured once, fails): the first turn of a many-tools
   chat overflows FoundationModels' window on tool definitions alone. Aria's
   heuristic counter says they fit, so its estimate of a schema's cost is
   lower than the real tokenizer's (the same gap as S13b).
 
-- **S13** (device, measured once, fails): a tool that FoundationModels calls
-  itself hands its whole result to the model. Fix candidates: bound results
-  in the bridges (`MCPToolFMBridge`, `JSPluginFMBridge`, workflows) with the
-  same per-result limit, or move FoundationModels tool calls into Aria's loop
-  so the assembler sees them.
+- **S13** (device, fixed in Aria, confirmed on the Mac): a tool that
+  FoundationModels calls itself handed its whole result to the model.
+  `FoundationModelsProvider` now wraps every tool it gives its session with
+  its `toolResultPolicy`, so bridges built outside Aria (`MCPToolFMBridge`,
+  `JSPluginFMBridge`, workflows) are bounded without changes.
 - **S12 on device** (fixed on Linux, device run pending): the isolation
   test (`testTokenizeIsolationOnDevice`) should now pass every stack for 30
   turns. If the window or summarization stacks still fail, the trigger was
@@ -406,10 +472,11 @@ failed with "Unable to tokenize prompt".
   a separate allowance instead of the history cap, or replace an old
   in-turn result with a one-line digest rather than dropping it (the
   roadmap's result digests).
-- **S13b** (device, measured once): even with results bounded, 2 of 8 large
-  result turns overflowed and turns took 10–17 s. The 749-token share may be
-  too large for FoundationModels' real tokenizer, or the bound misses what
-  the session adds around a result.
+- **S13b** (device, measured once, before digests): even with results
+  bounded, 2 of 8 large result turns overflowed and turns took 10–17 s. The
+  bound then priced results at four characters a token; digests price them
+  at three, since JSON and logs tokenize denser. Since digests, no turn has
+  overflowed on one result; turns still take about 7 s.
 - **S14** (device, measured once): per-turn latency triples over 30 turns
   with history alone (1.5 → 4.9 s). That is expected with no window, since
   every request carries the whole chat. Whether Avyra's stack keeps latency

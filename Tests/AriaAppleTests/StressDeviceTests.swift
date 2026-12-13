@@ -91,19 +91,19 @@
             try Self.publish(runs)
         }
 
-        /// Each size twice: with the result handed to the model raw, as
-        /// Avyra's MCP bridge does today, and cut to Aria's per-result
-        /// share of the window first.
+        /// Each size three ways: handed to the model whole (the
+        /// provider's policy turned off, as every FoundationModels-run
+        /// tool shipped before `ToolResultPolicy`), digested by the
+        /// provider's default policy (what ships now), and digested with
+        /// `read_tool_result` registered so the model can read on.
         ///
         /// FoundationModels runs the tool inside its own session, so the
-        /// result never passes Aria's assembler; the raw arm measures
-        /// what ships, the bounded arm what routing results through
-        /// Aria's bound would change.
+        /// provider's wrapper is the only bound that reaches the result.
         func testLargeResultsOnDevice() async throws {
             var runs: [DeviceRun] = []
             for kilobytes in [50, 500] {
                 let script = StressFixtures.largeResults(kilobytes: kilobytes, results: 4)
-                for results in [ToolResults.raw, .bounded] {
+                for results in [ToolResults.whole, .digest, .digestWithReader] {
                     await runs.append(Self.run(script, label: results.rawValue, results: results))
                 }
             }
@@ -114,10 +114,12 @@
 
         /// How a tool's result reaches the model.
         private enum ToolResults: String {
-            /// As Avyra's MCP bridge hands it over: whole.
-            case raw = "raw results"
-            /// Cut to `ContextBudget.toolResultTokenLimit`, with a marker.
-            case bounded = "bounded results"
+            /// Whole: the provider's policy is `.unbounded`.
+            case whole = "whole results"
+            /// The provider's default digest.
+            case digest = "digest"
+            /// The default digest, with `read_tool_result` offered.
+            case digestWithReader = "digest + reader"
         }
 
         /// One turn as the device saw it.
@@ -151,7 +153,7 @@
             _ script: ConversationScript,
             label: String = "avyra defaults",
             configuration base: ReferenceStackConfiguration = .avyraDefaults,
-            results: ToolResults = .raw
+            results: ToolResults = .digest
         ) async -> DeviceRun {
             let history = InMemoryChatHistory()
             let embedder = BagOfWordsEmbedder()
@@ -160,29 +162,42 @@
                 store: InMemoryVectorStore(dimensions: embedder.dimensions)
             )
             let probe = ConversationProbe()
-            let tools = script.tools.map(\.anyTool)
-            let configuration = base.with { $0.systemPrompt = Self.systemPrompt }
-            let limit = Self.budget.toolResultTokenLimit
+            let scriptTools = script.tools.map(\.anyTool)
+            let reader = registerFoundationModelsTool(FoundationModelsToolResultReader())
+            let withReader = results == .digestWithReader
+            let tools = scriptTools + (withReader ? [reader.anyTool] : [])
+            let configuration = base.with { configuration in
+                configuration.systemPrompt = Self.systemPrompt
+                if withReader {
+                    configuration.pinnedToolNames.insert(ReadToolResultTool.name)
+                }
+            }
+            var factories: [FoundationModelsToolFactory] = scriptTools.map { tool in
+                let factory: FoundationModelsToolFactory = { @Sendable yield in
+                    StressPassthroughTool(tool: tool, yieldEvent: yield)
+                }
+                return factory
+            }
+            if withReader {
+                factories.append(reader.factory)
+            }
             var turns: [DeviceTurn] = []
             for turn in script.turns {
                 let recorder = RequestRecorder()
                 let provider = RecordingProvider(
                     inner: FoundationModelsProvider(
                         defaultInstructions: Self.systemPrompt,
-                        typedTools: tools.map { tool in
-                            { yield in
-                                StressPassthroughTool(
-                                    tool: tool,
-                                    resultTokenLimit: results == .bounded ? limit : nil,
-                                    yieldEvent: yield
-                                )
-                            }
-                        }
+                        typedTools: factories,
+                        toolResultPolicy: results == .whole ? .unbounded : nil
                     ),
                     recorder: recorder
                 )
                 let agent = ReferenceStack.agent(
-                    configuration,
+                    configuration.with { configuration in
+                        if results == .whole {
+                            configuration.toolResultPolicy = .unbounded
+                        }
+                    },
                     provider: provider,
                     tools: tools,
                     threadId: "device-\(script.name)",
@@ -200,8 +215,6 @@
                 peakResidentBytes: ProcessFootprint.peakResidentBytes
             )
         }
-
-        private static let budget = ContextBudget(total: 4096, reservedForOutput: 768)
 
         private static func send(
             _ turn: ConversationTurn,
@@ -355,14 +368,12 @@
         typealias Output = String
 
         let tool: AnyTool
-        /// Cut the result to this many tokens before the model sees it;
-        /// `nil` hands it over whole.
-        let resultTokenLimit: Int?
         let yieldEvent: @Sendable (ProviderEvent) -> Void
 
         var name: String { self.tool.definition.name }
         var description: String { self.tool.definition.description }
 
+        /// Returns the result whole; the provider's policy bounds it.
         func call(arguments _: Arguments) async throws -> String {
             let started = ContinuousClock.now
             let result = try await tool.invoke(.object([:]), ToolContext())
@@ -378,30 +389,7 @@
                   let text = String(data: data, encoding: .utf8) else {
                 return "{}"
             }
-            return self.resultTokenLimit.map { Self.bound(text, to: $0) } ?? text
-        }
-
-        /// Longest prefix within `limit` tokens plus a marker, the way
-        /// `DefaultContextAssembler` bounds a result it can see.
-        private static func bound(_ text: String, to limit: Int) -> String {
-            let counter = HeuristicTokenCounter()
-            let marker = "\n\n… [truncated to fit the context window]"
-            let budget = limit - counter.count(text: marker)
-            guard counter.count(text: text) > limit, budget > 0 else {
-                return text
-            }
-            let characters = Array(text)
-            var low = 0
-            var high = characters.count
-            while low < high {
-                let middle = (low + high + 1) / 2
-                if counter.count(text: String(characters[0..<middle])) <= budget {
-                    low = middle
-                } else {
-                    high = middle - 1
-                }
-            }
-            return String(characters[0..<low]) + marker
+            return text
         }
     }
 

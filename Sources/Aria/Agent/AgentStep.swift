@@ -38,10 +38,13 @@ extension Agent {
         )
         workingState.messages.append(assistantMessage)
 
+        // Bounded the same way as results the agent runs itself. A
+        // provider that bounded the text it showed its model (see
+        // `FoundationModelsProvider`) used the same digest, so history
+        // records what the model read.
         for entry in response.preExecuted {
-            workingState.messages.append(
-                .tool(callId: entry.call.id, text: Self.renderResult(entry.result))
-            )
+            let text = await self.boundToolResult(Self.renderResult(entry.result), toolName: entry.call.name)
+            workingState.messages.append(.tool(callId: entry.call.id, text: text))
         }
 
         let modelWantsTools = !response.toolCalls.isEmpty
@@ -125,7 +128,34 @@ extension Agent {
     /// nothing, pick a conservative window rather than an unbounded
     /// one — silently sending an unbounded request is the failure this
     /// whole mechanism exists to prevent.
-    private static func derivedBudget(from capabilities: ProviderCapabilities) -> ContextBudget {
+    static func derivedBudget(from capabilities: ProviderCapabilities) -> ContextBudget {
         ContextBudget(total: capabilities.effectiveContextTokens ?? 8192)
+    }
+
+    /// The policy this agent digests tool results with, if any. See
+    /// `AgentConfig.toolResultPolicy`.
+    var resolvedToolResultPolicy: ToolResultPolicy? {
+        if let policy = self.config.toolResultPolicy {
+            return policy
+        }
+        guard self.config.contextAssembler != nil else {
+            return nil
+        }
+        let budget = self.config.contextBudget ?? Self.derivedBudget(from: self.config.provider.capabilities)
+        return ToolResultPolicy(budget: budget)
+    }
+
+    /// `text` as the conversation should keep it: whole when it fits,
+    /// otherwise a digest with the full result saved by reference.
+    ///
+    /// The reader's own pages are already bounded and are never
+    /// digested again, which would hand the model a reference to a
+    /// reference.
+    func boundToolResult(_ text: String, toolName: String) async -> String {
+        guard let policy = self.resolvedToolResultPolicy, toolName != ReadToolResultTool.name else {
+            return text
+        }
+        let readerAvailable = self.config.tool(named: ReadToolResultTool.name) != nil
+        return await policy.bound(text, toolName: toolName, readerAvailable: readerAvailable)
     }
 }

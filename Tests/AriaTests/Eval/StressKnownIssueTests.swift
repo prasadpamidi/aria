@@ -16,23 +16,86 @@ import Testing
 struct StressKnownIssueTests {
     // MARK: S9 — a large result vanishes on the next turn
 
-    /// Avyra's window counts the raw 50 KB result (about 13,000
-    /// tokens) against its 4,000-token cap and drops it whole, before
-    /// the assembler gets the chance to cut it down to size.
+    /// Avyra's window used to count the raw 50 KB result (about 13,000
+    /// tokens) against its 4,000-token cap and drop it whole, before
+    /// the assembler got the chance to cut it down to size. Since
+    /// `ToolResultPolicy`, the result enters the conversation as a
+    /// digest within its share, so the window has nothing to drop.
     @Test("S9: the question after a large tool result still sees the result")
     func followUpSeesLargeResult() async throws {
         let request = try await Self.followUpRequest(window: HistoryWindowMiddleware(maxTurns: 16, maxTokens: 4000))
-        withKnownIssue("S9: HistoryWindowMiddleware drops a large result whole before the assembler can bound it") {
-            #expect(request.contains { $0.role == .tool })
-        }
+        let result = try #require(request.first { $0.role == .tool })
+        #expect(result.textContent.hasPrefix("[\(Self.tool.definition.name) returned"))
     }
 
-    @Test("S9 cause: without the token window, the assembler keeps the result, cut to size")
+    /// Pins the cause: with results passed whole, the window drops the
+    /// result again, so the fix is the digest and not something else.
+    @Test("S9 cause: with results passed whole, the window drops the result")
+    func unboundedResultIsDropped() async throws {
+        let request = try await Self.followUpRequest(
+            window: HistoryWindowMiddleware(maxTurns: 16, maxTokens: 4000),
+            policy: .unbounded
+        )
+        #expect(!request.contains { $0.role == .tool })
+    }
+
+    @Test("S9: without the token window, the assembler keeps the result, within its share")
     func assemblerAloneKeepsResult() async throws {
         let request = try await Self.followUpRequest(window: nil)
         let result = try #require(request.first { $0.role == .tool })
         let counter = HeuristicTokenCounter()
         #expect(counter.count(text: result.textContent) <= Self.budget.toolResultTokenLimit)
+    }
+
+    // MARK: S8 / S16 — history keeps the digest, the result stays readable
+
+    @Test("S8: saved history keeps the digest, not the 50 KB payload")
+    func historySavesDigest() async throws {
+        let history = InMemoryChatHistory()
+        try await Self.send(
+            "Fetch the checkout logs",
+            provider: MockLLMProvider(scenes: [
+                .toolCall(id: "c1", name: Self.tool.definition.name, arguments: ["service": "checkout"]),
+                .text("Fetched."),
+            ]),
+            history: history,
+            window: nil
+        )
+        let saved = try await history.messages(threadId: Self.thread)
+        let result = try #require(saved.first { $0.role == .tool })
+        #expect(result.textContent.utf8.count <= 8 * 1024)
+    }
+
+    @Test("S16: a digest's reference reads back the whole result, page by page")
+    func digestReferenceReadsWholeResult() async throws {
+        let store = InMemoryToolResultStore()
+        let reader = ReadToolResultTool(store: store)
+        let history = InMemoryChatHistory()
+        try await Self.send(
+            "Fetch the checkout logs",
+            provider: MockLLMProvider(scenes: [
+                .toolCall(id: "c1", name: Self.tool.definition.name, arguments: ["service": "checkout"]),
+                .text("Fetched."),
+            ]),
+            history: history,
+            window: nil,
+            policy: ToolResultPolicy(budget: Self.budget, store: store),
+            extraTools: [AnyTool(reader)]
+        )
+        let saved = try await history.messages(threadId: Self.thread)
+        let digest = try #require(saved.first { $0.role == .tool }?.textContent)
+        let range = try #require(digest.range(of: #"result-[0-9a-f]+"#, options: .regularExpression))
+        let id = String(digest[range])
+        var offset: Int? = 0
+        var whole = ""
+        while let start = offset {
+            let page = try await reader.call(.init(id: id, offset: start), context: ToolContext())
+            whole += page.text
+            offset = page.nextOffset
+        }
+        let original = try await Self.tool.anyTool.invoke(["service": "checkout"], ToolContext())
+        let text = try #require(String(data: original.canonicalData(), encoding: .utf8))
+        #expect(whole == text)
     }
 
     @Test("S9b: the turn that fetched a large result still sends the user's question with it")
@@ -168,7 +231,10 @@ struct StressKnownIssueTests {
     private static let budget = ContextBudget(total: 4096, reservedForOutput: 768, maxTools: 6)
 
     /// Messages the model receives on the turn after a 50 KB result.
-    private static func followUpRequest(window: HistoryWindowMiddleware?) async throws -> [Message] {
+    private static func followUpRequest(
+        window: HistoryWindowMiddleware?,
+        policy: ToolResultPolicy? = nil
+    ) async throws -> [Message] {
         let history = InMemoryChatHistory()
         try await Self.send(
             "Fetch the checkout logs",
@@ -177,10 +243,17 @@ struct StressKnownIssueTests {
                 .text("Fetched."),
             ]),
             history: history,
-            window: window
+            window: window,
+            policy: policy
         )
         let next = MockLLMProvider(scenes: [.text("Mostly 200s.")])
-        try await Self.send("What stands out in that?", provider: next, history: history, window: window)
+        try await Self.send(
+            "What stands out in that?",
+            provider: next,
+            history: history,
+            window: window,
+            policy: policy
+        )
         return try #require(next.invocations.last?.messages)
     }
 
@@ -188,7 +261,9 @@ struct StressKnownIssueTests {
         _ text: String,
         provider: MockLLMProvider,
         history: InMemoryChatHistory,
-        window: HistoryWindowMiddleware?
+        window: HistoryWindowMiddleware?,
+        policy: ToolResultPolicy? = nil,
+        extraTools: [AnyTool] = []
     ) async throws {
         var middleware: [any AgentMiddleware] = [HistoryMiddleware(history: history)]
         if let window {
@@ -196,11 +271,12 @@ struct StressKnownIssueTests {
         }
         let agent = Agent(config: AgentConfig(
             provider: provider,
-            tools: [Self.tool.anyTool],
+            tools: [Self.tool.anyTool] + extraTools,
             threadId: Self.thread,
             middleware: middleware,
             contextAssembler: DefaultContextAssembler(),
-            contextBudget: Self.budget
+            contextBudget: Self.budget,
+            toolResultPolicy: policy
         ))
         for try await _ in agent.stream(.message(.user(text))) { }
     }

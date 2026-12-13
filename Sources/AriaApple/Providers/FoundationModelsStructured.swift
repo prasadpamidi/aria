@@ -65,12 +65,17 @@
             // activity. Other ProviderEvent cases would be
             // text-deltas/finish and don't apply during structured
             // generation, so we drop them.
-            let fmTools: [any FoundationModels.Tool] = self.typedTools.map { factory in
+            let builtTools: [any FoundationModels.Tool] = self.typedTools.map { factory in
                 factory { event in
                     if case let .toolCallExecuted(call, result) = event {
                         continuation.yield(.toolCallExecuted(call: call, result: result))
                     }
                 }
+            }
+            // Same bound as the chat path; see `toolResultPolicy`.
+            let readerAvailable = builtTools.contains { $0.name == ReadToolResultTool.name }
+            let fmTools = builtTools.map { tool in
+                boundingResults(of: tool, policy: self.toolResultPolicy, readerAvailable: readerAvailable)
             }
             let toolDefinitions = fmTools.map { Transcript.ToolDefinition(tool: $0) }
             let input = try Self.prepareInput(

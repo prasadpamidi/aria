@@ -32,13 +32,15 @@
             defaultInstructions: String? = nil,
             capabilities: ProviderCapabilities = .foundationModelsDefault,
             typedTools: [FoundationModelsToolFactory] = [],
-            profileConfiguration: FoundationModelsProfileConfiguration? = nil
+            profileConfiguration: FoundationModelsProfileConfiguration? = nil,
+            toolResultPolicy: ToolResultPolicy? = nil
         ) {
             self.init(
                 defaultInstructions: defaultInstructions,
                 capabilities: capabilities,
                 typedTools: typedTools,
                 profileConfiguration: profileConfiguration,
+                toolResultPolicy: toolResultPolicy,
                 sessionFactory: .systemDefault
             )
         }
@@ -51,13 +53,15 @@
                 defaultInstructions: String? = nil,
                 capabilities: ProviderCapabilities,
                 typedTools: [FoundationModelsToolFactory] = [],
-                profileConfiguration: FoundationModelsProfileConfiguration? = nil
+                profileConfiguration: FoundationModelsProfileConfiguration? = nil,
+                toolResultPolicy: ToolResultPolicy? = nil
             ) {
                 self.init(
                     defaultInstructions: defaultInstructions,
                     capabilities: capabilities,
                     typedTools: typedTools,
                     profileConfiguration: profileConfiguration,
+                    toolResultPolicy: toolResultPolicy,
                     sessionFactory: .injected(
                         model: model,
                         declaredCapabilities: capabilities
@@ -71,12 +75,14 @@
             capabilities: ProviderCapabilities = .foundationModelsDefault,
             typedTools: [FoundationModelsToolFactory] = [],
             profileConfiguration: FoundationModelsProfileConfiguration? = nil,
+            toolResultPolicy: ToolResultPolicy? = nil,
             sessionFactory: FoundationModelsSessionFactory
         ) {
             self.defaultInstructions = defaultInstructions
             self.capabilities = capabilities
             self.typedTools = typedTools
             self.profileConfiguration = profileConfiguration
+            self.toolResultPolicy = toolResultPolicy ?? Self.defaultToolResultPolicy(for: capabilities)
             self.sessionFactory = sessionFactory
         }
 
@@ -136,6 +142,30 @@
         let typedTools: [FoundationModelsToolFactory]
         let profileConfiguration: FoundationModelsProfileConfiguration?
         let sessionFactory: FoundationModelsSessionFactory
+
+        /// Bounds what a tool returns before this provider's session
+        /// hands it to the model.
+        ///
+        /// FoundationModels calls tools inside its own session and
+        /// feeds the output straight back into generation, so no agent
+        /// middleware or assembler ever sees it. A 50 KB MCP result went
+        /// to a 4,096-token model whole and failed every time (stress
+        /// S13). Every tool the session is given is wrapped so its
+        /// output goes through this policy first.
+        ///
+        /// `nil` at init derives one from the same budget shape Avyra
+        /// uses for this model (768 tokens held for the reply), which
+        /// matches what `Agent` derives for its history, so the model
+        /// reads the same digest now that history keeps for later.
+        /// Pass `.unbounded` to hand results over whole.
+        let toolResultPolicy: ToolResultPolicy
+
+        static func defaultToolResultPolicy(for capabilities: ProviderCapabilities) -> ToolResultPolicy {
+            ToolResultPolicy(budget: ContextBudget(
+                total: capabilities.effectiveContextTokens ?? 4096,
+                reservedForOutput: 768
+            ))
+        }
 
         /// Pull the new-turn prompt out of the message list. Returns the
         /// text that should be sent via `streamResponse(to:)` plus the
@@ -387,8 +417,12 @@
             // 4,096-token window: an agent that had narrowed 27 tools
             // to 8 still sent all 27, and the request was refused at
             // 6,042 tokens.
-            let allTools: [any FoundationModels.Tool] = self.typedTools.map { factory in
+            let builtTools: [any FoundationModels.Tool] = self.typedTools.map { factory in
                 factory { event in continuation.yield(event) }
+            }
+            let readerAvailable = builtTools.contains { $0.name == ReadToolResultTool.name }
+            let allTools = builtTools.map { tool in
+                boundingResults(of: tool, policy: self.toolResultPolicy, readerAvailable: readerAvailable)
             }
             // An empty selection means the caller expressed no
             // preference — the definition-only entry point supplies
