@@ -27,7 +27,8 @@ Candidate fixes are switched on per arm through
 `ReferenceStackConfiguration.candidates`, so a fix can be measured against
 today's behaviour before it is moved into `Sources/Aria`. The current
 candidates are in `CandidateMiddleware.swift`; a candidate is deleted once its
-fix lands in Aria (R1's run-scoped history went that way).
+fix lands in Aria (R1's run-scoped history and F1's run-end extraction went
+that way).
 
 Scripts can seed memories before the first turn (`seedMemories`) so recall is
 exercised even when extraction is broken, and a turn can end in a model error
@@ -45,6 +46,7 @@ exercised even when extraction is broken, and a turn can end in a model error
 | R2 | loop | A call to a tool that doesn't exist is reported to the model, not fatal to the turn. |
 | F1 | memory | Automatic fact extraction runs once per user turn. |
 | F1b | memory | Facts the user states are proposed for memory on that turn. |
+| F1c | memory | Each proposed fact carries the words of the turn that stated it, even after the window trims them. |
 | F2 | memory | When a fact changes (a move), the new value replaces the old one. |
 | F3 | recall | Turns unrelated to the user recall no personal memories. |
 | F3b | recall | Turns about the user recall the relevant, current fact. |
@@ -57,11 +59,11 @@ exercised even when extraction is broken, and a turn can end in a model error
 Ids match the harness roadmap (R = reliability, F = facts/memory,
 T = tools, M = mobile, A = assembly).
 
-## Baseline (2026-12-13, after the R1 fix on top of main dbbda4d)
+## Baseline (2026-12-13, after the F1 fix on top of main f3c6d8a)
 
 Arms: `control` is history only, `avyra-today` is `.avyraDefaults`,
-`avyra+fixes` adds the remaining candidate fix (run-end extraction, F1) and a
-RAG minimum score of 0.3.
+`avyra+fixes` adds the remaining candidate (extraction metadata read from the
+source message, F1c) and a RAG minimum score of 0.3.
 
 | Id | Layer | Claim | control | avyra-today | avyra+fixes |
 | --- | --- | --- | --- | --- | --- |
@@ -69,36 +71,57 @@ RAG minimum score of 0.3.
 | R1b | history | Injected context (recalled memories, summaries) is never saved as conversation. | inconclusive | holds | holds |
 | R1d | history | A turn that ends in an error still saves what the user said and every step that finished. | fails | fails | fails |
 | R2 | loop | A call to a tool that doesn't exist is reported to the model, not fatal to the turn. | fails | fails | fails |
-| F1 | memory | Automatic fact extraction runs once per user turn. | fails | fails | holds |
-| F1b | memory | Facts the user states are proposed for memory on that turn. | fails | fails | holds |
-| F2 | memory | When a fact changes (a move), the new value replaces the old one. | inconclusive | inconclusive | fails |
-| F3 | recall | Turns unrelated to the user recall no personal memories. | inconclusive | inconclusive | holds |
-| F3b | recall | Turns about the user recall the relevant, current fact. | inconclusive | inconclusive | fails |
+| F1 | memory | Automatic fact extraction runs once per user turn. | fails | holds | holds |
+| F1b | memory | Facts the user states are proposed for memory on that turn. | fails | holds | holds |
+| F1c | memory | Each proposed fact carries the words of the turn that stated it, even after the window trims them. | fails | fails | holds |
+| F2 | memory | When a fact changes (a move), the new value replaces the old one. | inconclusive | fails | fails |
+| F3 | recall | Turns unrelated to the user recall no personal memories. | inconclusive | fails | holds |
+| F3b | recall | Turns about the user recall the relevant, current fact. | inconclusive | fails | fails |
 | T1 | tools | A follow-up turn that doesn't name its tool is still offered it. | holds | fails | fails |
 | T2 | cost | Tokens spent on tools per request stay flat as the chat grows (last 3 turns ≤ 1.25× turns 2–4). | fails | holds | holds |
 | A1 | context | Every request the assembler builds fits its context budget. | inconclusive | holds | holds |
-| M5 | cost | A turn makes at most one hidden model call (summary, extraction, validation). | holds | holds | fails |
+| M5 | cost | A turn makes at most one hidden model call (summary, extraction, validation). | holds | fails | fails |
 | R6 | cost | History summaries are extended and reused, not recomputed on most turns. | inconclusive | fails | fails |
 
-Reading it: R1 is fixed in Aria (`HistoryMiddleware` now saves by identity,
-not by position), so history holds on every arm. F1 is the next confirmed bug,
-and its candidate still closes it. T2 only "holds" for the Avyra arms because
-the window drops tool results along with history. Fixing F1 surfaces the next
-problems: the move is stored next to the old city (F2), so the stale city wins
-recall (F3b), and turns make up to three hidden model calls (M5). R1d is new:
-a turn whose model fails before its first step finishes loses the user's
-message.
+Reading it: F1 is fixed in Aria (`FactExtractionMiddleware` notes the run's
+user message in `beforeRun` and extracts from it once in `afterRun`), so
+Avyra's stack extracts once per turn and proposes every fact the user states.
+With memory finally filling up, the layers behind it are measured for the
+first time, and they are the next problems:
 
-### What changed since the previous baseline (main 57832e0)
+- **F1c**: on a long tool turn the window trims the user's words out of the
+  list before the run ends. Extraction still reads the right message, but
+  Avyra's metadata closure looks in the final state, so the vegetarian fact is
+  proposed with an empty `sourceText` (1 of 2 proposals). Avyra's gate checks
+  provenance against that text. The fix is in Avyra: use the new two-argument
+  `extraMetadata` (state, source message).
+- **F2**: the move is stored next to the old city (3 facts, Dublin and Austin
+  both kept).
+- **F3**: Avyra recalls with no minimum score, so every off-topic turn
+  (arithmetic, unit conversion) gets the user's memories injected (0 of 6).
+  A 0.3 minimum fixes it on this embedder.
+- **F3b**: the "where I live" turn recalls Austin *and* the stale Dublin on
+  both Avyra arms.
+- **M5**: up to 3 hidden model calls in a turn (summarize, extract,
+  normalize), mean 1.82 per turn.
 
-- **R1** avyra-today: fails → holds (76 messages lost → 0). The fix moved
-  into Aria, so avyra+fixes holds without a candidate.
-- **R1b** was sharpened. It used to hold on avyra-today only because broken
-  extraction left memory empty, so nothing was ever recalled. It now runs a
-  `recall-chat` script with seeded memories and also looks for injected text
-  inside saved messages. Against the old `HistoryMiddleware` it fails (a
-  recalled-memory block saved as conversation); with the fix it holds.
-- **R1d** is new and fails on every arm: see open hypotheses below.
+### What changed since the previous baseline (main dbbda4d + R1)
+
+- **F1** avyra-today: fails → holds (0 → 12 extractor calls for 12 turns).
+  F1 now also runs the new `facts-in-tool-turns` script, so a fix that
+  extracted per step instead of per turn (9 calls on its long turn) would
+  fail.
+- **F1b** avyra-today: fails → holds (0 → 5 of 5 facts proposed).
+- **F1c** is new: fails on avyra-today, holds with the metadata candidate.
+- **F2, F3, F3b** avyra-today: inconclusive → fails. Memory used to stay
+  empty, so these were never exercised; they are not regressions.
+- **F3b** was sharpened: an on-topic turn that also recalls the value the
+  user replaced now fails. Before, an arm that recalled everything "held" by
+  recalling the right fact among the wrong ones; with the old check,
+  avyra-today showed holds on this run for exactly that reason.
+- **M5** avyra-today: holds → fails (max 1 → 3 hidden calls per turn),
+  because extraction and its validator now run.
+- `ProposalRecord` now keeps the proposal's metadata, which F1c reads.
 - Every other row is unchanged, with the same measurements.
 
 ## History persistence matrix
@@ -113,7 +136,7 @@ reshaping the list passed.
 
 ## Open hypotheses
 
-Ideas the R1 fix exposed that are not fixed yet. Each should become a probe
+Ideas the R1 and F1 fixes exposed that are not fixed yet. Each should become a probe
 before it becomes a fix.
 
 - **R1d** (probed, fails): the turn's input is saved by the first
@@ -126,6 +149,16 @@ before it becomes a fix.
   ledger is keyed by thread, so the second run's `beforeRun` replaces the
   first's. Avyra serializes sends today, so this needs a script that overlaps
   two turns.
+- **F1d** (not probed): a turn that ends in an error never reaches
+  `afterRun`, so a fact stated in it is never extracted, even though R1d's
+  fix would save the message itself. Extracting in `beforeRun` instead would
+  cover it, at the cost of extracting before the model has answered.
+- **F1e** (not probed): extraction reads only the newest user message of a
+  run. An `AgentInput.messages` batch with several user messages (a restored
+  draft, a queued burst) extracts from the last one only.
+- **M5b** (not probed): validation is one model call per proposed fact, so
+  a message with several facts multiplies M5. Batching proposals through the
+  gate would cap it at one.
 - **R1f** (not probed): a middleware that rewrites an earlier message in
   place (the roadmap's tool result digests would) must not make
   `HistoryMiddleware` save it again. History stops at the newest message it
@@ -137,8 +170,9 @@ before it becomes a fix.
 `Tests/AriaTests/Eval/KnownIssueRegressionTests.swift` pins confirmed bugs as
 Swift Testing `withKnownIssue` tests. They pass while the bug exists and fail
 the moment it is fixed, which is the signal to delete the wrapper and keep the
-test as a regression guard. Open today: R1d, F1, R2. The R1 tests are now
-unwrapped guards.
+test as a regression guard. Open today: R1d, R2. The R1 and F1 tests are now
+unwrapped guards; F1 adds two: a multi-step tool turn extracts exactly once,
+and extraction reads the turn's message after a window trims it.
 
 ## Running
 

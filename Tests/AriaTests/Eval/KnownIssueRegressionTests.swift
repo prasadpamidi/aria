@@ -80,7 +80,7 @@ struct KnownIssueRegressionTests {
         }
     }
 
-    // MARK: F1 — fact extraction
+    // MARK: F1 — fact extraction (fixed; kept as regression guards)
 
     @Test("F1: automatic fact extraction runs on a real turn")
     func extractionRunsInLoop() async throws {
@@ -93,10 +93,61 @@ struct KnownIssueRegressionTests {
             [FactExtractionMiddleware(gate: gate, extractor: extractor)]
         }
         let snapshot = probe.drain()
-        withKnownIssue("F1: afterStep requires the last message to be the user's; the loop always appends the reply first") {
-            #expect(snapshot.auxiliaryCalls["extract"] == 1)
-            #expect(snapshot.proposals.map(\.fact) == ["user is vegetarian"])
+        #expect(snapshot.auxiliaryCalls["extract"] == 1)
+        #expect(snapshot.proposals.map(\.fact) == ["user is vegetarian"])
+    }
+
+    @Test("F1: a turn with several tool steps extracts once, from the user's message")
+    func extractionOncePerToolTurn() async throws {
+        let probe = ConversationProbe()
+        let extractor = probe.counting("extract") { (message: Message) in
+            PatternFactExtractor.extract(message.textContent)
         }
+        let provider = MockLLMProvider(scenes: [
+            .toolCall(id: "c1", name: "simplemcp__get_weather", arguments: ["city": "Lisbon"]),
+            .toolCall(id: "c2", name: "simplemcp__get_weather", arguments: ["city": "Porto"]),
+            .text("Both are sunny."),
+        ])
+        let agent = Agent(config: AgentConfig(
+            provider: provider,
+            tools: [ConversationFixtures.weatherTool],
+            threadId: Self.thread,
+            middleware: [FactExtractionMiddleware(gate: probe.gate(wrapping: AcceptingGate()), extractor: extractor)]
+        ))
+        for try await _ in agent.stream(.message(.user("I live in Lisbon. Weather here and in Porto?"))) { }
+        let snapshot = probe.drain()
+        #expect(snapshot.auxiliaryCalls["extract"] == 1)
+        #expect(snapshot.proposals.map(\.fact) == ["user lives in lisbon"])
+    }
+
+    @Test("F1: extraction reads the turn's message after the window trims it from the prompt")
+    func extractionSurvivesWindow() async throws {
+        let probe = ConversationProbe()
+        let provider = MockLLMProvider(scenes: [
+            .toolCall(id: "c1", name: "simplemcp__get_weather", arguments: ["city": "Lisbon"]),
+            .toolCall(id: "c2", name: "simplemcp__get_weather", arguments: ["city": "Porto"]),
+            .text("Both are sunny."),
+        ])
+        let agent = Agent(config: AgentConfig(
+            provider: provider,
+            tools: [ConversationFixtures.weatherTool],
+            threadId: Self.thread,
+            middleware: [
+                // Two messages: by the last step only the newest tool
+                // call and its result are left in the list.
+                HistoryWindowMiddleware(maxTurns: 2),
+                FactExtractionMiddleware(
+                    gate: probe.gate(wrapping: AcceptingGate()),
+                    extractor: { PatternFactExtractor.extract($0.textContent) },
+                    extraMetadata: { _, source in ["sourceText": .string(source.textContent)] }
+                ),
+            ]
+        ))
+        let said = "I live in Lisbon. Weather here and in Porto?"
+        for try await _ in agent.stream(.message(.user(said))) { }
+        let proposals = probe.drain().proposals
+        #expect(proposals.map(\.fact) == ["user lives in lisbon"])
+        #expect(proposals.first?.metadata["sourceText"] == .string(said))
     }
 
     // MARK: R2 — unknown tool

@@ -50,9 +50,9 @@ public struct ReferenceStackConfiguration: Sendable {
     /// Proposed fixes to swap in for the shipped middleware; see
     /// `CandidateMiddleware.swift`.
     public enum CandidateFix: String, Sendable, Hashable {
-        /// `RunEndFactExtractionMiddleware` instead of
-        /// `FactExtractionMiddleware`.
-        case runEndExtraction
+        /// Extraction metadata reads the source message, not the
+        /// final state (`CandidateExtractionMetadata.fromSource`).
+        case sourceMessageMetadata
     }
 
     public struct Summarization: Sendable {
@@ -229,17 +229,17 @@ public enum ReferenceStack {
             let extractor = probe.counting("extract") { (message: Message) in
                 PatternFactExtractor.extract(message.textContent)
             }
-            if configuration.candidates.contains(.runEndExtraction) {
-                let probedGate = probe.gate(wrapping: gate)
-                middleware.append(RunEndFactExtractionMiddleware(gate: probedGate, extractor: extractor))
+            if configuration.candidates.contains(.sourceMessageMetadata) {
+                middleware.append(FactExtractionMiddleware(
+                    gate: probe.gate(wrapping: gate),
+                    extractor: extractor,
+                    extraMetadata: CandidateExtractionMetadata.fromSource
+                ))
             } else {
                 middleware.append(FactExtractionMiddleware(
                     gate: probe.gate(wrapping: gate),
                     extractor: extractor,
-                    extraMetadata: { state in
-                        let userText = state.messages.last { $0.role == .user }?.textContent ?? ""
-                        return ["thread_id": .string(state.threadId), "sourceText": .string(userText)]
-                    }
+                    extraMetadata: CandidateExtractionMetadata.fromState
                 ))
             }
         }

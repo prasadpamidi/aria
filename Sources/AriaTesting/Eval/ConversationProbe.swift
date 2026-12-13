@@ -9,6 +9,9 @@ public struct ProposalRecord: Sendable, Equatable {
     public let source: MemorySource
     /// `accepted`, `duplicate`, `rejected` or `error`.
     public let outcome: String
+    /// What the proposer attached (thread id, the source text a
+    /// provenance check reads).
+    public let metadata: [String: JSONValue]
 }
 
 // MARK: - ProbeSnapshot
@@ -129,10 +132,10 @@ private struct ProbeMemoryGate: MemoryGate {
                 case .duplicate: "duplicate"
                 case .rejected: "rejected"
                 }
-            self.probe.recordProposal(ProposalRecord(fact: fact, source: source, outcome: outcome))
+            self.probe.recordProposal(ProposalRecord(fact: fact, source: source, outcome: outcome, metadata: metadata))
             return decision
         } catch {
-            self.probe.recordProposal(ProposalRecord(fact: fact, source: source, outcome: "error"))
+            self.probe.recordProposal(ProposalRecord(fact: fact, source: source, outcome: "error", metadata: metadata))
             throw error
         }
     }

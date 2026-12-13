@@ -88,6 +88,12 @@ struct HarnessEvalTests {
             #expect(report.result("R1", arm: arm)?.assessment.verdict == .holds, "R1 on \(arm)")
             #expect(report.result("R1b", arm: arm)?.assessment.verdict != .fails, "R1b on \(arm)")
         }
+        // F1 is fixed in Aria: every arm that extracts does it once a
+        // turn and proposes what the user stated.
+        for arm in ["avyra-today", "avyra+fixes"] {
+            #expect(report.result("F1", arm: arm)?.assessment.verdict == .holds, "F1 on \(arm)")
+            #expect(report.result("F1b", arm: arm)?.assessment.verdict == .holds, "F1b on \(arm)")
+        }
     }
 
     // MARK: Internal
@@ -96,7 +102,7 @@ struct HarnessEvalTests {
         ReferenceStack.arm("control", .bare),
         ReferenceStack.arm("avyra-today", .avyraDefaults),
         ReferenceStack.arm("avyra+fixes", ReferenceStackConfiguration.avyraDefaults.with {
-            $0.candidates = [.runEndExtraction]
+            $0.candidates = [.sourceMessageMetadata]
             $0.ragMinimumScore = 0.3
         }),
     ]

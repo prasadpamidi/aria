@@ -1,21 +1,27 @@
 import Foundation
 import XCTest
 @testable import Aria
+import AriaTesting
 
-/// Tests-first spec for `FactExtractionMiddleware`.
+/// Spec for `FactExtractionMiddleware`.
 ///
-/// Runs in `afterStep` (after the assistant has replied) and scans
-/// the just-finished user turn for durable facts, proposing each
-/// one to a `MemoryGate`. The gate owns validation + dedup + the
-/// write — these tests cover the middleware's responsibilities:
-/// gating on user turn, multi-fact decomposition, fail-open on
-/// extractor errors, metadata pass-through, and state preservation.
+/// Notes the run's user message in `beforeRun` and, once the run has
+/// finished, scans it for durable facts, proposing each one to a
+/// `MemoryGate`. The gate owns validation + dedup + the write — these
+/// tests cover the middleware's responsibilities: reading the run's
+/// own user message, multi-fact decomposition, fail-open on extractor
+/// errors, metadata pass-through, and state preservation.
+///
+/// Every test that can drives a real `Agent` run. The earlier suite
+/// called `afterStep` on hand-built states that ended with a user
+/// message, a state the loop never produces, so it passed while
+/// extraction never ran in an app (F1 in `docs/evals.md`).
 final class FactExtractionMiddlewareTests: XCTestCase {
     // MARK: Internal
 
     // MARK: - Trigger gating
 
-    func testExtractsFromLatestUserTurnAfterStep() async throws {
+    func testExtractsFromTheRunsUserMessage() async throws {
         let extractor = RecordingExtractor(facts: ["user is vegetarian"])
         let memory = RecordingMemory()
         let middleware = self.makeMiddleware(extractor: extractor, memory: memory)
@@ -24,7 +30,7 @@ final class FactExtractionMiddlewareTests: XCTestCase {
             .assistant("hey"),
             .user("by the way, I'm vegetarian")
         ])
-        _ = try await middleware.afterStep(state)
+        try await self.runTurn(middleware, state)
         let calls = await extractor.invocations
         XCTAssertEqual(calls.count, 1)
         XCTAssertEqual(calls[0].textContent, "by the way, I'm vegetarian")
@@ -32,32 +38,84 @@ final class FactExtractionMiddlewareTests: XCTestCase {
         XCTAssertEqual(stored.map(\.content), ["user is vegetarian"])
     }
 
-    func testNoOpWhenLatestMessageIsNotUser() async throws {
-        // Only user turns carry user-asserted facts. After-step often
-        // fires with the assistant's reply as the latest message —
-        // skip those.
-        let extractor = RecordingExtractor(facts: ["nope"])
+    func testNeverExtractsFromTheAssistantsReply() async throws {
+        // Only user turns carry user-asserted facts. The loop appends
+        // the reply before the run ends; extraction must still read
+        // the user's message, once.
+        let extractor = RecordingExtractor(facts: [])
         let memory = RecordingMemory()
         let middleware = self.makeMiddleware(extractor: extractor, memory: memory)
-        let state = AgentState(threadId: "t", messages: [
-            .user("hi"),
-            .assistant("I should not have facts extracted from me")
-        ])
-        _ = try await middleware.afterStep(state)
-        let calls = await extractor.invocations.count
-        XCTAssertEqual(calls, 0)
-        let stored = await memory.remembered.count
-        XCTAssertEqual(stored, 0)
+        let state = AgentState(threadId: "t", messages: [.user("hi")])
+        try await self.runTurn(middleware, state, reply: "I should not have facts extracted from me")
+        let calls = await extractor.invocations.map(\.textContent)
+        XCTAssertEqual(calls, ["hi"])
     }
 
-    func testNoOpWhenStateIsEmpty() async throws {
+    func testExtractsOncePerRunNotPerStep() async throws {
+        // A tool turn runs several steps; extraction is per turn.
+        let extractor = RecordingExtractor(facts: ["user lives in Lisbon"])
+        let memory = RecordingMemory()
+        let middleware = self.makeMiddleware(extractor: extractor, memory: memory)
+        let agent = Agent(config: AgentConfig(
+            provider: MockLLMProvider(scenes: [
+                .toolCall(id: "c1", name: "simplemcp__get_weather", arguments: ["city": "Lisbon"]),
+                .toolCall(id: "c2", name: "simplemcp__get_weather", arguments: ["city": "Porto"]),
+                .text("done"),
+            ]),
+            tools: [ConversationFixtures.weatherTool],
+            threadId: "t",
+            middleware: [middleware]
+        ))
+        for try await _ in agent.stream(.message(.user("I live in Lisbon; look it up twice"))) { }
+        let calls = await extractor.invocations.count
+        XCTAssertEqual(calls, 1)
+        let stored = await memory.remembered.map(\.content)
+        XCTAssertEqual(stored, ["user lives in Lisbon"])
+    }
+
+    func testNoOpWhenTheRunHasNoUserMessage() async throws {
         let extractor = RecordingExtractor(facts: ["nothing"])
         let memory = RecordingMemory()
         let middleware = self.makeMiddleware(extractor: extractor, memory: memory)
-        let state = AgentState(threadId: "t", messages: [])
-        _ = try await middleware.afterStep(state)
+        let state = try await middleware.beforeRun(AgentState(threadId: "t", messages: [.assistant("hello")]))
+        _ = try await middleware.afterRun(state, finalEvent: .finish(.endTurn))
         let calls = await extractor.invocations.count
         XCTAssertEqual(calls, 0)
+    }
+
+    func testNoOpWhenAfterRunHasNoNotedMessage() async throws {
+        // afterRun alone (no beforeRun) has nothing to extract from:
+        // it must not guess from the list.
+        let extractor = RecordingExtractor(facts: ["nothing"])
+        let memory = RecordingMemory()
+        let middleware = self.makeMiddleware(extractor: extractor, memory: memory)
+        let state = AgentState(threadId: "t", messages: [.user("I'm vegetarian")])
+        _ = try await middleware.afterRun(state, finalEvent: .finish(.endTurn))
+        let calls = await extractor.invocations.count
+        XCTAssertEqual(calls, 0)
+    }
+
+    func testExtractsFromTheRunsMessageEvenWhenTheListNoLongerHasIt() async throws {
+        // A window can trim a long tool turn's input out of the list
+        // before the run ends; the message noted in beforeRun is used.
+        let extractor = RecordingExtractor(facts: ["user is vegetarian"])
+        let memory = RecordingMemory()
+        let middleware = FactExtractionMiddleware(
+            gate: self.makePassthroughGate(memory: memory),
+            extractor: { try await extractor.extract(from: $0) },
+            extraMetadata: { _, source in ["sourceText": .string(source.textContent)] }
+        )
+        var state = try await middleware.beforeRun(AgentState(threadId: "t", messages: [
+            .user("older turn"),
+            .assistant("ok"),
+            .user("I'm vegetarian"),
+        ]))
+        state.messages = [.assistant("only the newest step is left")]
+        _ = try await middleware.afterRun(state, finalEvent: .finish(.endTurn))
+        let calls = await extractor.invocations.map(\.textContent)
+        XCTAssertEqual(calls, ["I'm vegetarian"])
+        let stored = await memory.remembered
+        XCTAssertEqual(stored.first?.metadata["sourceText"], .string("I'm vegetarian"))
     }
 
     // MARK: - Multiple facts
@@ -73,7 +131,7 @@ final class FactExtractionMiddlewareTests: XCTestCase {
         let state = AgentState(threadId: "t", messages: [
             .user("I'm vegetarian, lift 4x/week, and have a bad knee")
         ])
-        _ = try await middleware.afterStep(state)
+        try await self.runTurn(middleware, state)
         let stored = await memory.remembered.map(\.content)
         XCTAssertEqual(Set(stored), [
             "user is vegetarian",
@@ -89,7 +147,7 @@ final class FactExtractionMiddlewareTests: XCTestCase {
         let state = AgentState(threadId: "t", messages: [
             .user("just a question, no durable facts here")
         ])
-        _ = try await middleware.afterStep(state)
+        try await self.runTurn(middleware, state)
         let calls = await extractor.invocations.count
         XCTAssertEqual(calls, 1)
         let stored = await memory.remembered.count
@@ -100,8 +158,8 @@ final class FactExtractionMiddlewareTests: XCTestCase {
 
     func testGracefulFallthroughWhenExtractorThrows() async throws {
         // A failing extractor (rate limit, network down) must not
-        // break the turn — the agent has already completed when
-        // afterStep fires; an extractor failure should leave state
+        // break the turn — the agent has already replied when
+        // afterRun fires; an extractor failure should leave state
         // alone and write nothing.
         let extractor = RecordingExtractor(shouldThrow: true)
         let memory = RecordingMemory()
@@ -109,7 +167,7 @@ final class FactExtractionMiddlewareTests: XCTestCase {
         let state = AgentState(threadId: "t", messages: [
             .user("anything goes")
         ])
-        let out = try await middleware.afterStep(state)
+        let out = try await middleware.afterRun(middleware.beforeRun(state), finalEvent: .finish(.endTurn))
         XCTAssertEqual(out.messages.count, 1)
         let stored = await memory.remembered.count
         XCTAssertEqual(stored, 0)
@@ -132,7 +190,7 @@ final class FactExtractionMiddlewareTests: XCTestCase {
         let state = AgentState(threadId: "specific-thread", messages: [
             .user("source me")
         ])
-        _ = try await middleware.afterStep(state)
+        try await self.runTurn(middleware, state)
         let stored = await memory.remembered
         XCTAssertEqual(stored.count, 1)
         XCTAssertEqual(stored[0].metadata["source"], .string("auto_extracted"))
@@ -154,7 +212,7 @@ final class FactExtractionMiddlewareTests: XCTestCase {
             extractor: { _ in ["user is vegetarian"] }
         )
         let state = AgentState(threadId: "t", messages: [.user("anything")])
-        _ = try await middleware.afterStep(state)
+        try await self.runTurn(middleware, state)
         let stored = await memory.remembered.count
         XCTAssertEqual(stored, 0)
     }
@@ -173,7 +231,7 @@ final class FactExtractionMiddlewareTests: XCTestCase {
             extractor: { _ in ["user is vegetarian"] }
         )
         let state = AgentState(threadId: "t", messages: [.user("anything")])
-        _ = try await middleware.afterStep(state)
+        try await self.runTurn(middleware, state)
         let stored = await memory.remembered.map(\.content)
         XCTAssertEqual(stored, ["user is vegetarian"])
     }
@@ -193,7 +251,7 @@ final class FactExtractionMiddlewareTests: XCTestCase {
             extractor: { _ in ["near dup fact"] }
         )
         let state = AgentState(threadId: "t", messages: [.user("anything")])
-        _ = try await middleware.afterStep(state)
+        try await self.runTurn(middleware, state)
         let stored = await memory.remembered.count
         XCTAssertEqual(stored, 1)
     }
@@ -215,7 +273,7 @@ final class FactExtractionMiddlewareTests: XCTestCase {
             extractor: { _ in ["India is in South Asia"] }
         )
         let state = AgentState(threadId: "t", messages: [.user("tell me about India")])
-        _ = try await middleware.afterStep(state)
+        try await self.runTurn(middleware, state)
         let stored = await memory.remembered.count
         XCTAssertEqual(stored, 0)
     }
@@ -231,11 +289,14 @@ final class FactExtractionMiddlewareTests: XCTestCase {
             .assistant("yo"),
             .user("save this fact")
         ])
-        let out = try await middleware.afterStep(original)
-        // afterStep can't mutate the persisted message stream — fact
-        // extraction is observational only.
+        let noted = try await middleware.beforeRun(original)
+        XCTAssertNotNil(noted.scratchpad[FactExtractionMiddleware.sourceMessageKey])
+        let out = try await middleware.afterRun(noted, finalEvent: .finish(.endTurn))
+        // Fact extraction is observational: messages are untouched,
+        // and the noted message does not outlive the run.
         XCTAssertEqual(out.messages.count, 3)
         XCTAssertEqual(out.threadId, "t")
+        XCTAssertNil(out.scratchpad[FactExtractionMiddleware.sourceMessageKey])
     }
 
     // MARK: Private
@@ -282,6 +343,21 @@ final class FactExtractionMiddlewareTests: XCTestCase {
     }
 
     // MARK: - Test helpers
+
+    /// Runs one real agent turn whose input is `state.messages`, the
+    /// way an app sends a turn, with `middleware` wired in.
+    private func runTurn(
+        _ middleware: FactExtractionMiddleware,
+        _ state: AgentState,
+        reply: String = "ok"
+    ) async throws {
+        let agent = Agent(config: AgentConfig(
+            provider: MockLLMProvider(scenes: [.text(reply)]),
+            threadId: state.threadId,
+            middleware: [middleware]
+        ))
+        for try await _ in agent.stream(.messages(state.messages)) { }
+    }
 
     /// Captures every call to the extractor and returns canned facts.
     private actor RecordingExtractor {
