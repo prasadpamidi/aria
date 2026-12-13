@@ -31,6 +31,9 @@ and Aria adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   result is dropped whole by the token window. S12: summarization and the
   window cut by message count, so requests can open mid-turn or carry a tool
   result without its call.
+- Harness eval: R2b hypothesis (a model that keeps calling a made-up tool
+  still answers; a known issue) and an `unknown-tool-repeated` script. R2
+  now also checks that the model is told the real tool names.
 
 ### Fixed
 
@@ -47,6 +50,12 @@ and Aria adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   it once in `afterRun`, even when a window has trimmed it from the list. A
   new `extraMetadata` form receives that source message; read provenance
   text from it rather than from the final state.
+- **A made-up tool name ended the turn.** `Agent` threw
+  `AgentError.toolNotFound` when the model called a tool that isn't
+  registered, losing the turn. It now answers the call with a failed tool
+  result (`ToolFailure.unknownTool(named:offered:)`) that names the tools
+  offered on that step, and the model carries on. `toolNotFound` is no longer
+  thrown by the loop.
 
 ## [0.13.0] - 2026-09-09
 

@@ -248,27 +248,34 @@ final class AgentTests: XCTestCase {
         XCTAssertEqual(afterRun, 1)
     }
 
-    func testUnknownToolNameSurfacesAsError() async throws {
+    /// A made-up tool name is the model's mistake to recover from, not
+    /// the run's end: it reads a failed result naming the real tools.
+    func testUnknownToolNameIsReportedToTheModel() async throws {
         let provider = MockLLMProvider(scenes: [
-            .toolCall(id: "c1", name: "missing", arguments: .null)
+            .toolCall(id: "c1", name: "missing", arguments: .null),
+            .text("I can't do that."),
         ])
         let agent = Agent(config: AgentConfig(
             provider: provider,
             tools: [AnyTool(EchoTool())]
         ))
 
-        do {
-            _ = try await self.collect(agent.stream(.message(.user("call missing"))))
-            XCTFail("Expected toolNotFound error")
-        } catch let error as AgentError {
-            if case let .toolNotFound(name) = error {
-                XCTAssertEqual(name, "missing")
-            } else {
-                XCTFail("Expected toolNotFound, got \(error)")
+        let events = try await self.collect(agent.stream(.message(.user("call missing"))))
+
+        let ended = events.compactMap { event -> ToolExecutionResult? in
+            if case let .toolExecutionEnd(callId: "c1", result: result) = event {
+                return result
             }
-        } catch {
-            XCTFail("Unexpected error: \(error)")
+            return nil
         }
+        XCTAssertEqual(ended.map(\.isError), [true], "The call still opens and closes, as a failure")
+        XCTAssertTrue(events.contains(AgentEvent.finish(.endTurn)))
+
+        let invocations = provider.invocations
+        XCTAssertEqual(invocations.count, 2)
+        let result = invocations.last?.messages.last { $0.role == .tool }
+        XCTAssertEqual(result?.toolCallId, "c1")
+        XCTAssertEqual(result?.textContent, ToolFailure.unknownTool(named: "missing", offered: ["echo"]))
     }
 
     func testCancellationStopsAgent() async throws {

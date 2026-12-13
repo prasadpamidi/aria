@@ -44,6 +44,7 @@ exercised even when extraction is broken, and a turn can end in a model error
 | R1b | history | Injected context (recalled memories, summaries) is never saved as conversation. |
 | R1d | history | A turn that ends in an error still saves what the user said and every step that finished. |
 | R2 | loop | A call to a tool that doesn't exist is reported to the model, not fatal to the turn. |
+| R2b | loop | A model that keeps calling a made-up tool still answers the turn. |
 | F1 | memory | Automatic fact extraction runs once per user turn. |
 | F1b | memory | Facts the user states are proposed for memory on that turn. |
 | F1c | memory | Each proposed fact carries the words of the turn that stated it, even after the window trims them. |
@@ -59,7 +60,7 @@ exercised even when extraction is broken, and a turn can end in a model error
 Ids match the harness roadmap (R = reliability, F = facts/memory,
 T = tools, M = mobile, A = assembly).
 
-## Baseline (2026-12-13, after the F1 fix on top of main f3c6d8a)
+## Baseline (2026-12-13, after the R2 fix on top of main 2183980)
 
 Arms: `control` is history only, `avyra-today` is `.avyraDefaults`,
 `avyra+fixes` adds the remaining candidate (extraction metadata read from the
@@ -70,7 +71,8 @@ source message, F1c) and a RAG minimum score of 0.3.
 | R1 | history | Every message of a long chat is saved exactly once, in order. | holds | holds | holds |
 | R1b | history | Injected context (recalled memories, summaries) is never saved as conversation. | inconclusive | holds | holds |
 | R1d | history | A turn that ends in an error still saves what the user said and every step that finished. | fails | fails | fails |
-| R2 | loop | A call to a tool that doesn't exist is reported to the model, not fatal to the turn. | fails | fails | fails |
+| R2 | loop | A call to a tool that doesn't exist is reported to the model, not fatal to the turn. | holds | holds | holds |
+| R2b | loop | A model that keeps calling a made-up tool still answers the turn. | fails | fails | fails |
 | F1 | memory | Automatic fact extraction runs once per user turn. | fails | holds | holds |
 | F1b | memory | Facts the user states are proposed for memory on that turn. | fails | holds | holds |
 | F1c | memory | Each proposed fact carries the words of the turn that stated it, even after the window trims them. | fails | fails | holds |
@@ -83,45 +85,41 @@ source message, F1c) and a RAG minimum score of 0.3.
 | M5 | cost | A turn makes at most one hidden model call (summary, extraction, validation). | holds | fails | fails |
 | R6 | cost | History summaries are extended and reused, not recomputed on most turns. | inconclusive | fails | fails |
 
-Reading it: F1 is fixed in Aria (`FactExtractionMiddleware` notes the run's
-user message in `beforeRun` and extracts from it once in `afterRun`), so
-Avyra's stack extracts once per turn and proposes every fact the user states.
-With memory finally filling up, the layers behind it are measured for the
-first time, and they are the next problems:
+Reading it: R2 is fixed in Aria. A call to a name no registered tool has no
+longer throws `AgentError.toolNotFound`; it gets a failed tool result,
+`ToolFailure.unknownTool(named:offered:)`, which names the made-up tool and
+lists the tools offered on that step (at most 20), and the model answers on
+the next step. The turn is saved whole, with the bad call paired with its
+result. The open problems after it:
 
+- **R2b** (new): a model that ignores that result and keeps calling the
+  made-up name spends every step on it, hits `maxSteps` (10) and ends the
+  turn with no answer and no error. Before the fix the first bad call ended
+  the turn, so this could not be seen.
 - **F1c**: on a long tool turn the window trims the user's words out of the
-  list before the run ends. Extraction still reads the right message, but
-  Avyra's metadata closure looks in the final state, so the vegetarian fact is
-  proposed with an empty `sourceText` (1 of 2 proposals). Avyra's gate checks
-  provenance against that text. The fix is in Avyra: use the new two-argument
-  `extraMetadata` (state, source message).
-- **F2**: the move is stored next to the old city (3 facts, Dublin and Austin
-  both kept).
-- **F3**: Avyra recalls with no minimum score, so every off-topic turn
-  (arithmetic, unit conversion) gets the user's memories injected (0 of 6).
-  A 0.3 minimum fixes it on this embedder.
-- **F3b**: the "where I live" turn recalls Austin *and* the stale Dublin on
-  both Avyra arms.
+  list before the run ends, and Avyra's metadata closure reads the final
+  state, so a fact is proposed with an empty `sourceText`. The fix is in
+  Avyra: use the two-argument `extraMetadata` (state, source message).
+- **F2**: the move is stored next to the old city (Dublin and Austin both
+  kept).
+- **F3**: Avyra recalls with no minimum score, so every off-topic turn gets
+  the user's memories injected (0 of 6). A 0.3 minimum fixes it on this
+  embedder.
+- **F3b**: the "where I live" turn recalls Austin *and* the stale Dublin.
 - **M5**: up to 3 hidden model calls in a turn (summarize, extract,
   normalize), mean 1.82 per turn.
+- **R6**: every turn after the first summary summarizes again (16 of 16).
 
-### What changed since the previous baseline (main dbbda4d + R1)
+### What changed since the previous baseline (main 2183980, F1 fixed)
 
-- **F1** avyra-today: fails → holds (0 → 12 extractor calls for 12 turns).
-  F1 now also runs the new `facts-in-tool-turns` script, so a fix that
-  extracted per step instead of per turn (9 calls on its long turn) would
-  fail.
-- **F1b** avyra-today: fails → holds (0 → 5 of 5 facts proposed).
-- **F1c** is new: fails on avyra-today, holds with the metadata candidate.
-- **F2, F3, F3b** avyra-today: inconclusive → fails. Memory used to stay
-  empty, so these were never exercised; they are not regressions.
-- **F3b** was sharpened: an on-topic turn that also recalls the value the
-  user replaced now fails. Before, an arm that recalled everything "held" by
-  recalling the right fact among the wrong ones; with the old check,
-  avyra-today showed holds on this run for exactly that reason.
-- **M5** avyra-today: holds → fails (max 1 → 3 hidden calls per turn),
-  because extraction and its validator now run.
-- `ProposalRecord` now keeps the proposal's metadata, which F1c reads.
+- **R2** all arms: fails → holds (1 → 0 turns ended by an error). R2 now
+  also checks the model was *told*: the step after the bad call must read a
+  result that names the made-up tool and a tool that was really offered. A
+  fix that swallowed the call silently would fail.
+- **R2b** is new: fails on every arm (1 of 1 turns left without an answer
+  after 10 steps). It is a known issue.
+- `StepMeasurement` now keeps `lastToolResult`, the newest tool result in
+  the request, which R2 reads.
 - Every other row is unchanged, with the same measurements.
 
 ## History persistence matrix
@@ -136,7 +134,7 @@ reshaping the list passed.
 
 ## Open hypotheses
 
-Ideas the R1 and F1 fixes exposed that are not fixed yet. Each should become a probe
+Ideas the R1, F1 and R2 fixes exposed that are not fixed yet. Each should become a probe
 before it becomes a fix.
 
 - **R1d** (probed, fails): the turn's input is saved by the first
@@ -159,6 +157,15 @@ before it becomes a fix.
 - **M5b** (not probed): validation is one model call per proposed fact, so
   a message with several facts multiplies M5. Batching proposals through the
   gate would cap it at one.
+- **R2c** (not probed): many made-up names are near misses of a real one:
+  a server prefix dropped (`get_weather` for `simplemcp__get_weather`) or a
+  different separator. The loop could run the one tool such a name can only
+  mean instead of spending a step on the error. It needs a script of real
+  model mistakes first, since a wrong guess runs the wrong tool.
+- **R2d** (not probed): the unknown-tool result lists the tools offered on
+  that step. With a tool selector, the tool the model wanted may be
+  registered but not offered; the result then says it doesn't exist. Ties to
+  T1.
 - **R1f** (not probed): a middleware that rewrites an earlier message in
   place (the roadmap's tool result digests would) must not make
   `HistoryMiddleware` save it again. History stops at the newest message it
@@ -170,10 +177,12 @@ before it becomes a fix.
 `Tests/AriaTests/Eval/KnownIssueRegressionTests.swift` pins confirmed bugs as
 Swift Testing `withKnownIssue` tests. They pass while the bug exists and fail
 the moment it is fixed, which is the signal to delete the wrapper and keep the
-test as a regression guard. Open today: R1d, R2, and from the stress tier S9, S9b and S12
-(`StressKnownIssueTests.swift`). The R1 and F1 tests are now
-unwrapped guards; F1 adds two: a multi-step tool turn extracts exactly once,
-and extraction reads the turn's message after a window trims it.
+test as a regression guard. Open today: R1d, R2b, and from the stress tier S9, S9b
+and S12 (`StressKnownIssueTests.swift`). The R1, F1 and R2 tests
+are now unwrapped guards; F1 adds two: a multi-step tool turn extracts
+exactly once, and extraction reads the turn's message after a window trims
+it. R2's guard also checks the model read the real tool's name and that the
+turn is saved with the bad call paired with its result.
 
 ## Stress tier: does it hold at scale?
 
@@ -193,7 +202,7 @@ compared.
 | `ConversationRunOptions` | Lets a 1,000-turn chat compare its saved history every 50 or 100 turns (and after the last) instead of after every turn. `HistoryIntegrity` now compares in linear time. |
 | `StressDeviceTests` | The same scenarios against the real on-device model (FoundationModels) through the same reference stack: latency per turn by tenth, p95, first-token time, whether answers name the latest city or an old one, whether the right tool was called, thermal states seen, peak memory. Mac only. |
 
-### Stress baseline (2026-12-13, main 2183980 with the F1 fix)
+### Stress baseline (2026-12-13, main 9417e07 with the F1 and R2 fixes)
 
 Same arms as the main baseline. The quick and full tiers give identical
 verdicts, so none of these depend on size within the ranges tested.

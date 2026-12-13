@@ -11,6 +11,29 @@ import XCTest
 /// is that failing to answer is acceptable and inventing an answer is
 /// not.
 final class ToolFailureTests: XCTestCase {
+    /// The model gets the names it could have called, so it can retry
+    /// with a real one or answer without a tool.
+    func testUnknownToolNamesTheOfferedTools() {
+        let text = ToolFailure.unknownTool(named: "weather_lookup", offered: ["get_weather", "get_forecast"])
+        XCTAssertTrue(text.contains("\"weather_lookup\""))
+        XCTAssertTrue(text.contains("get_weather, get_forecast"))
+        XCTAssertFalse(text.contains(ToolFailure.guidance), "A real tool may still fit; don't forbid calling it")
+    }
+
+    func testUnknownToolWithNothingOffered() {
+        let text = ToolFailure.unknownTool(named: "x", offered: [])
+        XCTAssertTrue(text.contains("without a tool"))
+    }
+
+    /// A whole MCP catalog in every mistake would cost more than the
+    /// mistake.
+    func testUnknownToolListIsCapped() {
+        let offered = (1...25).map { "tool\($0)" }
+        let text = ToolFailure.unknownTool(named: "x", offered: offered)
+        XCTAssertTrue(text.contains("tool20, and 5 more"))
+        XCTAssertFalse(text.contains("tool21"))
+    }
+
     func testFailureCarriesGuidance() {
         let rendered = ToolFailure.render(
             ToolExecutionResult(

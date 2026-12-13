@@ -158,15 +158,44 @@ struct KnownIssueRegressionTests {
             .toolCall(id: "c1", name: "weather_lookup", arguments: [:]),
             .text("I couldn't check that."),
         ])
-        let agent = Agent(config: AgentConfig(provider: provider, tools: [ConversationFixtures.weatherTool]))
-        var failed = false
-        do {
-            for try await _ in agent.stream(.message(.user("weather in Rome?"))) { }
-        } catch {
-            failed = true
+        let history = InMemoryChatHistory()
+        let agent = Agent(config: AgentConfig(
+            provider: provider,
+            tools: [ConversationFixtures.weatherTool],
+            threadId: Self.thread,
+            middleware: [HistoryMiddleware(history: history)]
+        ))
+        var answer = ""
+        for try await event in agent.stream(.message(.user("weather in Rome?"))) {
+            if case let .textDelta(delta) = event {
+                answer += delta
+            }
         }
-        withKnownIssue("R2: AgentToolExecution throws toolNotFound, which ends the run") {
-            #expect(!failed)
+        #expect(answer == "I couldn't check that.")
+        // The model read which tools are real.
+        let result = provider.invocations.last?.messages.last { $0.role == .tool }?.textContent ?? ""
+        #expect(result.contains("weather_lookup"))
+        #expect(result.contains(ConversationFixtures.weatherTool.name))
+        // The turn is saved whole: the bad call is paired with its result.
+        let saved = try await history.messages(threadId: Self.thread).map(\.role)
+        #expect(saved == [.user, .assistant, .tool, .assistant])
+    }
+
+    // MARK: R2b — made-up tool, again and again
+
+    @Test("R2b: a model that keeps calling a made-up tool still answers")
+    func repeatedUnknownToolStillAnswers() async throws {
+        let calls = (1...12).map { MockLLMProvider.Scene.toolCall(id: "c\($0)", name: "weather_lookup", arguments: [:]) }
+        let provider = MockLLMProvider(scenes: calls + [.text("I couldn't check that.")])
+        let agent = Agent(config: AgentConfig(provider: provider, tools: [ConversationFixtures.weatherTool]))
+        var answer = ""
+        for try await event in agent.stream(.message(.user("weather in Rome?"))) {
+            if case let .textDelta(delta) = event {
+                answer += delta
+            }
+        }
+        withKnownIssue("R2b: every step goes to the made-up tool until maxSteps, and the turn ends with no answer") {
+            #expect(!answer.isEmpty)
         }
     }
 

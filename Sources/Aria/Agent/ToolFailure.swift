@@ -36,6 +36,42 @@ public enum ToolFailure {
     and a number that did not come from the tool is not.
     """
 
+    /// How many offered tool names `unknownTool(named:offered:)` lists.
+    /// Enough for a selector's working set; a whole MCP catalog would
+    /// cost more tokens than the mistake does.
+    public static let unknownToolListLimit = 20
+
+    /// What the model reads after calling a tool that doesn't exist.
+    ///
+    /// Small models invent tool names: a server prefix dropped
+    /// (`get_weather` for `simplemcp__get_weather`), a synonym
+    /// (`weather_lookup`), a tool from their training data. Ending the
+    /// run over it loses the turn, and a bare "not found" invites
+    /// another guess. So the result names the tools that were offered
+    /// on this step and says that answering without one is fine.
+    ///
+    /// Unlike `guidance`, this does not tell the model to stop calling
+    /// tools: the call never reached a tool, so retrying with a real
+    /// name is the right move when one fits.
+    ///
+    /// - Parameters:
+    ///   - name: The name the model called.
+    ///   - offered: Names of the tools sent with this step's request.
+    ///     At most `unknownToolListLimit` are listed.
+    public static func unknownTool(named name: String, offered: [String]) -> String {
+        let error = "No tool named \"\(name)\". The call did nothing."
+        guard !offered.isEmpty else {
+            return "\(error) No tools are available here. Answer the user without a tool."
+        }
+        var listed = offered.prefix(Self.unknownToolListLimit).joined(separator: ", ")
+        if offered.count > Self.unknownToolListLimit {
+            listed += ", and \(offered.count - Self.unknownToolListLimit) more"
+        }
+        return "\(error) The tools you can call are: \(listed). "
+            + "If one of them fits, call it by that exact name. "
+            + "If none fits, answer the user without a tool."
+    }
+
     /// Render a result for the model, appending guidance on failure.
     public static func render(_ result: ToolExecutionResult) -> String {
         let body: String =

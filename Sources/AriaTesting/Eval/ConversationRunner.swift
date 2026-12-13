@@ -264,7 +264,8 @@ public enum ConversationRunner {
             messageCount: invocation.messages.count,
             latestUserText: invocation.messages.last { $0.role == .user }?.textContent,
             firstConversationRole: invocation.messages.first { $0.role != .system }?.role,
-            orphanedToolResults: Self.orphanedToolResults(in: invocation.messages)
+            orphanedToolResults: Self.orphanedToolResults(in: invocation.messages),
+            lastToolResult: invocation.messages.last { $0.role == .tool }?.textContent
         )
     }
 

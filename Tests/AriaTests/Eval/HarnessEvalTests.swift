@@ -94,6 +94,10 @@ struct HarnessEvalTests {
             #expect(report.result("F1", arm: arm)?.assessment.verdict == .holds, "F1 on \(arm)")
             #expect(report.result("F1b", arm: arm)?.assessment.verdict == .holds, "F1b on \(arm)")
         }
+        // R2 is fixed in Aria: a made-up tool name never ends the turn.
+        for arm in Self.arms.map(\.label) {
+            #expect(report.result("R2", arm: arm)?.assessment.verdict == .holds, "R2 on \(arm)")
+        }
     }
 
     // MARK: Internal
