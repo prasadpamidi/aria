@@ -12,7 +12,7 @@ Peak process memory: 129 MB.
 | S12c | context | The step that answers a turn still sees every result that turn fetched. | holds | fails | fails |
 | S4 | recall | Hundreds of turns after a fact changes, asking about it recalls the latest value and not the old ones. | inconclusive | fails | fails |
 | S5 | recall | Facts stated in the first turns are still recalled hundreds of turns later. | inconclusive | holds | holds |
-| T3 | tools | With 50–200 tools whose names overlap, the tool a turn needs is offered. | holds | fails | fails |
+| T3 | tools | With 50–200 tools whose names overlap, the tool a turn needs is offered. | holds | holds | fails |
 | T4 | cost | Tool definitions cost the same per request with 200 tools as with 50 (≤ 1.1×). | fails | holds | holds |
 | T5 | tools | Within one task, the offered tool list stays stable from turn to turn (mean overlap ≥ 0.5). | holds | fails | fails |
 | S15 | context | Tool definitions stay within their share of the window (40%), however verbose the server, and a turn that names its tool is still offered it. | fails | holds | holds |
@@ -71,18 +71,14 @@ Peak process memory: 129 MB.
   - stress-chat-200 turn 101: recalled but should not be: dublin
   - stress-chat-200 turn 161: recalled but should not be: dublin
 - **S5 / avyra-today**: holds. recalled 5 of 5 probes
-- **T3 / avyra-today**: fails. offered 22 of 26 · openers offered 10 of 10 · follow-ups offered 12 of 16
-  - 50 tools, turn 2 (follow-up):  hub__github_search_issues
-  - 50 tools, turn 6 (follow-up):  hub__jira_update_issue
-  - 200 tools, turn 2 (follow-up):  hub__github_search_issues
-  - 200 tools, turn 6 (follow-up):  hub__jira_update_issue
-- **T4 / avyra-today**: holds. ratio 1.04 × · tokens at 200 tools 624 · share of window 20.82 %
-  - 50 tools: 601 tokens of definitions per request, 5.3 tools offered
-  - 200 tools: 624 tokens of definitions per request, 5.5 tools offered
-- **T5 / avyra-today**: fails. worst mean overlap 0.02 · lowest pair 0
-  - 50 tools: mean overlap 0.04, lowest 0.00
-  - 200 tools: mean overlap 0.02, lowest 0.00
-- **S15 / avyra-today**: holds. requests over the tool share 0 of 52 · tool share 1198 tokens · peak tool tokens 1187 · named tool offered 10 of 10
+- **T3 / avyra-today**: holds. offered 26 of 26 · openers offered 10 of 10 · follow-ups offered 16 of 16
+- **T4 / avyra-today**: holds. ratio 1.00 × · tokens at 200 tools 688 · share of window 22.96 %
+  - 50 tools: 686 tokens of definitions per request, 6.0 tools offered
+  - 200 tools: 688 tokens of definitions per request, 6.0 tools offered
+- **T5 / avyra-today**: fails. worst mean overlap 0.24 · lowest pair 0.09
+  - 50 tools: mean overlap 0.24, lowest 0.09
+  - 200 tools: mean overlap 0.27, lowest 0.09
+- **S15 / avyra-today**: holds. requests over the tool share 0 of 52 · tool share 1198 tokens · peak tool tokens 1197 · named tool offered 10 of 10
 - **S6 / avyra-today**: holds. largest result sent 562 tokens · limit 749 tokens
   - stress-results-50kb: largest result sent 562 tokens
   - stress-results-500kb: largest result sent 561 tokens
@@ -97,7 +93,7 @@ Peak process memory: 129 MB.
 - **S1 / avyra+fixes**: holds. scripts intact 3 of 3 · messages saved 863 · messages lost 0 · messages not said 0
 - **S2 / avyra+fixes**: holds. worst growth 1.13 × · peak request 552 tokens
   - stress-chat-200 per tenth: 219 432 486 490 483 490 486 486 492 487 (1.13×)
-- **S3 / avyra+fixes**: holds. requests over the window 0 of 330 · window 2996 tokens · peak request 1416 tokens
+- **S3 / avyra+fixes**: holds. requests over the window 0 of 330 · window 2996 tokens · peak request 1451 tokens
 - **S12 / avyra+fixes**: holds. requests with a result but not its call 0 of 505
 - **S12b / avyra+fixes**: holds. requests starting mid-turn 0 of 505
 - **S12c / avyra+fixes**: fails. results in view when answering 7 of 8
@@ -106,18 +102,16 @@ Peak process memory: 129 MB.
   - stress-chat-200 turn 101: recalled but should not be: dublin
   - stress-chat-200 turn 161: recalled but should not be: dublin
 - **S5 / avyra+fixes**: holds. recalled 5 of 5 probes
-- **T3 / avyra+fixes**: fails. offered 22 of 26 · openers offered 10 of 10 · follow-ups offered 12 of 16
-  - 50 tools, turn 2 (follow-up):  hub__github_search_issues
-  - 50 tools, turn 6 (follow-up):  hub__jira_update_issue
-  - 200 tools, turn 2 (follow-up):  hub__github_search_issues
-  - 200 tools, turn 6 (follow-up):  hub__jira_update_issue
-- **T4 / avyra+fixes**: holds. ratio 1.04 × · tokens at 200 tools 624 · share of window 20.82 %
-  - 50 tools: 601 tokens of definitions per request, 5.3 tools offered
-  - 200 tools: 624 tokens of definitions per request, 5.5 tools offered
-- **T5 / avyra+fixes**: fails. worst mean overlap 0.02 · lowest pair 0
-  - 50 tools: mean overlap 0.04, lowest 0.00
-  - 200 tools: mean overlap 0.02, lowest 0.00
-- **S15 / avyra+fixes**: holds. requests over the tool share 0 of 52 · tool share 1198 tokens · peak tool tokens 1187 · named tool offered 10 of 10
+- **T3 / avyra+fixes**: fails. offered 24 of 26 · openers offered 10 of 10 · follow-ups offered 14 of 16
+  - 50 tools, turn 8 (follow-up):  hub__gmail_archive_message
+  - 200 tools, turn 8 (follow-up):  hub__gmail_archive_message
+- **T4 / avyra+fixes**: holds. ratio 1.00 × · tokens at 200 tools 689 · share of window 22.99 %
+  - 50 tools: 687 tokens of definitions per request, 6.0 tools offered
+  - 200 tools: 689 tokens of definitions per request, 6.0 tools offered
+- **T5 / avyra+fixes**: fails. worst mean overlap 0.29 · lowest pair 0.09
+  - 50 tools: mean overlap 0.29, lowest 0.09
+  - 200 tools: mean overlap 0.29, lowest 0.09
+- **S15 / avyra+fixes**: holds. requests over the tool share 0 of 52 · tool share 1198 tokens · peak tool tokens 1195 · named tool offered 10 of 10
 - **S6 / avyra+fixes**: holds. largest result sent 562 tokens · limit 749 tokens
   - stress-results-50kb: largest result sent 562 tokens
   - stress-results-500kb: largest result sent 561 tokens
@@ -134,42 +128,42 @@ Peak process memory: 129 MB.
 
 | Arm | Script | Turns | Tokens/request, 1st → last tenth | Peak | Tool defs | Tools offered | Saved msgs | Saved KB | Lost | ms/turn, 1st → last tenth | Errors |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| control | stress-chat-200 | 200 | 349 → 6620 | 6950 | 44 | 1.0 | 416 | 19 | 0 | 4.0 → 0.5 | 0 |
+| control | stress-chat-200 | 200 | 349 → 6620 | 6950 | 44 | 1.0 | 416 | 19 | 0 | 4.4 → 0.5 | 0 |
 | control | stress-chat-200-device-shape | 200 | 346 → 6588 | 6918 | 44 | 1.0 | 408 | 19 | 0 | 0.3 → 0.5 | 0 |
-| control | stress-tools-50-device-shape | 13 | 5530 → 6230 | 6258 | 5504 | 50.0 | 39 | 1 | 0 | 1.4 → 0.3 | 0 |
-| control | stress-tools-50 | 13 | 5574 → 6314 | 6342 | 5504 | 50.0 | 52 | 1 | 0 | 0.6 → 0.6 | 0 |
-| control | stress-tools-200 | 13 | 22205 → 22945 | 22973 | 22135 | 200.0 | 52 | 1 | 0 | 1.0 → 0.9 | 0 |
-| control | stress-verbose-tools-50 | 13 | 27131 → 27871 | 27899 | 27061 | 50.0 | 52 | 1 | 0 | 0.6 → 0.6 | 0 |
-| control | stress-verbose-tools-200 | 13 | 108440 → 109180 | 109208 | 108370 | 200.0 | 52 | 1 | 0 | 0.7 → 0.8 | 0 |
-| control | stress-results-50kb | 6 | 22271 → 22271 | 33362 | 140 | 2.0 | 18 | 129 | 0 | 1.9 → 1.9 | 0 |
-| control | stress-results-500kb | 6 | 222340 → 222340 | 333465 | 140 | 2.0 | 18 | 1301 | 0 | 8.2 → 8.2 | 0 |
-| control | stress-long-turn-8 | 6 | 239 → 239 | 479 | 44 | 1.0 | 28 | 0 | 0 | 0.8 → 0.8 | 0 |
-| avyra-today | stress-chat-200 | 200 | 238 → 495 | 524 | 44 | 1.0 | 416 | 19 | 0 | 1.0 → 1.7 | 0 |
-| avyra-today | stress-chat-200-device-shape | 200 | 236 → 493 | 513 | 44 | 1.0 | 408 | 19 | 0 | 0.9 → 2.0 | 0 |
-| avyra-today | stress-tools-50-device-shape | 13 | 825 → 779 | 934 | 601 | 5.3 | 39 | 1 | 0 | 2.6 → 2.9 | 0 |
-| avyra-today | stress-tools-50 | 13 | 869 → 821 | 981 | 610 | 5.3 | 52 | 1 | 0 | 4.5 → 4.8 | 0 |
-| avyra-today | stress-tools-200 | 13 | 862 → 938 | 1027 | 628 | 5.5 | 52 | 1 | 0 | 15.4 → 14.9 | 0 |
-| avyra-today | stress-verbose-tools-50 | 13 | 1179 → 1352 | 1410 | 1092 | 6.0 | 52 | 1 | 0 | 32.1 → 30.7 | 0 |
-| avyra-today | stress-verbose-tools-200 | 13 | 1174 → 1315 | 1410 | 1066 | 6.0 | 52 | 1 | 0 | 113.7 → 120.1 | 0 |
-| avyra-today | stress-results-50kb | 6 | 899 → 899 | 1424 | 140 | 2.0 | 18 | 7 | 0 | 21.7 → 21.7 | 0 |
-| avyra-today | stress-results-500kb | 6 | 899 → 899 | 1423 | 140 | 2.0 | 18 | 7 | 0 | 190.0 → 190.0 | 0 |
+| control | stress-tools-50-device-shape | 13 | 5530 → 6230 | 6258 | 5504 | 50.0 | 39 | 1 | 0 | 0.3 → 0.3 | 0 |
+| control | stress-tools-50 | 13 | 5574 → 6314 | 6342 | 5504 | 50.0 | 52 | 1 | 0 | 0.6 → 0.9 | 0 |
+| control | stress-tools-200 | 13 | 22205 → 22945 | 22973 | 22135 | 200.0 | 52 | 1 | 0 | 0.7 → 0.9 | 0 |
+| control | stress-verbose-tools-50 | 13 | 27131 → 27871 | 27899 | 27061 | 50.0 | 52 | 1 | 0 | 0.6 → 0.7 | 0 |
+| control | stress-verbose-tools-200 | 13 | 108440 → 109180 | 109208 | 108370 | 200.0 | 52 | 1 | 0 | 1.1 → 1.2 | 0 |
+| control | stress-results-50kb | 6 | 22271 → 22271 | 33362 | 140 | 2.0 | 18 | 129 | 0 | 2.0 → 2.0 | 0 |
+| control | stress-results-500kb | 6 | 222340 → 222340 | 333465 | 140 | 2.0 | 18 | 1301 | 0 | 12.1 → 12.1 | 0 |
+| control | stress-long-turn-8 | 6 | 239 → 239 | 479 | 44 | 1.0 | 28 | 0 | 0 | 0.9 → 0.9 | 0 |
+| avyra-today | stress-chat-200 | 200 | 238 → 495 | 524 | 44 | 1.0 | 416 | 19 | 0 | 1.2 → 1.9 | 0 |
+| avyra-today | stress-chat-200-device-shape | 200 | 236 → 491 | 513 | 44 | 1.0 | 408 | 19 | 0 | 1.0 → 2.0 | 0 |
+| avyra-today | stress-tools-50-device-shape | 13 | 825 → 876 | 957 | 686 | 6.0 | 39 | 1 | 0 | 2.8 → 3.2 | 0 |
+| avyra-today | stress-tools-50 | 13 | 869 → 923 | 997 | 661 | 6.0 | 52 | 1 | 0 | 4.7 → 6.0 | 0 |
+| avyra-today | stress-tools-200 | 13 | 862 → 923 | 997 | 662 | 6.0 | 52 | 1 | 0 | 14.4 → 18.7 | 0 |
+| avyra-today | stress-verbose-tools-50 | 13 | 1179 → 1280 | 1418 | 1025 | 6.0 | 52 | 1 | 0 | 34.2 → 35.3 | 0 |
+| avyra-today | stress-verbose-tools-200 | 13 | 1174 → 1280 | 1418 | 1023 | 6.0 | 52 | 1 | 0 | 114.8 → 169.4 | 0 |
+| avyra-today | stress-results-50kb | 6 | 899 → 899 | 1424 | 140 | 2.0 | 18 | 7 | 0 | 30.5 → 30.5 | 0 |
+| avyra-today | stress-results-500kb | 6 | 899 → 899 | 1423 | 140 | 2.0 | 18 | 7 | 0 | 190.8 → 190.8 | 0 |
 | avyra-today | stress-long-turn-8 | 6 | 158 → 158 | 342 | 44 | 1.0 | 28 | 0 | 0 | 1.6 → 1.6 | 0 |
-| avyra+fixes | stress-chat-200 | 200 | 219 → 487 | 552 | 44 | 1.0 | 416 | 19 | 0 | 1.0 → 1.9 | 0 |
-| avyra+fixes | stress-chat-200-device-shape | 200 | 219 → 490 | 551 | 44 | 1.0 | 408 | 19 | 0 | 1.1 → 1.6 | 0 |
-| avyra+fixes | stress-tools-50-device-shape | 13 | 825 → 805 | 991 | 601 | 5.3 | 39 | 1 | 0 | 2.8 → 2.6 | 0 |
-| avyra+fixes | stress-tools-50 | 13 | 869 → 847 | 1010 | 610 | 5.3 | 52 | 1 | 0 | 4.8 → 9.9 | 0 |
-| avyra+fixes | stress-tools-200 | 13 | 862 → 964 | 1027 | 628 | 5.5 | 52 | 1 | 0 | 14.6 → 19.3 | 0 |
-| avyra+fixes | stress-verbose-tools-50 | 13 | 1179 → 1378 | 1416 | 1092 | 6.0 | 52 | 1 | 0 | 35.0 → 32.9 | 0 |
-| avyra+fixes | stress-verbose-tools-200 | 13 | 1174 → 1341 | 1410 | 1066 | 6.0 | 52 | 1 | 0 | 113.6 → 112.0 | 0 |
-| avyra+fixes | stress-results-50kb | 6 | 809 → 809 | 867 | 140 | 2.0 | 18 | 7 | 0 | 20.5 → 20.5 | 0 |
-| avyra+fixes | stress-results-500kb | 6 | 808 → 808 | 867 | 140 | 2.0 | 18 | 7 | 0 | 193.1 → 193.1 | 0 |
-| avyra+fixes | stress-long-turn-8 | 6 | 155 → 155 | 342 | 44 | 1.0 | 28 | 0 | 0 | 1.5 → 1.5 | 0 |
+| avyra+fixes | stress-chat-200 | 200 | 219 → 487 | 552 | 44 | 1.0 | 416 | 19 | 0 | 1.1 → 1.6 | 0 |
+| avyra+fixes | stress-chat-200-device-shape | 200 | 219 → 490 | 551 | 44 | 1.0 | 408 | 19 | 0 | 1.0 → 2.0 | 0 |
+| avyra+fixes | stress-tools-50-device-shape | 13 | 825 → 886 | 976 | 686 | 6.0 | 39 | 1 | 0 | 3.6 → 4.4 | 0 |
+| avyra+fixes | stress-tools-50 | 13 | 869 → 950 | 997 | 666 | 6.0 | 52 | 1 | 0 | 6.4 → 7.4 | 0 |
+| avyra+fixes | stress-tools-200 | 13 | 862 → 950 | 997 | 666 | 6.0 | 52 | 1 | 0 | 23.0 → 18.6 | 0 |
+| avyra+fixes | stress-verbose-tools-50 | 13 | 1179 → 1307 | 1451 | 1017 | 6.0 | 52 | 1 | 0 | 47.2 → 41.8 | 0 |
+| avyra+fixes | stress-verbose-tools-200 | 13 | 1174 → 1307 | 1451 | 1015 | 6.0 | 52 | 1 | 0 | 155.3 → 153.1 | 0 |
+| avyra+fixes | stress-results-50kb | 6 | 809 → 809 | 867 | 140 | 2.0 | 18 | 7 | 0 | 22.3 → 22.3 | 0 |
+| avyra+fixes | stress-results-500kb | 6 | 808 → 808 | 867 | 140 | 2.0 | 18 | 7 | 0 | 194.5 → 194.5 | 0 |
+| avyra+fixes | stress-long-turn-8 | 6 | 155 → 155 | 342 | 44 | 1.0 | 28 | 0 | 0 | 1.7 → 1.7 | 0 |
 
 ### Tokens per request by tenth of the chat
 
 - control / stress-chat-200: 349 1035 1733 2427 3124 3821 4524 5222 5918 6620
 - control / stress-chat-200-device-shape: 346 1029 1725 2414 3108 3802 4502 5198 5889 6588
 - avyra-today / stress-chat-200: 238 443 487 488 495 495 496 493 495 495
-- avyra-today / stress-chat-200-device-shape: 236 441 487 486 493 494 494 493 493 493
+- avyra-today / stress-chat-200-device-shape: 236 441 487 486 493 494 494 492 491 491
 - avyra+fixes / stress-chat-200: 219 432 486 490 483 490 486 486 492 487
 - avyra+fixes / stress-chat-200-device-shape: 219 435 486 482 487 482 491 484 484 490

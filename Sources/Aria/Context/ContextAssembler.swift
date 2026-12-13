@@ -71,6 +71,9 @@ public struct DefaultContextAssembler: ContextAssembler {
     ///     `load_skill` that fetches instructions on demand is
     ///     self-defeating to rank away, because the query that needs it
     ///     rarely resembles its description.
+    ///   - workingSetTurns: How many turns a tool the model called stays
+    ///     offered while ranking runs (T1). `0` ranks on the latest
+    ///     message alone, as before.
     ///   - onAllocation: Called with the breakdown after each assembly.
     ///
     ///     Without this the accounting is computed and discarded, which
@@ -94,6 +97,7 @@ public struct DefaultContextAssembler: ContextAssembler {
         tokenCounter: any TokenCounter = HeuristicTokenCounter(),
         pinnedToolNames: Set<String> = [],
         unrankedFillLimit: Int? = nil,
+        workingSetTurns: Int = 3,
         memoryMessagePrefix: String? = nil,
         onAllocation: (@Sendable (ContextAllocation) -> Void)? = nil,
         onAssembled: (@Sendable (AssembledContext) -> Void)? = nil
@@ -102,6 +106,7 @@ public struct DefaultContextAssembler: ContextAssembler {
         self.tokenCounter = tokenCounter
         self.pinnedToolNames = pinnedToolNames
         self.unrankedFillLimit = unrankedFillLimit
+        self.workingSetTurns = max(0, workingSetTurns)
         self.memoryMessagePrefix = memoryMessagePrefix
         self.onAllocation = onAllocation
         self.onAssembled = onAssembled
@@ -177,6 +182,61 @@ public struct DefaultContextAssembler: ContextAssembler {
         return assembled
     }
 
+    // MARK: Internal
+
+    /// The tools that share the most of a working-set tool's name, for
+    /// each one, in registration order.
+    ///
+    /// Names are the only structure every tool surface has. MCP bridges
+    /// prefix the server (`niora__log_weight`), aggregators add the app
+    /// (`hub__gmail_search_messages`), and a server's own tools share a
+    /// stem (`simplemcp__get_weather`, `simplemcp__get_forecast`). Names
+    /// are compared by `_`-separated segments; a family needs at least
+    /// two shared segments, so a lone `get_` doesn't make one.
+    static func family(of working: [String], among names: [String]) -> [String] {
+        let segments = { (name: String) in name.split(separator: "_", omittingEmptySubsequences: false) }
+        var members: [String] = []
+        for name in working {
+            let own = segments(name)
+            let shared = names.map { other -> Int in
+                guard other != name else {
+                    return 0
+                }
+                return zip(own, segments(other)).prefix { $0 == $1 }.count
+            }
+            guard let best = shared.max(), best >= 2 else {
+                continue
+            }
+            for (index, other) in names.enumerated() where shared[index] == best && !members.contains(other) {
+                members.append(other)
+            }
+        }
+        return members.filter { !working.contains($0) }
+    }
+
+    /// Tools called in the `turns` user turns before the latest one,
+    /// most recent first, each once.
+    static func workingSet(in messages: [Message], turns: Int) -> [String] {
+        guard turns > 0, let latest = messages.lastIndex(where: { $0.role == .user }) else {
+            return []
+        }
+        var names: [String] = []
+        var seen = 0
+        for message in messages[..<latest].reversed() {
+            if message.role == .user {
+                seen += 1
+                if seen >= turns {
+                    break
+                }
+                continue
+            }
+            for call in message.toolCalls.reversed() where !names.contains(call.name) {
+                names.append(call.name)
+            }
+        }
+        return names
+    }
+
     // MARK: Private
 
     /// Outcome of trimming history to fit.
@@ -185,6 +245,13 @@ public struct DefaultContextAssembler: ContextAssembler {
         let dropped: Int
         let tokens: Int
     }
+
+    /// Most working-set tools kept, so a busy task can't crowd out
+    /// what this turn asks for.
+    private static let workingSetLimit = 3
+
+    /// This turn's own matches placed ahead of the working set.
+    private static let currentLead = 2
 
     private let selector: any ToolSelector
     private let tokenCounter: any TokenCounter
@@ -208,6 +275,11 @@ public struct DefaultContextAssembler: ContextAssembler {
     /// A model with no tools says it cannot help. A model with six
     /// irrelevant ones uses one.
     private let unrankedFillLimit: Int?
+
+    /// How many turns back a called tool stays in the working set (see
+    /// `rankWithWorkingSet`). `0` ranks on the latest message alone.
+    private let workingSetTurns: Int
+
     /// Identifies the recalled-memory block so its cost is reported as
     /// memory rather than history.
     ///
@@ -277,6 +349,14 @@ public struct DefaultContextAssembler: ContextAssembler {
         return selected.filter { original[$0.name] != $0.definition }.map(\.name)
     }
 
+    /// The user message before the latest one.
+    private static func previousUserText(in messages: [Message]) -> String {
+        guard let latest = messages.lastIndex(where: { $0.role == .user }) else {
+            return ""
+        }
+        return messages[..<latest].last { $0.role == .user }?.textContent ?? ""
+    }
+
     /// Latest user text, used as the ranking query.
     private static func latestUserText(in messages: [Message]) -> String {
         messages.last { $0.role == .user }?.textContent ?? ""
@@ -342,6 +422,91 @@ public struct DefaultContextAssembler: ContextAssembler {
         return messages
             .filter { $0.role == .system && $0.textContent.hasPrefix(prefix) }
             .reduce(0) { $0 + self.tokenCounter.count(message: $1) }
+    }
+
+    /// Candidates ranked for this turn, with the task's working set
+    /// kept (T1, T5).
+    ///
+    /// Ranking on the latest message alone treats every turn as a new
+    /// task. "And tomorrow?" names no tool, so after "What's the weather
+    /// in Tokyo?" it was offered nothing, and the model could only
+    /// guess or refuse. Across a 200-tool server, 6 of 24 follow-ups
+    /// lost the tool their task was using, and consecutive turns of one
+    /// task shared 2% of their offered tools.
+    ///
+    /// The working set is the tools the model called in the last
+    /// `workingSetTurns` turns before this one, most recent first, at
+    /// most `Self.workingSetLimit`. The selection is built in this
+    /// order, up to `room`:
+    ///
+    /// A turn is a follow-up when this turn's matches include a tool
+    /// of the task (the working set or its family), or when nothing
+    /// matched at all. Anything else may start a new task: it gets the
+    /// plain ranking, less the room the working set takes after it,
+    /// and the working set's family only if room is left after that.
+    /// A follow-up's selection is, in order:
+    ///
+    /// 1. This turn's two best matches.
+    /// 2. The working set.
+    /// 3. The working set's family (tools named like them, see
+    ///    `family(of:among:)`), ranked on this message and the previous
+    ///    one. That is how "And tomorrow?" reaches
+    ///    `simplemcp__get_forecast`, which the task never called, and
+    ///    how "Archive that one" in a Gmail task reaches Gmail's archive
+    ///    tool rather than every app's.
+    /// 4. The rest of this turn's matches, then the rest of the family.
+    ///
+    /// The working set decays: a tool not called for `workingSetTurns`
+    /// turns leaves it. That is the difference from the thread-wide
+    /// pinning this assembler used to do, where one hydration lookup
+    /// held a slot, ahead of better matches, for the rest of the chat.
+    private func rankWithWorkingSet(
+        _ candidates: [AnyTool],
+        messages: [Message],
+        room: Int
+    ) async -> [AnyTool] {
+        let byName = Dictionary(candidates.map { ($0.name, $0) }, uniquingKeysWith: { first, _ in first })
+        let definitions = candidates.map(\.definition)
+        let query = Self.latestUserText(in: messages)
+        let current = await self.selector.select(from: definitions, query: query, limit: room).map(\.name)
+        let working = Self.workingSet(in: messages, turns: self.workingSetTurns)
+            .filter { byName[$0] != nil }
+            .prefix(Self.workingSetLimit)
+        guard !working.isEmpty else {
+            return current.compactMap { byName[$0] }
+        }
+
+        var names: [String] = []
+        func add(_ name: String) {
+            if names.count < room, !names.contains(name) {
+                names.append(name)
+            }
+        }
+        let family = Self.family(of: Array(working), among: candidates.map(\.name))
+        // A message whose matches have nothing to do with the task
+        // starts a new one: it gets the plain ranking, and the working
+        // set only what room is left.
+        let task = Set(working).union(family)
+        guard current.isEmpty || current.contains(where: task.contains) else {
+            current.prefix(max(0, room - working.count)).forEach(add)
+            working.forEach(add)
+            current.forEach(add)
+            family.forEach(add)
+            return names.compactMap { byName[$0] }
+        }
+        current.prefix(Self.currentLead).forEach(add)
+        working.forEach(add)
+        // The working set's siblings, ranked on this message and the
+        // one before it, since a follow-up often names only the verb.
+        if names.count < room, !family.isEmpty {
+            let context = query + " " + Self.previousUserText(in: messages)
+            let siblings = definitions.filter { family.contains($0.name) }
+            await self.selector.select(from: siblings, query: context, limit: room).map(\.name).forEach(add)
+            current.forEach(add)
+            family.forEach(add)
+        }
+        current.forEach(add)
+        return names.compactMap { byName[$0] }
     }
 
     /// Selection, then fitted to the tool share.
@@ -436,13 +601,8 @@ public struct DefaultContextAssembler: ContextAssembler {
             return requiredTools
         }
 
-        let ranked = await self.selector.select(
-            from: candidates.map(\.definition),
-            query: Self.latestUserText(in: state.messages),
-            limit: room
-        )
-        let byName = Dictionary(candidates.map { ($0.name, $0) }, uniquingKeysWith: { first, _ in first })
-        var selected = requiredTools + ranked.compactMap { byName[$0.name] }
+        let ranked = await self.rankWithWorkingSet(candidates, messages: state.messages, room: room)
+        var selected = requiredTools + ranked
 
         // Fill only when ranking had nothing to say.
         //

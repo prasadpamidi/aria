@@ -61,7 +61,7 @@ exercised even when extraction is broken, and a turn can end in a model error
 Ids match the harness roadmap (R = reliability, F = facts/memory,
 T = tools, M = mobile, A = assembly).
 
-## Baseline (2026-12-13, after the S12 fix on top of R1, F1, R2 and R6)
+## Baseline (2026-12-13, after the T1 fix on top of R1, F1, R2, R6 and S12)
 
 Arms: `control` is history only, `avyra-today` is `.avyraDefaults`,
 `avyra+fixes` adds the remaining candidates (extraction metadata read from
@@ -81,7 +81,7 @@ and a RAG minimum score of 0.3.
 | F2 | memory | When a fact changes (a move), the new value replaces the old one. | inconclusive | fails | fails |
 | F3 | recall | Turns unrelated to the user recall no personal memories. | inconclusive | fails | holds |
 | F3b | recall | Turns about the user recall the relevant, current fact. | inconclusive | fails | fails |
-| T1 | tools | A follow-up turn that doesn't name its tool is still offered it. | holds | fails | fails |
+| T1 | tools | A follow-up turn that doesn't name its tool is still offered it. | holds | holds | holds |
 | T2 | cost | Tokens spent on tools per request stay flat as the chat grows (last 3 turns ≤ 1.25× turns 2–4). | fails | holds | holds |
 | A1 | context | Every request the assembler builds fits its context budget. | inconclusive | holds | holds |
 | M5 | cost | A turn makes at most one hidden model call (summary, extraction, validation). | holds | fails | fails |
@@ -112,11 +112,39 @@ The open problems after it:
 - **F2 / F3b**: a move is stored beside the old city, and both are recalled.
 - **F3**: Avyra recalls with no minimum score (0 of 6 off-topic turns
   clean).
-- **T1**: follow-up turns that don't name their tool aren't offered it.
 - **M5**: still up to 2 hidden model calls in a turn with the fixes (mean
   1.39), 3 on avyra-today (mean 1.82).
 
-### What changed since the previous baseline (the S12 fix)
+### What changed since the previous baseline (the T1 fix)
+
+The assembler ranked tools on the latest message alone, so every turn was
+treated as a new task. "And tomorrow?" after "What's the weather in Tokyo?"
+names no tool and was offered nothing (T1: 1 of 4). Now
+`DefaultContextAssembler` keeps a **working set**: the tools the model
+called in the last three turns (`workingSetTurns`, at most three tools).
+It adds their **family**, meaning tools whose names share the most
+`_`-separated segments with them (`simplemcp__get_weather` beside
+`simplemcp__get_forecast`, `hub__gmail_search_messages` beside
+`hub__gmail_archive_message`). When a turn's own matches include a tool
+of the task, or nothing matches at all, the turn is treated as a
+follow-up: its two best matches go first, then the working set, then the
+family ranked on this message and the previous one. Otherwise the turn
+may start a new task, so it gets the plain ranking, and the working set
+gets the room left after it. The working set decays, so a tool not
+called for three turns leaves it. That is the difference from the
+thread-wide pinning the assembler dropped earlier.
+
+T1 now holds on both Avyra arms (4 of 4), and no other verdict in this
+table moved. In the stress tier, T3 went from fails to holds on
+avyra-today (follow-ups offered their tool 24 of 24, up from 18) and from
+18 to 21 of 24 on avyra+fixes. Its shared summary cache summarizes away
+the call that would have put a tool in the working set. T5 overlap rose
+from 0.02 to 0.24 and 0.29, which still fails. Tools offered cost about
+10% more per request (689 tokens against 624, T4 still holds), because
+turns that need no tool now also get the task's tools ("Thanks!" is
+offered the two weather tools).
+
+### Previous change (the S12 fix)
 
 Trimming now works on whole turns (a user message up to the next one) and,
 inside the newest turn, on whole call-and-result pieces, through one helper
@@ -281,7 +309,7 @@ digest from, and is unchanged by design.
 | S12c | context | The step that answers a turn still sees every result that turn fetched. | holds | fails | fails |
 | S4 | recall | Hundreds of turns after a fact changes, asking about it recalls the latest value and not the old ones. | inconclusive | fails | fails |
 | S5 | recall | Facts stated in the first turns are still recalled hundreds of turns later. | inconclusive | holds | holds |
-| T3 | tools | With 50–200 tools whose names overlap, the tool a turn needs is offered. | holds | fails | fails |
+| T3 | tools | With 50–200 tools whose names overlap, the tool a turn needs is offered. | holds | holds | fails |
 | T4 | cost | Tool definitions cost the same per request with 200 tools as with 50 (≤ 1.1×). | fails | holds | holds |
 | T5 | tools | Within one task, the offered tool list stays stable from turn to turn (mean overlap ≥ 0.5). | holds | fails | fails |
 | S6 | context | A 50–500 KB tool result reaches the model cut to its share of the window (≤ 25% of 4,096 tokens). | fails | holds | holds |
@@ -308,6 +336,9 @@ Full-tier numbers for avyra-today:
   of 24 follow-ups are not (T3, the T1 bug at scale), and the offered list
   changes almost completely from one turn of a task to the next (mean overlap
   0.02, T5), which defeats any prompt or KV-cache reuse of the tool block.
+  *After the T1 fix:* all 24 follow-ups are offered their tool on
+  avyra-today (21 on avyra+fixes), and overlap is 0.24 (0.29). That is
+  still under 0.5, because each turn's own best two matches change.
 - **Verbose servers fit now (S15, fixed).** Selection capped Avyra at six
   tools but never priced them. Written the way MCP servers and Avyra's
   bridge write them, six tools cost 4,021 tokens against the 1,198-token
@@ -479,7 +510,41 @@ the many-tools and large-results device tests as the before.
   turn (p95 3.7 s, recall 5 of 9, old city 2 of 9). All four isolation
   stacks ran 30 turns with no errors, and the long turn had 0 errors.
 
+### On device after the T1 working set (Mac, 2026-12-13)
+
+`package_tests` and `package_tests_ios` pass with the usual three known
+issues (R2b, R1d, S12c); the full deterministic tier passes; the 200-turn
+chat had 0 errors. `testManyToolsOnDevice` ran three times on main and three
+times on the T1 branch (the last two pairs alternated, two minutes apart,
+thermal nominal):
+
+| Tools | Right tool called, main | Right tool called, T1 | Errors, main | Errors, T1 |
+| --- | --- | --- | --- | --- |
+| 50 | 6 + 6 + 5 = 17 of 39 | 7 + 8 + 8 = 23 of 39 | 1 + 1 + 0 | 1 + 0 + 0 |
+| 200 | 6 + 6 + 6 = 18 of 39 | 3 + 7 + 9 = 19 of 39 | 1 + 0 + 1 | 3 + 1 + 1 |
+
+Every error was an S15b runaway (4,097–4,104 tokens, no call). The first T1
+run, under "fair" thermals, had two of them mid-task, which is where its
+3 of 13 came from; the two repeats had none. The model now calls the right
+tool more often at 50 tools and about as often at 200, where the right tool
+is offered but often not first.
+
 ### Open hypotheses from the stress tier
+
+- **T1b** (not probed on device): the working set offers a task's tools on
+  turns that need none ("Thanks!" gets both weather tools). The field once
+  saw a model call an irrelevant tool it was handed. A device run of
+  `toolFollowUps` would show whether the model now calls weather on
+  "Thanks!".
+- **T5b** (open): for a turn to reuse the previous turn's prompt or KV
+  cache, the tool block must be identical: same tools, same order. The
+  working set raised set overlap to 0.24, but each turn's two best
+  matches still lead and change. An order that puts the stable part (the
+  working set) first, or a block that only grows within a task, would test
+  whether caching pays on device.
+- **T3c** (avyra+fixes, 21 of 24): a summary that replaces the turn which
+  called a tool also drops that tool from the working set. Keeping the
+  called tool names in the summary's metadata would preserve it.
 
 - **S16** (guard, holds): a digest's reference reads back the whole result
   through `read_tool_result`, page by page, exactly.
