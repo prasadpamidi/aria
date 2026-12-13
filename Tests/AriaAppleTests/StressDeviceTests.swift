@@ -172,9 +172,15 @@
                     configuration.pinnedToolNames.insert(ReadToolResultTool.name)
                 }
             }
-            let factories: [FoundationModelsToolFactory] = scriptTools.map { tool in
-                { yield in StressPassthroughTool(tool: tool, yieldEvent: yield) }
-            } + (withReader ? [reader.factory] : [])
+            var factories: [FoundationModelsToolFactory] = scriptTools.map { tool in
+                let factory: FoundationModelsToolFactory = { @Sendable yield in
+                    StressPassthroughTool(tool: tool, yieldEvent: yield)
+                }
+                return factory
+            }
+            if withReader {
+                factories.append(reader.factory)
+            }
             var turns: [DeviceTurn] = []
             for turn in script.turns {
                 let recorder = RequestRecorder()
