@@ -54,7 +54,24 @@ and Aria adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   is set) and `FoundationModelsProvider(toolResultPolicy:)` (derived from the
   model's window) apply it. Stress guards S8, S9 and S16.
 
+- **Tool cards (`ToolCard`).** A compact form of a tool definition: the
+  name, one sentence, one `Arguments:` line, and a schema without prose.
+  `ContextAllocation.compactedToolNames` lists the tools sent this way.
+  Stress probe S15 (a verbose, MCP-style server), and a device probe
+  (`testToolCostOnDevice`) that measures tool cost with FoundationModels'
+  own tokenizer. `harness_stress` takes `test:` and `deterministic:false`.
+
 ### Fixed
+
+- **Tools now fit their share of the window (S15).** `DefaultContextAssembler`
+  capped how many tools it sent but not what they cost. Six verbose MCP tools
+  took 4,021 tokens against a 1,198-token share. It now sends cards for the
+  lowest-ranked tools first, then drops the lowest-ranked ones, but never a
+  pinned tool or one already called this turn. `FoundationModelsProvider`
+  gives its session the card's description.
+- `FoundationModelsProvider` now honours `GenerationOptions.maxTokens` and
+  caps each reply at 768 tokens by default, the output the budget holds back.
+  Before, it ignored the option and a long reply could fill the window.
 
 - Large tool results no longer vanish or overflow (stress S9, S8, S13).
   The window used to drop a 50–500 KB result whole, history saved it whole,
