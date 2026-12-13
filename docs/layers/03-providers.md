@@ -275,3 +275,97 @@ limit), more than `maxToolCalls` calls (8; the tool refuses with
 `FoundationModelsProvider` applies it to every request (`runawayGuard:`,
 `.off` to disable) and marks every session tool's start and finish;
 `RunawayGuardedProvider` wraps providers whose tool calls arrive as events.
+
+### Foundation Models multimodal prompts
+
+With the iOS 27 SDK and an iOS 27-family runtime,
+`FoundationModelsProvider` carries image parts from the final Aria `Message`
+into the native Foundation Models `Prompt`. The same conversion is used by
+plain streaming and `Agent.respond(_:as:)`, so guided generation does not lose
+the image while producing typed output.
+
+- `ImageContent.Source.data` accepts declared JPEG or PNG data, verifies the
+  encoded type, decodes it, and passes an Apple image attachment. Decoding also
+  removes encoded metadata from the prompt payload.
+- `ImageContent.Source.url` and `ImageContent.Source.identifier` must be
+  resolved to in-memory data by the application before calling the provider.
+- Invalid or unresolved sources fail as `AgentError.configurationInvalid`
+  before a model session is created.
+- Image prompts explicitly request the Foundation Models vision capability and
+  fail on older runtime versions instead of silently dropping the image.
+
+The existing text-only path remains available on iOS 26. Consumers injecting a
+custom `LanguageModel` must describe its real vision support in the supplied
+`ProviderCapabilities`. Aria rejects image input when that declaration is
+false, then validates the requested vision capability against the model before
+generation.
+
+### Foundation Models model injection
+
+On iOS 27 and related Apple platform releases, `FoundationModelsProvider` can
+accept any concrete Foundation Models `LanguageModel`. Both Apple's default
+system model and an injected model use the same transcript, tool, streaming,
+and structured-output paths.
+
+The two initializers deliberately have different ownership rules:
+
+- `FoundationModelsProvider()` checks `SystemLanguageModel.default.availability`.
+- `FoundationModelsProvider(model:capabilities:)` uses only the supplied model.
+  It does not check system-model availability or fall back to the system model.
+- Declared capabilities that the injected model cannot provide fail with
+  `AgentError.configurationInvalid` before generation starts.
+- Session-construction and model-execution errors continue through the existing
+  `AgentError.providerFailed(..., underlying:)` stream error path.
+
+Aria does not load custom model resources and does not choose a fallback. The
+consumer owns the runtime package, assets, device eligibility, and routing
+policy. In particular, the root `Aria` target does not depend on Core AI;
+`AriaApple` integrates through Foundation Models protocols only.
+
+#### Niora integration map
+
+Once Core AI can coexist with Niora's normal simulator builds, Niora can add a
+developer-only custom-local subtype beneath its existing `.useLocal` resolution.
+It should not add a new cloud or server resolution for an on-device model. The
+relevant seams in Niora are:
+
+- `iOS/Niora/Services/AI/Runtime/AgentWiring.swift:63` — construct the injected
+  provider for seeded agents.
+- `iOS/Niora/LLMs/Aria/AriaContext.swift:557` — construct it for capability-based
+  agents while preserving the existing tool and middleware setup.
+- `iOS/Niora/Services/AICapabilityRouter.swift:96` — select the developer-only
+  custom-local subtype without changing production routing.
+
+`FoundationModelsWorkflowProvider` remains a separate Niora adapter until its
+workflow surface is migrated to Aria's `LLMProvider`; this integration must not
+silently bypass that boundary.
+
+## What this layer does NOT include
+
+- Concrete provider implementations. Those live in `AriaApple`.
+- HTTP clients. `Aria` does not import `URLSession`. If a remote provider is needed, the user injects an `HTTPClient`.
+- The agent loop. Providers are providers; the loop is in Layer 5.
+- Memory. Embedders live here, but `VectorStore` and `MemoryStore` are Layer 4.
+
+## Testing
+
+The Provider layer is tested via `MockLLMProvider` (in `AriaTesting`):
+
+```swift
+public final class MockLLMProvider: LLMProvider, @unchecked Sendable {
+    public var scriptedResponses: [[ProviderEvent]]
+    public init(scripted: [[ProviderEvent]]) { ... }
+    public func stream(...) -> AsyncThrowingStream<ProviderEvent, Error> {
+        // emits the next scripted response
+    }
+}
+```
+
+Used in agent tests to drive deterministic agent behavior.
+
+## Future considerations
+
+- **Provider lifecycle.** Today providers are stateless `Sendable` values. If a provider needs initialization (loading weights), it can do so in `init` or expose a `prepare()` method. Avoid building a complex lifecycle protocol prematurely.
+- **Streaming embedders.** Long-input embedding could stream chunks. Defer until a real embedder needs it.
+- **Tool versioning.** `ToolDefinition` doesn't include a version. If tool definitions need to evolve while old agent runs are mid-flight, add `version: String?` to the definition.
+- **Multimodal output.** Today providers emit text and tool calls. Audio/image output would extend `ProviderEvent` with new cases.
