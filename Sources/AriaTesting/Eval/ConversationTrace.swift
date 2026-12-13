@@ -23,6 +23,12 @@ public struct StepMeasurement: Sendable {
     /// Text of the newest user message in the request, if any: whether
     /// the model can still see what it was asked.
     public let latestUserText: String?
+    /// Role of the first non-system message: a chat template expects a
+    /// user message there, and a reply or tool result with nothing
+    /// before it is a transcript some providers refuse.
+    public let firstConversationRole: Message.Role?
+    /// Tool results in the request whose call is not in it.
+    public let orphanedToolResults: Int
 
     public var totalTokens: Int {
         self.toolDefinitionTokens + self.toolResultTokens + self.systemTokens + self.conversationTokens

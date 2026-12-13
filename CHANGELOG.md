@@ -24,11 +24,13 @@ and Aria adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   stale fact is recalled beside the current one.
 - Harness eval stress tier: generated 200–1,000-turn chats with planted and
   changed facts, a simulated 50–200-tool MCP server with overlapping names,
-  and 50–500 KB tool results, measured by eleven new hypotheses (S1–S9b,
+  and 50–500 KB tool results, measured by fourteen new hypotheses (S1–S9b, S12,
   T3–T5) with token-per-turn curves and a scale profile. Quick tier runs in
   `harness_evals`; `fastlane harness_stress` runs the full tier and the same
   scenarios on the on-device model (Mac). Known issues S9/S9b: a large tool
-  result is dropped whole by the token window.
+  result is dropped whole by the token window. S12: summarization and the
+  window cut by message count, so requests can open mid-turn or carry a tool
+  result without its call.
 
 ### Fixed
 

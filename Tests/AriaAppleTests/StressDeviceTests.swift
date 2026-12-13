@@ -46,6 +46,34 @@
             try Self.publish([run])
         }
 
+        /// Which middleware makes FoundationModels refuse the prompt?
+        ///
+        /// The first Mac run failed every turn from turn 5 with "Unable
+        /// to tokenize prompt". Turn 5 is where summarization first
+        /// fires, and S12 shows its kept slice then opens with the
+        /// assistant's reply. The same 30-turn chat through one
+        /// middleware at a time says whether that is the cause.
+        func testTokenizeIsolationOnDevice() async throws {
+            let script = StressFixtures.longChat(turns: 30)
+            let base = ReferenceStackConfiguration.bare
+            let configurations: [(String, ReferenceStackConfiguration)] = [
+                ("history only", base),
+                ("+ window 16 / 4000", base.with {
+                    $0.windowMaxTurns = 16
+                    $0.windowMaxTokens = 4000
+                }),
+                ("+ summarization 8 / 4", base.with {
+                    $0.summarization = ReferenceStackConfiguration.Summarization(triggerAfterTurns: 8, keepRecentTurns: 4)
+                }),
+                ("avyra defaults", .avyraDefaults),
+            ]
+            var runs: [DeviceRun] = []
+            for (label, configuration) in configurations {
+                await runs.append(Self.run(script, label: label, configuration: configuration))
+            }
+            try Self.publish(runs)
+        }
+
         func testManyToolsOnDevice() async throws {
             var runs: [DeviceRun] = []
             for count in [50, 200] {
@@ -54,18 +82,39 @@
             try Self.publish(runs)
         }
 
+        /// Each size twice: with the result handed to the model raw, as
+        /// Avyra's MCP bridge does today, and cut to Aria's per-result
+        /// share of the window first.
+        ///
+        /// FoundationModels runs the tool inside its own session, so the
+        /// result never passes Aria's assembler; the raw arm measures
+        /// what ships, the bounded arm what routing results through
+        /// Aria's bound would change.
         func testLargeResultsOnDevice() async throws {
             var runs: [DeviceRun] = []
             for kilobytes in [50, 500] {
-                await runs.append(Self.run(StressFixtures.largeResults(kilobytes: kilobytes, results: 4)))
+                let script = StressFixtures.largeResults(kilobytes: kilobytes, results: 4)
+                for results in [ToolResults.raw, .bounded] {
+                    await runs.append(Self.run(script, label: results.rawValue, results: results))
+                }
             }
             try Self.publish(runs)
         }
 
         // MARK: Private
 
+        /// How a tool's result reaches the model.
+        private enum ToolResults: String {
+            /// As Avyra's MCP bridge hands it over: whole.
+            case raw = "raw results"
+            /// Cut to `ContextBudget.toolResultTokenLimit`, with a marker.
+            case bounded = "bounded results"
+        }
+
         /// One turn as the device saw it.
         private struct DeviceTurn {
+            /// Roles of the request that failed, oldest first.
+            let failedRequestShape: String?
             let milliseconds: Double
             let firstTokenMilliseconds: Double?
             let error: String?
@@ -76,6 +125,7 @@
         }
 
         private struct DeviceRun {
+            let label: String
             let script: ConversationScript
             let turns: [DeviceTurn]
             let peakResidentBytes: Int?
@@ -88,7 +138,12 @@
         fails or returns nothing, say so plainly rather than filling the gap.
         """
 
-        private static func run(_ script: ConversationScript) async -> DeviceRun {
+        private static func run(
+            _ script: ConversationScript,
+            label: String = "avyra defaults",
+            configuration base: ReferenceStackConfiguration = .avyraDefaults,
+            results: ToolResults = .raw
+        ) async -> DeviceRun {
             let history = InMemoryChatHistory()
             let embedder = BagOfWordsEmbedder()
             let memory = DefaultMemoryStore(
@@ -97,16 +152,25 @@
             )
             let probe = ConversationProbe()
             let tools = script.tools.map(\.anyTool)
-            let configuration = ReferenceStackConfiguration.avyraDefaults.with {
-                $0.systemPrompt = Self.systemPrompt
-            }
+            let configuration = base.with { $0.systemPrompt = Self.systemPrompt }
+            let limit = Self.budget.toolResultTokenLimit
             var turns: [DeviceTurn] = []
             for turn in script.turns {
-                let provider = FoundationModelsProvider(
-                    defaultInstructions: Self.systemPrompt,
-                    typedTools: tools.map { tool in
-                        { yield in StressPassthroughTool(tool: tool, yieldEvent: yield) }
-                    }
+                let recorder = RequestRecorder()
+                let provider = RecordingProvider(
+                    inner: FoundationModelsProvider(
+                        defaultInstructions: Self.systemPrompt,
+                        typedTools: tools.map { tool in
+                            { yield in
+                                StressPassthroughTool(
+                                    tool: tool,
+                                    resultTokenLimit: results == .bounded ? limit : nil,
+                                    yieldEvent: yield
+                                )
+                            }
+                        }
+                    ),
+                    recorder: recorder
                 )
                 let agent = ReferenceStack.agent(
                     configuration,
@@ -117,13 +181,24 @@
                     memory: memory,
                     probe: probe
                 )
-                await turns.append(Self.send(turn, to: agent))
+                await turns.append(Self.send(turn, to: agent, recorder: recorder))
                 _ = probe.drain()
             }
-            return DeviceRun(script: script, turns: turns, peakResidentBytes: ProcessFootprint.peakResidentBytes)
+            return DeviceRun(
+                label: label,
+                script: script,
+                turns: turns,
+                peakResidentBytes: ProcessFootprint.peakResidentBytes
+            )
         }
 
-        private static func send(_ turn: ConversationTurn, to agent: Agent) async -> DeviceTurn {
+        private static let budget = ContextBudget(total: 4096, reservedForOutput: 768)
+
+        private static func send(
+            _ turn: ConversationTurn,
+            to agent: Agent,
+            recorder: RequestRecorder
+        ) async -> DeviceTurn {
             let clock = ContinuousClock()
             let started = clock.now
             var firstToken: Duration?
@@ -139,15 +214,16 @@
                     case let .toolCallRequested(call):
                         called.append(call.name)
                     case let .error(error):
-                        failure = String(describing: error)
+                        failure = String(reflecting: error)
                     default:
                         break
                     }
                 }
             } catch {
-                failure = failure ?? String(describing: error)
+                failure = failure ?? String(reflecting: error)
             }
             return DeviceTurn(
+                failedRequestShape: failure == nil ? nil : recorder.lastShape,
                 milliseconds: Self.milliseconds(clock.now - started),
                 firstTokenMilliseconds: firstToken.map(Self.milliseconds),
                 error: failure,
@@ -159,18 +235,36 @@
         }
 
         private static func publish(_ runs: [DeviceRun]) throws {
-            var lines = ["## Stress tier on device (FoundationModels, Avyra defaults)", ""]
+            var lines = ["## Stress tier on device (FoundationModels)", ""]
             lines.append(
-                "| Script | Turns | Errors | ms/turn, 1st → last tenth | p95 ms | First token p50 ms "
+                "| Script | Stack | Turns | Errors | First error turn | ms/turn, 1st → last tenth | p95 ms | First token p50 ms "
                     + "| Recall in answers | Old value in answers | Right tool called | Thermal seen | Peak MB |"
             )
-            lines.append("| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |")
+            lines.append("| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |")
             for run in runs {
                 lines.append(Self.row(run))
             }
+            // Every distinct error in full, with the first turn it hit
+            // and the shape of the request that failed, so a cause can
+            // be read off the report rather than guessed.
             for run in runs {
-                for (index, turn) in run.turns.enumerated() where turn.error != nil {
-                    lines.append("- \(run.script.name) turn \(index + 1): \(turn.error?.prefix(120) ?? "")")
+                var seen: [String: Int] = [:]
+                for (index, turn) in run.turns.enumerated() {
+                    guard let error = turn.error else {
+                        continue
+                    }
+                    seen[error, default: 0] += 1
+                    guard seen[error] == 1 else {
+                        continue
+                    }
+                    lines.append("")
+                    lines.append("**\(run.script.name) · \(run.label), first at turn \(index + 1)**")
+                    lines.append("")
+                    lines.append("- error: `\(error)`")
+                    lines.append("- request: \(turn.failedRequestShape ?? "not recorded")")
+                }
+                for (error, count) in seen.sorted(by: { $0.value > $1.value }) {
+                    lines.append("- \(run.script.name) · \(run.label): \(count)× \(error.prefix(80))…")
                 }
             }
             let markdown = lines.joined(separator: "\n")
@@ -202,7 +296,9 @@
             let rightTool = toolTurns.filter { turn in turn.expect.toolsOffered.allSatisfy(turn.toolsCalled.contains) }
             let thermal = Set(turns.map(\.thermal)).sorted().joined(separator: ", ")
             let peak = run.peakResidentBytes.map { String($0 / 1_048_576) } ?? "-"
-            return "| \(run.script.name) | \(turns.count) | \(turns.filter { $0.error != nil }.count) "
+            let firstError = turns.firstIndex { $0.error != nil }.map { String($0 + 1) } ?? "-"
+            return "| \(run.script.name) | \(run.label) | \(turns.count) | \(turns.filter { $0.error != nil }.count) "
+                + "| \(firstError) "
                 + String(format: "| %.0f → %.0f | %.0f | %.0f ", tenths.first ?? 0, tenths.last ?? 0, p95, firstP50)
                 + "| \(recalled.count) of \(probes.count) | \(stale.count) of \(probes.count) "
                 + "| \(rightTool.count) of \(toolTurns.count) | \(thermal) | \(peak) |"
@@ -250,6 +346,9 @@
         typealias Output = String
 
         let tool: AnyTool
+        /// Cut the result to this many tokens before the model sees it;
+        /// `nil` hands it over whole.
+        let resultTokenLimit: Int?
         let yieldEvent: @Sendable (ProviderEvent) -> Void
 
         var name: String { self.tool.definition.name }
@@ -270,7 +369,92 @@
                   let text = String(data: data, encoding: .utf8) else {
                 return "{}"
             }
-            return text
+            return self.resultTokenLimit.map { Self.bound(text, to: $0) } ?? text
+        }
+
+        /// Longest prefix within `limit` tokens plus a marker, the way
+        /// `DefaultContextAssembler` bounds a result it can see.
+        private static func bound(_ text: String, to limit: Int) -> String {
+            let counter = HeuristicTokenCounter()
+            let marker = "\n\n… [truncated to fit the context window]"
+            let budget = limit - counter.count(text: marker)
+            guard counter.count(text: text) > limit, budget > 0 else {
+                return text
+            }
+            let characters = Array(text)
+            var low = 0
+            var high = characters.count
+            while low < high {
+                let middle = (low + high + 1) / 2
+                if counter.count(text: String(characters[0..<middle])) <= budget {
+                    low = middle
+                } else {
+                    high = middle - 1
+                }
+            }
+            return String(characters[0..<low]) + marker
+        }
+    }
+
+    // MARK: - RequestRecorder
+
+    /// The role sequence of the last request a provider was sent.
+    private final class RequestRecorder: @unchecked Sendable {
+        // MARK: Internal
+
+        var lastShape: String? {
+            self.lock.lock()
+            defer { self.lock.unlock() }
+            return self.shape
+        }
+
+        func record(_ messages: [Message]) {
+            let roles = messages.map { message -> String in
+                switch message.role {
+                case .system: "system"
+                case .user: "user"
+                case .assistant: message.toolCalls.isEmpty ? "assistant" : "assistant(call)"
+                case .tool: "tool"
+                }
+            }
+            let characters = messages.reduce(0) { $0 + $1.textContent.count }
+            self.lock.lock()
+            defer { self.lock.unlock() }
+            self.shape = roles.joined(separator: " → ") + " (\(messages.count) messages, \(characters) characters)"
+        }
+
+        // MARK: Private
+
+        private let lock = NSLock()
+        private var shape: String?
+    }
+
+    // MARK: - RecordingProvider
+
+    /// Forwards to a provider and records what each request held.
+    @available(iOS 26.0, macOS 26.0, *)
+    private struct RecordingProvider: LLMProvider {
+        let inner: FoundationModelsProvider
+        let recorder: RequestRecorder
+
+        var capabilities: ProviderCapabilities { self.inner.capabilities }
+
+        func stream(
+            messages: [Message],
+            tools: [ToolDefinition],
+            options: GenerationOptions
+        ) -> AsyncThrowingStream<ProviderEvent, any Error> {
+            self.recorder.record(messages)
+            return self.inner.stream(messages: messages, tools: tools, options: options)
+        }
+
+        func stream(
+            messages: [Message],
+            executableTools: [AnyTool],
+            options: GenerationOptions
+        ) -> AsyncThrowingStream<ProviderEvent, any Error> {
+            self.recorder.record(messages)
+            return self.inner.stream(messages: messages, executableTools: executableTools, options: options)
         }
     }
 

@@ -28,6 +28,7 @@ public enum StressHypotheses {
             Self.historyAtScale(chats),
             Self.tokensFlat(chats),
             Self.fitsWindow(chats + tools + results),
+            Self.requestsStartAtUserTurn(chats + tools + results),
             Self.latestValueRecalled(chats),
             Self.earlyFactsRecalled(chats),
             Self.rightToolOffered(tools),
@@ -123,6 +124,40 @@ public enum StressHypotheses {
     }
 
     // MARK: Any scenario
+
+    public static func requestsStartAtUserTurn(_ scripts: [ConversationScript]) -> Hypothesis {
+        Hypothesis(
+            id: "S12",
+            layer: .context,
+            claim: "Every request's conversation starts at a user message, and every tool result arrives with its call.",
+            scripts: scripts
+        ) { traces in
+            let steps = traces.flatMap(\.turns).flatMap(\.steps)
+            let midTurn = steps.filter { $0.firstConversationRole != nil && $0.firstConversationRole != .user }
+            let orphaned = steps.filter { $0.orphanedToolResults > 0 }
+            let evidence = traces.compactMap { trace -> String? in
+                for turn in trace.turns {
+                    if let step = turn.steps.first(where: {
+                        ($0.firstConversationRole != nil && $0.firstConversationRole != .user) || $0
+                            .orphanedToolResults > 0
+                    }) {
+                        let role = step.firstConversationRole.map { "\($0)" } ?? "none"
+                        return "\(trace.script.name): first at turn \(turn.index + 1), starts with \(role), "
+                            + "\(step.orphanedToolResults) orphaned results"
+                    }
+                }
+                return nil
+            }
+            return Assessment(
+                midTurn.isEmpty && orphaned.isEmpty ? .holds : .fails,
+                [
+                    Measurement("requests starting mid-turn", Double(midTurn.count), unit: "of \(steps.count)"),
+                    Measurement("requests with orphaned tool results", Double(orphaned.count)),
+                ],
+                evidence: Array(evidence.prefix(4))
+            )
+        }
+    }
 
     public static func fitsWindow(_ scripts: [ConversationScript]) -> Hypothesis {
         Hypothesis(

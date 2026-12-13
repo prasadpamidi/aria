@@ -54,6 +54,62 @@ struct StressKnownIssueTests {
         }
     }
 
+    // MARK: S12 — requests that start mid-turn
+
+    /// Suspected cause of "Unable to tokenize prompt" on every turn
+    /// from turn 5 of the on-device run: summarization keeps the last
+    /// four *messages*, so after four plain turns the kept slice opens
+    /// with the assistant's reply, and FoundationModels gets a
+    /// transcript whose first entry is a response with no prompt.
+    @Test("S12: a summarized request still starts at a user message")
+    func summarizedRequestStartsAtUser() async throws {
+        let history = InMemoryChatHistory()
+        var last: MockLLMProvider?
+        for index in 1...5 {
+            let provider = MockLLMProvider(scenes: [.text("Reply \(index)")])
+            let agent = Agent(config: AgentConfig(
+                provider: provider,
+                threadId: Self.thread,
+                middleware: [
+                    HistoryMiddleware(history: history),
+                    HistorySummarizationMiddleware(triggerAfterTurns: 8, keepRecentTurns: 4) { _ in "summary" },
+                ]
+            ))
+            for try await _ in agent.stream(.message(.user("Message \(index)"))) { }
+            last = provider
+        }
+        let request = try #require(last?.invocations.last?.messages)
+        withKnownIssue("S12: HistorySummarizationMiddleware keeps a slice that can open with a reply") {
+            #expect(request.first { $0.role != .system }?.role == .user)
+        }
+    }
+
+    @Test("S12: a windowed request never carries a tool result without its call")
+    func windowKeepsCallWithResult() async throws {
+        let provider = MockLLMProvider(scenes: [
+            .toolCall(id: "c1", name: Self.tool.definition.name, arguments: ["service": "checkout"]),
+            .text("Fetched."),
+        ])
+        try await Self.send(
+            "Fetch the checkout logs",
+            provider: provider,
+            history: InMemoryChatHistory(),
+            window: HistoryWindowMiddleware(maxTurns: 16, maxTokens: 4000)
+        )
+        let final = try #require(provider.invocations.last?.messages)
+        var calls: Set<String> = []
+        var orphaned = 0
+        for message in final {
+            calls.formUnion(message.toolCalls.map(\.id))
+            if message.role == .tool, !calls.contains(message.toolCallId ?? "") {
+                orphaned += 1
+            }
+        }
+        withKnownIssue("S12: HistoryWindowMiddleware trims message by message, so it can cut a call from its result") {
+            #expect(orphaned == 0)
+        }
+    }
+
     // MARK: Private
 
     private static let thread = "stress-known-issue"

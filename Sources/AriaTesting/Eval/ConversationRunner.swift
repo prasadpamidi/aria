@@ -142,6 +142,19 @@ public enum ConversationRunner {
         "t\(turn)c\(call)"
     }
 
+    /// Tool results whose call id no earlier assistant message carries.
+    static func orphanedToolResults(in messages: [Message]) -> Int {
+        var calls: Set<String> = []
+        var orphans = 0
+        for message in messages {
+            calls.formUnion(message.toolCalls.map(\.id))
+            if message.role == .tool, !calls.contains(message.toolCallId ?? "") {
+                orphans += 1
+            }
+        }
+        return orphans
+    }
+
     // MARK: Private
 
     private struct StreamOutcome {
@@ -249,7 +262,9 @@ public enum ConversationRunner {
             systemTokens: system,
             conversationTokens: conversation,
             messageCount: invocation.messages.count,
-            latestUserText: invocation.messages.last { $0.role == .user }?.textContent
+            latestUserText: invocation.messages.last { $0.role == .user }?.textContent,
+            firstConversationRole: invocation.messages.first { $0.role != .system }?.role,
+            orphanedToolResults: Self.orphanedToolResults(in: invocation.messages)
         )
     }
 
