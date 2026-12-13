@@ -170,8 +170,9 @@ public struct RunawayGuard: Sendable {
     /// How one attempt ended.
     private enum Ending {
         /// Committed and streamed through, or ended without progress
-        /// and released: either way the turn is over.
-        case finished
+        /// and released: either way the turn is over. The stream is
+        /// finished, with `error` if any, after the attempt is reported.
+        case finished(error: (any Error)?)
         /// Abandoned before progress; try the next attempt.
         case abandoned(silent: Bool)
     }
@@ -273,7 +274,8 @@ public struct RunawayGuard: Sendable {
                 continuation: continuation
             )
             switch ending {
-            case .finished:
+            case let .finished(error):
+                continuation.finish(throwing: error)
                 return
             case let .abandoned(silent):
                 if Task.isCancelled {
@@ -368,16 +370,14 @@ public struct RunawayGuard: Sendable {
             }
             let outcome = watch.hasProgressed ? committedBy() : .failed(String(describing: error))
             commit()
-            continuation.finish(throwing: error)
-            return (.finished, outcome)
+            return (.finished(error: error), outcome)
         }
         if watch.timedOut {
             return (.abandoned(silent: true), .abandonedSilent)
         }
         let outcome = committedBy()
         commit()
-        continuation.finish()
-        return (.finished, outcome)
+        return (.finished(error: nil), outcome)
     }
 
     /// Text someone can read, or a tool call: what kind, or `nil`.
