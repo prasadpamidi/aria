@@ -43,19 +43,50 @@ public enum HarnessHypotheses {
         id: "R1b",
         layer: .history,
         claim: "Injected context (recalled memories, summaries) is never saved as conversation.",
-        scripts: [ConversationFixtures.memoryLife, ConversationFixtures.longChat]
+        scripts: [ConversationFixtures.recallChat, ConversationFixtures.memoryLife, ConversationFixtures.longChat]
     ) { traces in
-        let injected = traces.flatMap { $0.finalHistory.persisted.filter { $0.hasPrefix("system:") } }
-        let anyInjection = traces.contains { trace in
-            trace.turns.contains { !$0.probe.recalled.isEmpty || ($0.probe.auxiliaryCalls["summarize"] ?? 0) > 0 }
+        // A saved system message is the obvious leak; the injected
+        // text turning up inside any saved message is the subtle one.
+        let markers = [ReferenceStack.memoryPrefix, HistorySummarizationMiddleware.summaryPrefix]
+        let injected = traces.flatMap { trace in
+            trace.finalHistory.persisted.filter { key in
+                key.hasPrefix("system:") || markers.contains { key.contains($0.prefix(24)) }
+            }
         }
-        guard anyInjection else {
+        let recalls = traces.reduce(0) { $0 + $1.turns.filter { !$0.probe.recalled.isEmpty }.count }
+        let summaries = traces
+            .reduce(0) { $0 + $1.turns.reduce(0) { $0 + ($1.probe.auxiliaryCalls["summarize"] ?? 0) } }
+        guard recalls + summaries > 0 else {
             return Assessment(.inconclusive, evidence: ["nothing was recalled or summarized, so nothing was injected"])
         }
         return Assessment(
             injected.isEmpty ? .holds : .fails,
-            [Measurement("system messages saved", Double(injected.count))],
+            [
+                Measurement("injected messages saved", Double(injected.count)),
+                Measurement("turns that recalled", Double(recalls)),
+                Measurement("summaries made", Double(summaries)),
+            ],
             evidence: injected.prefix(3).map { String($0.prefix(80)) }
+        )
+    }
+
+    public static let interruptedTurnSaved = Hypothesis(
+        id: "R1d",
+        layer: .history,
+        claim: "A turn that ends in an error still saves what the user said and every step that finished.",
+        scripts: [ConversationFixtures.interruptedChat]
+    ) { traces in
+        let missing = traces.flatMap(\.finalHistory.missing)
+        let foreign = traces.flatMap(\.finalHistory.foreign)
+        let intact = missing.isEmpty && foreign.isEmpty
+        return Assessment(
+            intact ? .holds : .fails,
+            [
+                Measurement("messages lost", Double(missing.count)),
+                Measurement("messages not said", Double(foreign.count)),
+            ],
+            evidence: missing.prefix(3).map { "lost \($0.prefix(70))" } + foreign.prefix(3)
+                .map { "extra \($0.prefix(70))" }
         )
     }
 
@@ -112,7 +143,7 @@ public enum HarnessHypotheses {
         return Assessment(
             hasNew && !hasOld ? .holds : .fails,
             [Measurement("stored facts", Double(memories.count))],
-            evidence: ["new value stored: \(hasNew)", "old value still stored: \(hasOld)"] + memories.prefix(4)
+            evidence: ["new value stored: \(hasNew)", "old value still stored: \(hasOld)"] + memories.sorted().prefix(4)
         )
     }
 
@@ -253,6 +284,7 @@ public enum HarnessHypotheses {
         [
             historySavedExactly,
             injectedContextNotSaved,
+            interruptedTurnSaved,
             unknownToolRecoverable,
             extractionRunsEachTurn,
             statedFactsProposed,

@@ -7,58 +7,6 @@ import Foundation
 // minimal: enough to show whether the idea moves the measurement, not
 // production implementations.
 
-// MARK: - RunScopedHistoryMiddleware
-
-/// Candidate for R1: save what this run added, found by identity
-/// rather than by position.
-///
-/// The shipped `HistoryMiddleware` saves `messages[loadedCount...]`,
-/// which breaks as soon as another middleware shortens or reorders the
-/// list. This version remembers the run's own input message and, when
-/// the run ends, saves everything from that message on, skipping
-/// system messages (injected context, summaries) that were never part
-/// of the conversation.
-public final class RunScopedHistoryMiddleware: AgentMiddleware, @unchecked Sendable {
-    // MARK: Lifecycle
-
-    public init(history: any ChatHistory) {
-        self.history = history
-    }
-
-    // MARK: Public
-
-    public func beforeRun(_ state: AgentState) async throws -> AgentState {
-        let loaded = try await self.history.messages(threadId: state.threadId)
-        self.locked { self.inputs[state.threadId] = state.messages }
-        var newState = state
-        newState.messages = loaded + state.messages
-        return newState
-    }
-
-    public func afterRun(_ state: AgentState, finalEvent _: AgentEvent) async throws -> AgentState {
-        let inputs = self.locked { self.inputs.removeValue(forKey: state.threadId) } ?? []
-        guard let first = inputs.first,
-              let start = state.messages.lastIndex(of: first) else {
-            return state
-        }
-        let produced = state.messages[start...].filter { $0.role != .system }
-        try await self.history.appendAll(Array(produced), threadId: state.threadId)
-        return state
-    }
-
-    // MARK: Private
-
-    private let history: any ChatHistory
-    private let lock = NSLock()
-    private var inputs: [String: [Message]] = [:]
-
-    private func locked<T>(_ body: () -> T) -> T {
-        self.lock.lock()
-        defer { self.lock.unlock() }
-        return body()
-    }
-}
-
 // MARK: - RunEndFactExtractionMiddleware
 
 /// Candidate for F1: extract from the run's user message once the run

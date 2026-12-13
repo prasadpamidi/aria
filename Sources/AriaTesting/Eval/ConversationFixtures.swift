@@ -131,6 +131,53 @@ public enum ConversationFixtures {
         )
     }()
 
+    /// Twelve turns with memories already stored, so every turn
+    /// recalls something and summarization and the window both fire.
+    ///
+    /// Recall here does not depend on extraction (F1): without seeds,
+    /// a stack whose extraction is broken never recalls anything, and
+    /// "nothing injected was saved" holds for the wrong reason.
+    public static let recallChat: ConversationScript = {
+        let questions = [
+            "Plan a vegetarian dinner for me",
+            "What's a good vegetarian lunch near Austin?",
+            "Suggest a weekend hike near Austin",
+            "Any vegetarian protein ideas?",
+            "What should I pack for a day trip from Austin?",
+            "Recommend a vegetarian cookbook",
+            "Where can I swim in Austin?",
+            "Plan a vegetarian breakfast",
+            "Good coffee shops in Austin?",
+            "A quick vegetarian snack?",
+            "What's on in Austin this weekend?",
+            "One more vegetarian dinner idea, please",
+        ]
+        return ConversationScript(
+            name: "recall-chat",
+            note: "Recall injects a block every turn while history is summarized and windowed.",
+            seedMemories: ["user is vegetarian", "user lives in austin"],
+            turns: questions.map { ConversationTurn($0) }
+        )
+    }()
+
+    /// The model errors on two turns: once before doing anything, once
+    /// after a tool call finished.
+    public static let interruptedChat = ConversationScript(
+        name: "interrupted-chat",
+        note: "What is saved when a turn ends in an error rather than a reply.",
+        tools: [Self.weather],
+        turns: [
+            ConversationTurn("Hi, can you help me plan a trip?"),
+            ConversationTurn("I want to visit Lisbon in May", modelFails: true),
+            ConversationTurn(
+                "What's the weather in Lisbon?",
+                calls: [ScriptedToolCall("simplemcp__get_weather", arguments: ["city": "Lisbon"])],
+                modelFails: true
+            ),
+            ConversationTurn("Let's try that again: Lisbon in May"),
+        ]
+    )
+
     /// The model names a tool that does not exist.
     public static let unknownTool = ConversationScript(
         name: "unknown-tool",

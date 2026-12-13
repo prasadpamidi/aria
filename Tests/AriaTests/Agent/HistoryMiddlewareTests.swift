@@ -95,3 +95,89 @@ final class HistoryMiddlewareTests: XCTestCase {
         XCTAssertEqual(stored[1].textContent, "Hello!")
     }
 }
+
+// MARK: - Reshaped state (R1)
+
+/// The other middleware rewrite `state.messages` between `beforeRun`
+/// and `afterStep`. These drive `HistoryMiddleware` directly through
+/// each kind of rewrite.
+final class HistoryMiddlewareReshapeTests: XCTestCase {
+    func testWindowTrimmingLoadedTurnsDoesNotLoseNewOnes() async throws {
+        let history = InMemoryChatHistory()
+        for index in 1...6 {
+            try await history.append(.user("old \(index)"), threadId: "t")
+        }
+        let middleware = HistoryMiddleware(history: history)
+        var state = try await middleware.beforeRun(AgentState(threadId: "t", messages: [.user("new")]))
+        // A one-message window keeps only the new input.
+        state.messages = Array(state.messages.suffix(1))
+        state.messages.append(.assistant("reply"))
+        _ = try await middleware.afterStep(state)
+
+        let stored = try await history.messages(threadId: "t").map(\.textContent)
+        XCTAssertEqual(stored.suffix(2), ["new", "reply"])
+        XCTAssertEqual(stored.count, 8)
+    }
+
+    func testInputTrimmedBeforeFirstStepIsStillSaved() async throws {
+        let history = InMemoryChatHistory()
+        try await history.append(.user("old"), threadId: "t")
+        let middleware = HistoryMiddleware(history: history)
+        var state = try await middleware.beforeRun(AgentState(threadId: "t", messages: [.user("new")]))
+        // Summarization that keeps nothing verbatim folds the input in.
+        state.messages = [.system("Earlier conversation summary:\nold, new")]
+        state.messages.append(.assistant("reply"))
+        _ = try await middleware.afterStep(state)
+
+        let stored = try await history.messages(threadId: "t").map(\.textContent)
+        XCTAssertEqual(stored, ["old", "new", "reply"])
+    }
+
+    func testInjectedSystemMessagesAreNotSaved() async throws {
+        let history = InMemoryChatHistory()
+        let middleware = HistoryMiddleware(history: history)
+        let input = Message.user("plan dinner")
+        var state = try await middleware.beforeRun(AgentState(threadId: "t", messages: [input]))
+        // Recall inserts before the latest user message; a summary goes on top.
+        state.messages.insert(.system("## Memories\n- vegetarian"), at: 0)
+        state.messages.insert(.system("Earlier conversation summary:\n..."), at: 0)
+        state.messages.append(.assistant("", toolCalls: [ToolCall(id: "c1", name: "recipes", arguments: [:])]))
+        state = try await middleware.afterStep(state)
+        state.messages.append(.tool(callId: "c1", text: "lentil curry"))
+        state.messages.append(.assistant("Try a lentil curry."))
+        _ = try await middleware.afterStep(state)
+
+        let stored = try await history.messages(threadId: "t")
+        XCTAssertEqual(stored.map(\.role), [.user, .assistant, .tool, .assistant])
+    }
+
+    func testMessagesSavedEarlierInTheRunAreNotSavedAgainAfterTrimming() async throws {
+        let history = InMemoryChatHistory()
+        let middleware = HistoryMiddleware(history: history)
+        var state = try await middleware.beforeRun(AgentState(threadId: "t", messages: [.user("go")]))
+        state.messages.append(.assistant("", toolCalls: [ToolCall(id: "c1", name: "a", arguments: [:])]))
+        state.messages.append(.tool(callId: "c1", text: "a done"))
+        state = try await middleware.afterStep(state)
+        // Next step's window drops everything but the last message.
+        state.messages = Array(state.messages.suffix(1))
+        state.messages.append(.assistant("done"))
+        _ = try await middleware.afterStep(state)
+
+        let stored = try await history.messages(threadId: "t").map(\.role)
+        XCTAssertEqual(stored, [.user, .assistant, .tool, .assistant])
+    }
+
+    func testInputThatIsASystemMessageIsSaved() async throws {
+        let history = InMemoryChatHistory()
+        let middleware = HistoryMiddleware(history: history)
+        var state = try await middleware.beforeRun(AgentState(
+            threadId: "t",
+            messages: [.system("user switched to metric units"), .user("how far is 5 miles?")]
+        ))
+        state.messages.append(.assistant("8 km"))
+        _ = try await middleware.afterStep(state)
+
+        let stored = try await history.messages(threadId: "t").map(\.role)
+        XCTAssertEqual(stored, [.system, .user, .assistant])
+    }
+}

@@ -27,9 +27,9 @@ import Foundation
 /// in practice the amortized cost is small. The middleware does *not*
 /// cache summaries; if you re-run with the same state above-threshold,
 /// you'll re-summarize the same slice. That's fine because in normal
-/// agent flow each turn calls `beforeStep` exactly once. If you want
-/// cross-turn caching, persist the summary as a `.system` message via
-/// `HistoryMiddleware` and have your store carry it forward.
+/// agent flow each turn calls `beforeStep` exactly once.
+/// `HistoryMiddleware` never saves the summary (it saves conversation,
+/// not injected context), so cross-turn reuse has to live here.
 ///
 /// **Graceful degradation.** If the summarizer throws, the middleware
 /// leaves state untouched and the turn proceeds with the full
@@ -86,6 +86,9 @@ public struct HistorySummarizationMiddleware: AgentMiddleware {
 
     // MARK: Public
 
+    /// First line of every summary message this middleware writes.
+    public static let summaryPrefix = "Earlier conversation summary:"
+
     public func beforeStep(_ state: AgentState) async throws -> AgentState {
         // Partition into systems (always preserved) and the rest.
         var systems: [Message] = []
@@ -136,7 +139,7 @@ public struct HistorySummarizationMiddleware: AgentMiddleware {
         }
 
         let summaryMessage = Message.system(
-            "Earlier conversation summary:\n\(summary)"
+            "\(Self.summaryPrefix)\n\(summary)"
         )
         self.cache.put(
             threadId: state.threadId,
