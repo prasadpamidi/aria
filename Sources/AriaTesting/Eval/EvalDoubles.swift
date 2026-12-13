@@ -135,3 +135,124 @@ public enum PatternFactExtractor {
         return nil
     }
 }
+
+// MARK: - RunawayScriptedProvider
+
+/// `base`, run away the way FoundationModels runs away (S15b).
+///
+/// The first `runaways` calls stream nothing and fail with
+/// `contextWindowExceeded`, as a session does after generating unseen
+/// for 70–90 s. Then, with `afterTools`, the next call reports the
+/// scene's tool calls as executed and fails the same way instead of
+/// replying, and a later call offering no tools gets only the reply.
+/// Otherwise calls play `base`'s scenes as scripted.
+final class RunawayScriptedProvider: LLMProvider, @unchecked Sendable {
+    // MARK: Lifecycle
+
+    init(_ base: MockLLMProvider, runaways: Int, afterTools: Bool = false) {
+        self.base = base
+        self.remaining = runaways
+        self.afterTools = afterTools
+    }
+
+    // MARK: Internal
+
+    static let failure = AgentError.providerRejected(ProviderFailure(
+        kind: .contextWindowExceeded,
+        message: "Provided 4,100 tokens, but the maximum allowed is 4,096."
+    ))
+
+    var capabilities: ProviderCapabilities {
+        self.base.capabilities
+    }
+
+    func stream(
+        messages: [Message],
+        tools: [ToolDefinition],
+        options: GenerationOptions
+    ) -> AsyncThrowingStream<ProviderEvent, any Error> {
+        switch self.next(offersTools: !tools.isEmpty) {
+        case .silent:
+            return AsyncThrowingStream { continuation in
+                continuation.yield(.messageStart(messageId: "runaway"))
+                continuation.finish(throwing: Self.failure)
+            }
+        case .afterTools:
+            let scene = self.base.stream(messages: messages, tools: tools, options: options)
+            return AsyncThrowingStream { continuation in
+                let task = Task {
+                    var reply: [ProviderEvent] = []
+                    do {
+                        for try await event in scene {
+                            switch event {
+                            case .toolCallExecuted, .messageStart:
+                                continuation.yield(event)
+                            default:
+                                reply.append(event)
+                            }
+                        }
+                    } catch { }
+                    self.keep(reply)
+                    continuation.finish(throwing: Self.failure)
+                }
+                continuation.onTermination = { _ in task.cancel() }
+            }
+        case let .reply(events):
+            return AsyncThrowingStream { continuation in
+                continuation.yield(.messageStart(messageId: "answer"))
+                for event in events {
+                    continuation.yield(event)
+                }
+                continuation.finish()
+            }
+        case .scripted:
+            return self.base.stream(messages: messages, tools: tools, options: options)
+        }
+    }
+
+    // MARK: Private
+
+    private enum Step {
+        case silent
+        case afterTools
+        case reply([ProviderEvent])
+        case scripted
+    }
+
+    private let base: MockLLMProvider
+    private let lock = NSLock()
+    private let afterTools: Bool
+    private var remaining: Int
+    private var ranTools = false
+    private var heldReply: [ProviderEvent]?
+
+    private func next(offersTools: Bool) -> Step {
+        self.lock.lock()
+        defer { self.lock.unlock() }
+        if self.remaining > 0 {
+            self.remaining -= 1
+            return .silent
+        }
+        if self.afterTools, !self.ranTools, offersTools {
+            self.ranTools = true
+            return .afterTools
+        }
+        if let reply = self.heldReply {
+            self.heldReply = nil
+            return .reply(reply.filter {
+                if case .messageStart = $0 {
+                    false
+                } else {
+                    true
+                }
+            })
+        }
+        return .scripted
+    }
+
+    private func keep(_ reply: [ProviderEvent]) {
+        self.lock.lock()
+        self.heldReply = reply
+        self.lock.unlock()
+    }
+}

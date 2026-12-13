@@ -10,6 +10,9 @@ public struct ConversationTurnEnvironment: Sendable {
     public let threadId: String
     /// Scripted for exactly this turn: its tool calls, then its reply.
     public let provider: MockLLMProvider
+    /// The model to hand the agent: `provider`, behind the turn's
+    /// runaway attempts when it has any (`ConversationTurn.runsAway`).
+    public let model: any LLMProvider
     /// The script's tools, executable.
     public let tools: [AnyTool]
     /// Wire into middleware hooks; see `ConversationProbe`.
@@ -97,6 +100,9 @@ public enum ConversationRunner {
                 turnIndex: index,
                 threadId: threadId,
                 provider: provider,
+                model: turn.runsAway > 0 || turn.runsAwayAfterTools
+                    ? RunawayScriptedProvider(provider, runaways: turn.runsAway, afterTools: turn.runsAwayAfterTools)
+                    : provider,
                 tools: tools,
                 probe: probe
             )

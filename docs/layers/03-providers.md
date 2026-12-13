@@ -256,6 +256,26 @@ Concrete implementations live in `AriaApple/Providers/` and conform to the proto
 
 The agent layer never sees the provider's native types.
 
+### Runaway turns (`RunawayGuard`)
+
+A model call can run away: on FoundationModels about one tool turn in six
+to twenty generated for 66–90 s and then failed with
+`contextWindowExceeded` (S15b in `docs/evals.md`), usually after calling a
+tool, sometimes with no call at all. `RunawayGuard` (core) watches each
+attempt that offers tools. Until it makes progress (visible text, a tool
+call event, or `Progress.mark()` from inside a tool the provider's own
+session runs) its events are held back; silent past `silenceLimit` (30 s),
+or overflowing first, it is sent again (`retriesWithTools`, default 1),
+then once with no tools. Once a tool the provider runs has been called the
+request is never resent, but a stall (no running tool and no text for the
+limit), more than `maxToolCalls` calls (8; the tool refuses with
+`toolCallLimitMessage`), or an overflow ends the attempt with an
+`answerFromResults` attempt: no tools, and the results as text
+(`answerMessages(_:from:)`). Text on screen stands, errors and all.
+`FoundationModelsProvider` applies it to every request (`runawayGuard:`,
+`.off` to disable) and marks every session tool's start and finish;
+`RunawayGuardedProvider` wraps providers whose tool calls arrive as events.
+
 ### Foundation Models multimodal prompts
 
 With the iOS 27 SDK and an iOS 27-family runtime,

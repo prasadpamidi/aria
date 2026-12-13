@@ -200,7 +200,8 @@ platform :ios do
   desc "Options:"
   desc "  device:false         - Skip the on-device model runs (deterministic heavy tier only)"
   desc "  deterministic:false  - Skip the deterministic heavy tier (device runs only)"
-  desc "  test:<name>          - Run one StressDeviceTests test, e.g. test:testToolCostOnDevice"
+  desc "  test:<name>          - Run one device test, e.g. test:testToolCostOnDevice"
+  desc "  suite:<class>        - Device test class (default StressDeviceTests), e.g. suite:RunawayTurnDeviceTests"
   desc "Reports: ARIA_STRESS_REPORT (deterministic), ARIA_STRESS_DEVICE_REPORT (on device)."
   desc "ARIA_STRESS_DEVICE_TURNS sets the on-device long chat's length (default 200)"
   lane :harness_stress do |options|
@@ -213,12 +214,12 @@ platform :ios do
     next if options[:device] == false
 
     # test:testToolCostOnDevice runs one device test instead of all.
-    only = "AriaAppleTests/StressDeviceTests"
+    only = "AriaAppleTests/#{options[:suite] || 'StressDeviceTests'}"
     only += "/#{options[:test]}" if options[:test]
 
     # xcodebuild only forwards TEST_RUNNER_-prefixed variables to the
     # test process, with the prefix stripped.
-    forwarded = %w[ARIA_STRESS_DEVICE_REPORT ARIA_STRESS_DEVICE_TURNS]
+    forwarded = %w[ARIA_STRESS_DEVICE_REPORT ARIA_STRESS_DEVICE_TURNS ARIA_STRESS_DEVICE_TRIALS]
       .select { |name| ENV[name] }
       .map { |name| "TEST_RUNNER_#{name}='#{ENV[name]}'" }
     in_root(

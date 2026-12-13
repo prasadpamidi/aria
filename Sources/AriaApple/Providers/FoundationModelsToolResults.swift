@@ -18,16 +18,23 @@
     /// replaces it: `ContextAssembler` sends a `ToolCard` when the full
     /// definitions don't fit the tool share (S15), and the session tool
     /// has to say the same thing or the card saves nothing on device.
+    ///
+    /// `progress` is marked as the session calls the tool and again as
+    /// it returns: the model has finished the arguments, which is how
+    /// `RunawayGuard` knows the turn is making progress (S15b). When the
+    /// turn is out of tool calls the tool tells the model so instead of
+    /// running.
     @available(iOS 26.0, macOS 26.0, *)
     func boundingResults(
         of tool: any FoundationModels.Tool,
         policy: ToolResultPolicy,
         readerAvailable: Bool,
-        description: String? = nil
+        description: String? = nil,
+        progress: RunawayGuard.Progress? = nil
     ) -> any FoundationModels.Tool {
         let shorter = description.flatMap { $0.count < tool.description.count ? $0 : nil }
         let bounds = policy.maxTokens < .max && tool.name != ReadToolResultTool.name
-        guard bounds || shorter != nil else {
+        guard bounds || shorter != nil || progress != nil else {
             return tool
         }
         func wrap(_ base: some FoundationModels.Tool) -> any FoundationModels.Tool {
@@ -35,7 +42,8 @@
                 base: base,
                 policy: bounds ? policy : .unbounded,
                 readerAvailable: readerAvailable,
-                descriptionOverride: shorter
+                descriptionOverride: shorter,
+                progress: progress
             )
         }
         return wrap(tool)
@@ -53,6 +61,7 @@
         let policy: ToolResultPolicy
         let readerAvailable: Bool
         var descriptionOverride: String?
+        var progress: RunawayGuard.Progress?
 
         var name: String { self.base.name }
         var description: String { self.descriptionOverride ?? self.base.description }
@@ -71,6 +80,12 @@
         }
 
         func call(arguments: Base.Arguments) async throws -> String {
+            if let progress = self.progress {
+                guard progress.mark() else {
+                    return RunawayGuard.toolCallLimitMessage
+                }
+            }
+            defer { self.progress?.markFinished() }
             let output = try await self.base.call(arguments: arguments)
             return await self.policy.bound(
                 Self.text(of: output),
