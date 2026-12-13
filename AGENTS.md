@@ -56,6 +56,7 @@ CI, and vice versa. Do not invoke `swift build`, `swift test`, or
 # Package — Swift Package (core + AriaApple + AriaTesting + AriaTools)
 bundle exec fastlane package_build       # build all targets
 bundle exec fastlane package_tests       # run all tests
+bundle exec fastlane package_tests_ios   # all tests on an iOS simulator (Mac only; device:'iPhone 17 Pro', only:'AriaTests')
 bundle exec fastlane core_tests          # core tests only (Linux-safe)
 bundle exec fastlane harness_evals       # harness eval report, quick stress tier + known-issue tests (Linux-safe)
 bundle exec fastlane harness_stress      # heavy stress tier + on-device model runs (Mac only)
