@@ -110,7 +110,7 @@ public enum HarnessHypotheses {
         id: "F1",
         layer: .memory,
         claim: "Automatic fact extraction runs once per user turn.",
-        scripts: [ConversationFixtures.memoryLife]
+        scripts: [ConversationFixtures.memoryLife, ConversationFixtures.factsInToolTurns]
     ) { traces in
         let turns = traces.reduce(0) { $0 + $1.turns.count }
         let calls = traces.flatMap(\.turns).reduce(0) { $0 + ($1.probe.auxiliaryCalls["extract"] ?? 0) }
@@ -124,9 +124,42 @@ public enum HarnessHypotheses {
         id: "F1b",
         layer: .memory,
         claim: "Facts the user states are proposed for memory on that turn.",
-        scripts: [ConversationFixtures.memoryLife]
+        scripts: [ConversationFixtures.memoryLife, ConversationFixtures.factsInToolTurns]
     ) { traces in
         Self.expectationRate(traces, prefix: "fact not proposed") { $0.factsProposed.count }
+    }
+
+    public static let proposalCarriesSource = Hypothesis(
+        id: "F1c",
+        layer: .memory,
+        claim: "Each proposed fact carries the words of the turn that stated it, even after the window trims them.",
+        scripts: [ConversationFixtures.factsInToolTurns]
+    ) { traces in
+        // Avyra's gate checks a proposal against `sourceText`, so a
+        // fact attached to the wrong words is rejected or, worse,
+        // accepted on another turn's say-so.
+        let turns = traces.flatMap(\.turns)
+        let proposals = turns.flatMap { turn in turn.probe.proposals.map { (turn, $0) } }
+        guard !proposals.isEmpty else {
+            return Assessment(.fails, evidence: ["no fact was proposed, so no provenance could be checked"])
+        }
+        let mismatched = proposals.filter { turn, proposal in
+            proposal.metadata["sourceText"] != .string(turn.user)
+        }
+        return Assessment(
+            mismatched.isEmpty ? .holds : .fails,
+            [
+                Measurement(
+                    "proposals with the turn's words",
+                    Double(proposals.count - mismatched.count),
+                    unit: "of \(proposals.count)"
+                ),
+            ],
+            evidence: mismatched.prefix(3).map { turn, proposal in
+                let attached = proposal.metadata["sourceText"]?.stringValue ?? "nothing"
+                return "turn \(turn.index + 1) '\(proposal.fact)': attached \(attached.prefix(60))"
+            }
+        )
     }
 
     public static let changedFactReplacesOld = Hypothesis(
@@ -170,7 +203,33 @@ public enum HarnessHypotheses {
         guard Self.memoryWasStored(traces) else {
             return Assessment(.inconclusive, evidence: ["memory is empty: recall had nothing to return"])
         }
-        return Self.expectationRate(traces, prefix: "not recalled") { $0.recalled.count }
+        // "Current" counts: an on-topic turn that also recalls the
+        // value the user replaced (Dublin after the move) puts a stale
+        // fact in front of the model, so it fails even though the
+        // relevant one was recalled too. Without this, an arm that
+        // recalls everything holds by recalling the right fact among
+        // the wrong ones.
+        var total = 0
+        var failures: [String] = []
+        for trace in traces {
+            for (turn, script) in zip(trace.turns, trace.script.turns) where !script.expect.recalled.isEmpty {
+                total += script.expect.recalled.count + script.expect.notRecalled.count
+                failures += turn.expectationFailures
+                    .filter { $0.hasPrefix("not recalled") || $0.hasPrefix("recalled but should not be") }
+                    .map { "turn \(turn.index + 1): \($0)" }
+            }
+        }
+        guard total > 0 else {
+            return Assessment(.inconclusive)
+        }
+        return Assessment(
+            failures.isEmpty ? .holds : .fails,
+            [
+                Measurement("expectations met", Double(total - failures.count), unit: "of \(total)"),
+                Measurement("rate", Double(total - failures.count) / Double(total) * 100, unit: "%"),
+            ],
+            evidence: Array(failures.prefix(4))
+        )
     }
 
     // MARK: Tools and cost
@@ -288,6 +347,7 @@ public enum HarnessHypotheses {
             unknownToolRecoverable,
             extractionRunsEachTurn,
             statedFactsProposed,
+            proposalCarriesSource,
             changedFactReplacesOld,
             offTopicRecallsNothing,
             onTopicRecallsFact,

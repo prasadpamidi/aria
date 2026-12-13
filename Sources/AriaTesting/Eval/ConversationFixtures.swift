@@ -80,6 +80,32 @@ public enum ConversationFixtures {
         ]
     )
 
+    /// Facts stated inside tool turns, one of them long enough that
+    /// Avyra's window (16 messages, 4,000 tokens) trims the user's
+    /// words out of the prompt before the turn ends.
+    public static let factsInToolTurns = ConversationScript(
+        name: "facts-in-tool-turns",
+        note: "Extraction once per turn, from the turn's own words, however many steps it takes.",
+        tools: Self.surface + [Self.notesSearch],
+        turns: [
+            ConversationTurn("Hi, help me plan meals for the week"),
+            ConversationTurn(
+                "I'm vegetarian, by the way. Search my notes for every recipe I saved",
+                calls: (1...8)
+                    .map { ScriptedToolCall("notes__search", arguments: ["query": .string("recipes \($0)")]) },
+                reply: "Found eight recipe notes.",
+                expect: TurnExpectation(factsProposed: ["vegetarian"])
+            ),
+            ConversationTurn(
+                "I live in Lisbon. What's the weather there?",
+                calls: [ScriptedToolCall("simplemcp__get_weather", arguments: ["city": "Lisbon"])],
+                reply: "Lisbon is 20°C and clear.",
+                expect: TurnExpectation(factsProposed: ["lisbon"])
+            ),
+            ConversationTurn("Thanks, that's all"),
+        ]
+    )
+
     /// Weather questions where only the first names the subject.
     public static let toolFollowUps = ConversationScript(
         name: "tool-follow-ups",

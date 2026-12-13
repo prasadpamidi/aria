@@ -19,6 +19,9 @@ and Aria adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   calls ending the run.
 - History persistence matrix test (summarization × window × recall) and a
   new R1d hypothesis for turns that end in a model error.
+- Harness eval: F1c hypothesis (a proposed fact carries its own turn's
+  words), a `facts-in-tool-turns` script, and a sharper F3b that fails when a
+  stale fact is recalled beside the current one.
 
 ### Fixed
 
@@ -28,6 +31,13 @@ and Aria adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `RAGMiddleware`'s recalled-memory block could be saved as conversation. It
   now tracks saved messages by identity and never saves injected `.system`
   context.
+- **Automatic fact extraction never ran.** `FactExtractionMiddleware` looked
+  for a user message at the end of the list in `afterStep`, but the loop
+  always appends the assistant's reply first, so it never fired in a real
+  run. It now notes the run's user message in `beforeRun` and extracts from
+  it once in `afterRun`, even when a window has trimmed it from the list. A
+  new `extraMetadata` form receives that source message; read provenance
+  text from it rather than from the final state.
 
 ## [0.13.0] - 2026-09-09
 
