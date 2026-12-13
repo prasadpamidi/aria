@@ -61,7 +61,7 @@ struct KnownIssueRegressionTests {
         #expect(saved.map(\.textContent) == Self.transcript(["plan a vegetarian dinner"]))
     }
 
-    // MARK: R1d — errored turns
+    // MARK: R1d — errored turns (fixed; kept as regression guards)
 
     @Test("R1d: a turn whose model errors before replying still saves the user's message")
     func erroredTurnKeepsUserMessage() async throws {
@@ -75,9 +75,51 @@ struct KnownIssueRegressionTests {
             for try await _ in agent.stream(.message(.user("I want to visit Lisbon in May"))) { }
         } catch {}
         let saved = try await history.messages(threadId: Self.thread).map(\.textContent)
-        withKnownIssue("R1d: the input is saved by the first afterStep, which never runs when the first step throws") {
-            #expect(saved == ["I want to visit Lisbon in May"])
-        }
+        #expect(saved == ["I want to visit Lisbon in May"])
+    }
+
+    @Test("R1d: a tool step that finished before the model errored is saved with the message")
+    func erroredTurnKeepsFinishedSteps() async throws {
+        let history = InMemoryChatHistory()
+        let agent = Agent(config: AgentConfig(
+            provider: MockLLMProvider(scenes: [
+                .toolCall(id: "c1", name: "simplemcp__get_weather", arguments: ["city": "Lisbon"]),
+            ]),
+            tools: [ConversationFixtures.weatherTool],
+            threadId: Self.thread,
+            middleware: [HistoryMiddleware(history: history)]
+        ))
+        do {
+            for try await _ in agent.stream(.message(.user("What's the weather in Lisbon?"))) { }
+        } catch {}
+        let saved = try await history.messages(threadId: Self.thread)
+        #expect(saved.map(\.role) == [.user, .assistant, .tool])
+        #expect(saved.first?.textContent == "What's the weather in Lisbon?")
+        #expect(saved.last?.toolCallId == "c1")
+    }
+
+    @Test("R1d: the turn after an error sees what the user said in it")
+    func nextTurnSeesErroredMessage() async throws {
+        let history = InMemoryChatHistory()
+        let failing = Agent(config: AgentConfig(
+            provider: MockLLMProvider(scenes: []),
+            threadId: Self.thread,
+            middleware: [HistoryMiddleware(history: history)]
+        ))
+        do {
+            for try await _ in failing.stream(.message(.user("I want to visit Lisbon in May"))) { }
+        } catch {}
+        let provider = MockLLMProvider(scenes: [.text("Lisbon in May it is.")])
+        let retry = Agent(config: AgentConfig(
+            provider: provider,
+            threadId: Self.thread,
+            middleware: [HistoryMiddleware(history: history)]
+        ))
+        for try await _ in retry.stream(.message(.user("Let's try that again"))) { }
+        let sent = provider.invocations.first?.messages.map(\.textContent) ?? []
+        #expect(sent == ["I want to visit Lisbon in May", "Let's try that again"])
+        let saved = try await history.messages(threadId: Self.thread).map(\.textContent)
+        #expect(saved == ["I want to visit Lisbon in May", "Let's try that again", "Lisbon in May it is."])
     }
 
     // MARK: F1 — fact extraction (fixed; kept as regression guards)

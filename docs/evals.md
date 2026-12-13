@@ -61,7 +61,7 @@ exercised even when extraction is broken, and a turn can end in a model error
 Ids match the harness roadmap (R = reliability, F = facts/memory,
 T = tools, M = mobile, A = assembly).
 
-## Baseline (2026-12-13, after the T1 fix on top of R1, F1, R2, R6 and S12)
+## Baseline (2026-12-13, after the R1d fix on top of R1, F1, R2, R6, S12 and T1)
 
 Arms: `control` is history only, `avyra-today` is `.avyraDefaults`,
 `avyra+fixes` adds the remaining candidates (extraction metadata read from
@@ -72,7 +72,7 @@ and a RAG minimum score of 0.3.
 | --- | --- | --- | --- | --- | --- |
 | R1 | history | Every message of a long chat is saved exactly once, in order. | holds | holds | holds |
 | R1b | history | Injected context (recalled memories, summaries) is never saved as conversation. | inconclusive | holds | holds |
-| R1d | history | A turn that ends in an error still saves what the user said and every step that finished. | fails | fails | fails |
+| R1d | history | A turn that ends in an error still saves what the user said and every step that finished. | holds | holds | holds |
 | R2 | loop | A call to a tool that doesn't exist is reported to the model, not fatal to the turn. | holds | holds | holds |
 | R2b | loop | A model that keeps calling a made-up tool still answers the turn. | fails | fails | fails |
 | F1 | memory | Automatic fact extraction runs once per user turn. | fails | holds | holds |
@@ -105,8 +105,6 @@ models that and holds (6 of 16). That is the Avyra follow-up.
 
 The open problems after it:
 
-- **R1d**: a turn whose model errors before any step finishes loses the
-  user's message.
 - **R2b**: a model that keeps calling a made-up tool spends all 10 steps on
   it and ends the turn with no answer.
 - **F2 / F3b**: a move is stored beside the old city, and both are recalled.
@@ -115,7 +113,25 @@ The open problems after it:
 - **M5**: still up to 2 hidden model calls in a turn with the fixes (mean
   1.39), 3 on avyra-today (mean 1.82).
 
-### What changed since the previous baseline (the T1 fix)
+### What changed since the previous baseline (the R1d fix)
+
+`HistoryMiddleware` saved a run's input with the first step that finished.
+A turn whose model failed before that (an overflow, a refusal, a dropped
+connection) lost what the user said, so the next turn's "try that again"
+referred to nothing (R1d: 1 message lost on every arm). The input is now
+saved in `beforeRun`, before any step runs; finished steps are still saved
+as they finish. R1d goes from fails to holds on all three arms, and no
+other verdict moved in the eval or the stress tier. The known-issue test is
+now a guard, with two more: a tool step that finished before the error is
+saved with the message, and the next turn's request carries the failed
+turn's message.
+
+The next request after a failed turn can now open with two user messages in
+a row, or with a tool call and result that no reply follows.
+`ErroredTurnDeviceTests` sends both shapes to the on-device model (R1g
+below).
+
+### Previous change (the T1 fix)
 
 The assembler ranked tools on the latest message alone, so every turn was
 treated as a new task. "And tomorrow?" after "What's the weather in Tokyo?"
@@ -205,19 +221,19 @@ reshaping the list passed.
 Ideas the R1, F1, R2 and R6 fixes exposed that are not fixed yet. Each should become a probe
 before it becomes a fix.
 
-- **R1d** (probed, fails): the turn's input is saved by the first
-  `afterStep`. If the model errors before any step finishes (an on-device
-  model killed for memory, a dropped connection), the user's message is lost.
-  A fix would save the input in `beforeRun`; the open question is whether
-  providers accept the two user messages in a row that the next turn would
-  then send.
+- **R1g** (device probe, `ErroredTurnDeviceTests`): since the R1d fix a
+  failed turn leaves its message in history, so the next request can hold
+  two user messages in a row, or a tool call and result with no reply. The
+  probe checks that FoundationModels answers both shapes and uses the
+  failed turn. Cloud providers that require alternating roles would need
+  the two messages merged.
 - **R1e** (not probed): two sends on the same thread at once. The per-run
   ledger is keyed by thread, so the second run's `beforeRun` replaces the
   first's. Avyra serializes sends today, so this needs a script that overlaps
   two turns.
 - **F1d** (not probed): a turn that ends in an error never reaches
   `afterRun`, so a fact stated in it is never extracted, even though R1d's
-  fix would save the message itself. Extracting in `beforeRun` instead would
+  fix now saves the message itself. Extracting in `beforeRun` instead would
   cover it, at the cost of extracting before the model has answered.
 - **F1e** (not probed): extraction reads only the newest user message of a
   run. An `AgentInput.messages` batch with several user messages (a restored
@@ -254,9 +270,9 @@ before it becomes a fix.
 `Tests/AriaTests/Eval/KnownIssueRegressionTests.swift` pins confirmed bugs as
 Swift Testing `withKnownIssue` tests. They pass while the bug exists and fail
 the moment it is fixed, which is the signal to delete the wrapper and keep the
-test as a regression guard. Open today: R1d, R2b, and from the stress tier
+test as a regression guard. Open today: R2b, and from the stress tier
 S12c (`StressKnownIssueTests.swift`). S12, S12b and S9b are unwrapped
-guards since the S12 fix, and S9 since tool result digests. The R1, F1 and R2 tests
+guards since the S12 fix, and S9 since tool result digests. The R1, R1d, F1 and R2 tests
 are now unwrapped guards; F1 adds two: a multi-step tool turn extracts
 exactly once, and extraction reads the turn's message after a window trims
 it. R2's guard also checks the model read the real tool's name and that the

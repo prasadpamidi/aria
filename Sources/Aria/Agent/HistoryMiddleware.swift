@@ -15,7 +15,8 @@ private let historyLogger = Logger(label: "com.aria.agent.history")
 /// middleware prepends any prior turns it finds in storage.
 ///
 /// **What gets saved.** Exactly the conversation: the run's own input
-/// messages, then every message the loop appends (assistant replies,
+/// messages, as the run starts (so a turn that fails still keeps what
+/// the user said), then every message the loop appends (assistant replies,
 /// tool calls and tool results), each once and in order. Context that
 /// other middleware injects as `.system` messages — recalled memories,
 /// history summaries — is never saved, because it is re-derived on
@@ -46,13 +47,23 @@ public final class HistoryMiddleware: AgentMiddleware, @unchecked Sendable {
     public func beforeRun(_ state: AgentState) async throws -> AgentState {
         // Load any prior messages for this thread and prepend them in
         // chronological order. They are already stored, so they start
-        // the run as known; the run's input is pending until the first
-        // step saves it.
+        // the run as known.
+        //
+        // The run's input is saved now, before any step runs (R1d). It
+        // used to wait for the first step to finish, so a turn whose
+        // model failed before replying (an overflow, a refusal, a lost
+        // connection) lost what the user said, and the next turn's
+        // "try that again" had nothing to refer to. Steps that finish
+        // are still saved as they finish.
         let loaded = try await history.messages(threadId: state.threadId)
         var newState = state
         newState.messages = loaded + state.messages
+        let inputs = state.messages
+        if !inputs.isEmpty {
+            try await self.history.appendAll(inputs, threadId: state.threadId)
+        }
         self.locked {
-            self.runs[state.threadId] = RunLedger(known: loaded, pendingInputs: state.messages)
+            self.runs[state.threadId] = RunLedger(known: loaded + inputs)
         }
         let lastPreview = loaded.last.map { Self.preview(of: $0) } ?? "(none)"
         let beforeRunMessage = "[beforeRun] thread=\(state.threadId) loaded=\(loaded.count) " +
@@ -63,7 +74,7 @@ public final class HistoryMiddleware: AgentMiddleware, @unchecked Sendable {
     }
 
     public func afterStep(_ state: AgentState) async throws -> AgentState {
-        let ledger = self.locked { self.runs[state.threadId] } ?? RunLedger(known: [], pendingInputs: [])
+        let ledger = self.locked { self.runs[state.threadId] } ?? RunLedger(known: [])
         let unsaved = Self.unsaved(in: state.messages, ledger: ledger)
         guard !unsaved.isEmpty else {
             historyLogger.debug(
@@ -75,7 +86,6 @@ public final class HistoryMiddleware: AgentMiddleware, @unchecked Sendable {
         self.locked {
             var updated = self.runs[state.threadId] ?? ledger
             updated.known.append(contentsOf: unsaved)
-            updated.pendingInputs = []
             self.runs[state.threadId] = updated
         }
         let breakdown = unsaved.map { Self.preview(of: $0) }.joined(separator: " | ")
@@ -94,16 +104,13 @@ public final class HistoryMiddleware: AgentMiddleware, @unchecked Sendable {
 
     /// What one run on one thread has accounted for.
     struct RunLedger {
-        /// Messages already in storage: the loaded history, then
-        /// everything saved during this run.
+        /// Messages already in storage: the loaded history, the run's
+        /// input, then everything saved during this run.
         var known: [Message]
-        /// The run's input, saved by the first step that persists.
-        var pendingInputs: [Message]
     }
 
-    /// The messages to save after a step, in conversation order: any
-    /// input not saved yet, then the unseen non-system tail of
-    /// `messages`.
+    /// The messages to save after a step, in conversation order: the
+    /// unseen non-system tail of `messages`.
     ///
     /// Pure, so tests can drive it without an agent.
     static func unsaved(in messages: [Message], ledger: RunLedger) -> [Message] {
@@ -112,16 +119,12 @@ public final class HistoryMiddleware: AgentMiddleware, @unchecked Sendable {
             if Self.contains(ledger.known, message) {
                 break
             }
-            if message.role == .system || Self.contains(ledger.pendingInputs, message) {
+            if message.role == .system {
                 continue
             }
             tail.append(message)
         }
-        // Inputs come from the ledger, not the list: a window or
-        // summary can trim the input out of the prompt before the
-        // first step saves it, and an input is conversation whatever
-        // its role.
-        return ledger.pendingInputs + tail.reversed()
+        return tail.reversed()
     }
 
     // MARK: Private
