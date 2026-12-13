@@ -399,3 +399,167 @@ final class SizeTriggerTests: XCTestCase {
         XCTAssertFalse(result.messages.contains { $0.textContent.contains("SUMMARY") })
     }
 }
+
+// MARK: - SummaryReuseTests
+
+/// R6: the summary is never saved, so every turn reloads the whole
+/// history and the trigger stays met. Summarizing all of it again on
+/// each turn is a hidden model call per turn over an ever longer input.
+/// These tests build a new middleware per turn, as Avyra does, sharing
+/// one `HistorySummaryCache`.
+final class SummaryReuseTests: XCTestCase {
+    // MARK: Internal
+
+    /// A turn that only adds a little reuses the summary and sends the
+    /// new messages verbatim between it and the recent tail.
+    func testLaterTurnReusesTheSummary() async throws {
+        let summarizer = RecordingSummarizer()
+        let cache = HistorySummaryCache()
+        _ = try await Self.middleware(summarizer, cache).beforeStep(Self.state(10))
+
+        let out = try await Self.middleware(summarizer, cache).beforeStep(Self.state(12))
+
+        let calls = await summarizer.invocations.count
+        XCTAssertEqual(calls, 1)
+        // Summary of m-0…m-5, then m-6 and m-7 verbatim, then the tail.
+        XCTAssertEqual(
+            out.messages.map(\.textContent),
+            ["\(HistorySummarizationMiddleware.summaryPrefix)\nS1", "m-6", "m-7", "m-8", "m-9", "m-10", "m-11"]
+        )
+    }
+
+    /// Once enough messages pile up, the summary is extended: the
+    /// summarizer reads the previous summary and only what it doesn't
+    /// cover, never the whole thread again.
+    func testExtendsWithOnlyTheNewMessages() async throws {
+        let summarizer = RecordingSummarizer()
+        let cache = HistorySummaryCache()
+        _ = try await Self.middleware(summarizer, cache).beforeStep(Self.state(10))
+
+        // Trigger 6, keep 4: extend once 3 messages wait verbatim.
+        let out = try await Self.middleware(summarizer, cache).beforeStep(Self.state(13))
+
+        let invocations = await summarizer.invocations
+        XCTAssertEqual(invocations.count, 2)
+        XCTAssertEqual(
+            invocations[1].map(\.textContent),
+            ["\(HistorySummarizationMiddleware.summaryPrefix)\nS1", "m-6", "m-7", "m-8"]
+        )
+        XCTAssertEqual(
+            out.messages.map(\.textContent),
+            ["\(HistorySummarizationMiddleware.summaryPrefix)\nS2", "m-9", "m-10", "m-11", "m-12"]
+        )
+
+        // The next turn continues from the extended summary.
+        _ = try await Self.middleware(summarizer, cache).beforeStep(Self.state(14))
+        let after = await summarizer.invocations.count
+        XCTAssertEqual(after, 2)
+    }
+
+    /// A later step of the same run already carries the summary. Its
+    /// tool messages can push the list over the trigger again; that
+    /// extends the summary in place rather than summarizing the
+    /// already-summarized list into a second one.
+    func testLaterStepExtendsInPlace() async throws {
+        let summarizer = RecordingSummarizer()
+        let middleware = Self.middleware(summarizer, HistorySummaryCache())
+        let first = try await middleware.beforeStep(Self.state(10))
+
+        var grown = first
+        grown.messages += (10..<14).map { Message.user("m-\($0)") }
+        let out = try await middleware.beforeStep(grown)
+
+        let invocations = await summarizer.invocations
+        XCTAssertEqual(invocations.count, 2)
+        XCTAssertEqual(invocations[1].first?.textContent, "\(HistorySummarizationMiddleware.summaryPrefix)\nS1")
+        XCTAssertEqual(invocations[1].dropFirst().map(\.textContent), ["m-6", "m-7", "m-8", "m-9"])
+        XCTAssertEqual(out.messages.count { $0.role == .system }, 1, "One summary, not two")
+        XCTAssertEqual(out.messages.last?.textContent, "m-13")
+    }
+
+    /// A history that no longer starts with what the summary covered
+    /// is summarized from scratch.
+    func testChangedHistoryIsSummarizedAgain() async throws {
+        let summarizer = RecordingSummarizer()
+        let cache = HistorySummaryCache()
+        _ = try await Self.middleware(summarizer, cache).beforeStep(Self.state(10))
+
+        var edited = Self.state(12)
+        edited.messages[0] = .user("edited")
+        _ = try await Self.middleware(summarizer, cache).beforeStep(edited)
+
+        let invocations = await summarizer.invocations
+        XCTAssertEqual(invocations.count, 2)
+        XCTAssertEqual(invocations[1].first?.textContent, "edited")
+    }
+
+    /// If extending fails, the old summary still goes out with the
+    /// rest verbatim: nothing is lost and the prompt stays shorter
+    /// than the full history.
+    func testFailedExtensionKeepsTheOldSummary() async throws {
+        let cache = HistorySummaryCache()
+        _ = try await Self.middleware(RecordingSummarizer(), cache).beforeStep(Self.state(10))
+
+        let failing = RecordingSummarizer(shouldThrow: true)
+        let out = try await Self.middleware(failing, cache).beforeStep(Self.state(13))
+
+        XCTAssertEqual(
+            out.messages.map(\.textContent),
+            ["\(HistorySummarizationMiddleware.summaryPrefix)\nS1"] + (6..<13).map { "m-\($0)" }
+        )
+    }
+
+    /// Without a shared cache each new middleware starts empty, so an
+    /// app that rebuilds per send summarizes every turn. This is what
+    /// the default does; pass one cache to fix it.
+    func testPrivateCachesDoNotShare() async throws {
+        let summarizer = RecordingSummarizer()
+        _ = try await Self.middleware(summarizer, HistorySummaryCache()).beforeStep(Self.state(10))
+        _ = try await Self.middleware(summarizer, HistorySummaryCache()).beforeStep(Self.state(12))
+        let calls = await summarizer.invocations.count
+        XCTAssertEqual(calls, 2)
+    }
+
+    // MARK: Private
+
+    /// Numbers its summaries S1, S2, … so a test can tell them apart.
+    private actor RecordingSummarizer {
+        // MARK: Lifecycle
+
+        init(shouldThrow: Bool = false) {
+            self.shouldThrow = shouldThrow
+        }
+
+        // MARK: Internal
+
+        private(set) var invocations: [[Message]] = []
+
+        func summarize(_ messages: [Message]) throws -> String {
+            self.invocations.append(messages)
+            if self.shouldThrow {
+                throw NSError(domain: "test.summarizer", code: 1)
+            }
+            return "S\(self.invocations.count)"
+        }
+
+        // MARK: Private
+
+        private let shouldThrow: Bool
+    }
+
+    private static func state(_ count: Int) -> AgentState {
+        AgentState(threadId: "t", messages: (0..<count).map { Message.user("m-\($0)") })
+    }
+
+    private static func middleware(
+        _ summarizer: RecordingSummarizer,
+        _ cache: HistorySummaryCache
+    ) -> HistorySummarizationMiddleware {
+        HistorySummarizationMiddleware(
+            triggerAfterTurns: 6,
+            keepRecentTurns: 4,
+            cache: cache,
+            summarizer: { try await summarizer.summarize($0) }
+        )
+    }
+}

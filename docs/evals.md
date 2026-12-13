@@ -56,15 +56,17 @@ exercised even when extraction is broken, and a turn can end in a model error
 | A1 | context | Every request the assembler builds fits its context budget. |
 | M5 | cost | A turn makes at most one hidden model call (summary, extraction, validation). |
 | R6 | cost | History summaries are extended and reused, not recomputed on most turns. |
+| R6b | history | Every earlier user message reaches the model, in a summary or verbatim. |
 
 Ids match the harness roadmap (R = reliability, F = facts/memory,
 T = tools, M = mobile, A = assembly).
 
-## Baseline (2026-12-13, after the R2 fix on top of main 2183980)
+## Baseline (2026-12-13, after the R6 fix on top of the R2 fix)
 
 Arms: `control` is history only, `avyra-today` is `.avyraDefaults`,
-`avyra+fixes` adds the remaining candidate (extraction metadata read from the
-source message, F1c) and a RAG minimum score of 0.3.
+`avyra+fixes` adds the remaining candidates (extraction metadata read from
+the source message, F1c; one `HistorySummaryCache` shared across sends, R6)
+and a RAG minimum score of 0.3.
 
 | Id | Layer | Claim | control | avyra-today | avyra+fixes |
 | --- | --- | --- | --- | --- | --- |
@@ -83,43 +85,59 @@ source message, F1c) and a RAG minimum score of 0.3.
 | T2 | cost | Tokens spent on tools per request stay flat as the chat grows (last 3 turns ≤ 1.25× turns 2–4). | fails | holds | holds |
 | A1 | context | Every request the assembler builds fits its context budget. | inconclusive | holds | holds |
 | M5 | cost | A turn makes at most one hidden model call (summary, extraction, validation). | holds | fails | fails |
-| R6 | cost | History summaries are extended and reused, not recomputed on most turns. | inconclusive | fails | fails |
+| R6 | cost | History summaries are extended and reused, not recomputed on most turns. | inconclusive | fails | holds |
+| R6b | history | Every earlier user message reaches the model, in a summary or verbatim. | holds | holds | holds |
 
-Reading it: R2 is fixed in Aria. A call to a name no registered tool has no
-longer throws `AgentError.toolNotFound`; it gets a failed tool result,
-`ToolFailure.unknownTool(named:offered:)`, which names the made-up tool and
-lists the tools offered on that step (at most 20), and the model answers on
-the next step. The turn is saved whole, with the bad call paired with its
-result. The open problems after it:
+Reading it: R6 is fixed in Aria. `HistorySummarizationMiddleware` keeps
+each thread's summary in a `HistorySummaryCache` together with the messages
+it covers. A later turn reuses it and sends the few messages since it
+verbatim; once `triggerAfterTurns - keepRecentTurns + 1` of them pile up it
+extends the summary from the previous summary plus only those messages. It
+rebuilds from the whole slice only when the history no longer starts with
+what the summary covered. A later step of the same run that already carries
+the summary extends it in place instead of summarizing it into a second
+one.
 
-- **R2b** (new): a model that ignores that result and keeps calling the
-  made-up name spends every step on it, hits `maxSteps` (10) and ends the
-  turn with no answer and no error. Before the fix the first bad call ended
-  the turn, so this could not be seen.
-- **F1c**: on a long tool turn the window trims the user's words out of the
-  list before the run ends, and Avyra's metadata closure reads the final
-  state, so a fact is proposed with an empty `sourceText`. The fix is in
-  Avyra: use the two-argument `extraMetadata` (state, source message).
-- **F2**: the move is stored next to the old city (Dublin and Austin both
-  kept).
-- **F3**: Avyra recalls with no minimum score, so every off-topic turn gets
-  the user's memories injected (0 of 6). A 0.3 minimum fixes it on this
-  embedder.
-- **F3b**: the "where I live" turn recalls Austin *and* the stale Dublin.
-- **M5**: up to 3 hidden model calls in a turn (summarize, extract,
-  normalize), mean 1.82 per turn.
-- **R6**: every turn after the first summary summarizes again (16 of 16).
+The cache only helps if it outlives the agent. Avyra builds new middleware
+on every send, so **avyra-today still fails R6** (16 of 16) until Avyra
+holds one `HistorySummaryCache` app-wide and passes it in; `avyra+fixes`
+models that and holds (6 of 16). That is the Avyra follow-up, alongside
+F1c's.
 
-### What changed since the previous baseline (main 2183980, F1 fixed)
+The open problems after it:
 
-- **R2** all arms: fails → holds (1 → 0 turns ended by an error). R2 now
-  also checks the model was *told*: the step after the bad call must read a
-  result that names the made-up tool and a tool that was really offered. A
-  fix that swallowed the call silently would fail.
-- **R2b** is new: fails on every arm (1 of 1 turns left without an answer
-  after 10 steps). It is a known issue.
-- `StepMeasurement` now keeps `lastToolResult`, the newest tool result in
-  the request, which R2 reads.
+- **R1d**: a turn whose model errors before any step finishes loses the
+  user's message.
+- **R2b**: a model that keeps calling a made-up tool spends all 10 steps on
+  it and ends the turn with no answer.
+- **F1c**: Avyra's metadata closure reads the final state, so a fact from a
+  long tool turn gets an empty `sourceText`.
+- **F2 / F3b**: a move is stored beside the old city, and both are recalled.
+- **F3**: Avyra recalls with no minimum score (0 of 6 off-topic turns
+  clean).
+- **T1**: follow-up turns that don't name their tool aren't offered it.
+- **M5**: still up to 2 hidden model calls in a turn with the fixes (mean
+  1.39), 3 on avyra-today (mean 1.82).
+
+### What changed since the previous baseline (the R2 fix)
+
+- **R6** avyra+fixes: fails → holds (16 → 6 of 16 turns summarize, 100% →
+  37.5%). R6 now also requires every turn from the first summary on to send
+  one, so a "fix" that stopped summarizing would fail. avyra-today is
+  unchanged (fails, 16 of 16) for the reason above.
+- **R6b** is new: holds on every arm (0 of 190 earlier user messages
+  missing from a request). It guards the extension: a summary that dropped
+  the messages it was extended with would fail. The eval's deterministic
+  summarizer now carries a previous summary's coverage forward, like a real
+  rolling summary.
+- **M5** avyra+fixes: mean hidden calls per turn 1.82 → 1.39, max 3 → 2.
+  Still fails; extraction plus validation remain.
+- **R1b** avyra+fixes: summaries made 28 → 11, still holds.
+- **T2** avyra+fixes: tool tokens on turns 2–4 1,339 → 1,137 (per turn
+  `732 1339 1339 732 …`). An old notes result now stays verbatim until the
+  summary is extended, then drops out; before, it was in every request.
+  Never higher than before on any turn; still holds.
+- `StepMeasurement` now keeps `requestText`, which R6 and R6b read.
 - Every other row is unchanged, with the same measurements.
 
 ## History persistence matrix
@@ -134,7 +152,7 @@ reshaping the list passed.
 
 ## Open hypotheses
 
-Ideas the R1, F1 and R2 fixes exposed that are not fixed yet. Each should become a probe
+Ideas the R1, F1, R2 and R6 fixes exposed that are not fixed yet. Each should become a probe
 before it becomes a fix.
 
 - **R1d** (probed, fails): the turn's input is saved by the first
@@ -166,6 +184,15 @@ before it becomes a fix.
   that step. With a tool selector, the tool the model wanted may be
   registered but not offered; the result then says it doesn't exist. Ties to
   T1.
+- **R6c** (not probed): the summary cache lives in memory, so after a
+  relaunch the first turn over the trigger summarizes the whole thread
+  again. Persisting the summary with the history (not as conversation)
+  would carry it over; worth measuring on device, where relaunches are
+  common.
+- **R6d** (not probed): extension keeps a fixed message count verbatim, not
+  a size. A few long tool results waiting for the next extension can cost
+  more than the summary saves (T2 shows one notes result riding along for
+  two turns). Extending on size as well as count would bound it.
 - **R1f** (not probed): a middleware that rewrites an earlier message in
   place (the roadmap's tool result digests would) must not make
   `HistoryMiddleware` save it again. History stops at the newest message it
@@ -182,7 +209,10 @@ and S12 (`StressKnownIssueTests.swift`). The R1, F1 and R2 tests
 are now unwrapped guards; F1 adds two: a multi-step tool turn extracts
 exactly once, and extraction reads the turn's message after a window trims
 it. R2's guard also checks the model read the real tool's name and that the
-turn is saved with the bad call paired with its result.
+turn is saved with the bad call paired with its result. R6 never had a
+known-issue test; it gets a guard: agents rebuilt per turn with one shared
+cache summarize at most every third turn and never over the whole history
+again.
 
 ## Stress tier: does it hold at scale?
 
@@ -202,10 +232,13 @@ compared.
 | `ConversationRunOptions` | Lets a 1,000-turn chat compare its saved history every 50 or 100 turns (and after the last) instead of after every turn. `HistoryIntegrity` now compares in linear time. |
 | `StressDeviceTests` | The same scenarios against the real on-device model (FoundationModels) through the same reference stack: latency per turn by tenth, p95, first-token time, whether answers name the latest city or an old one, whether the right tool was called, thermal states seen, peak memory. Mac only. |
 
-### Stress baseline (2026-12-13, main 9417e07 with the F1 and R2 fixes)
+### Stress baseline (2026-12-13, main baed0a8 with the F1, R2 and R6 fixes)
 
 Same arms as the main baseline. The quick and full tiers give identical
 verdicts, so none of these depend on size within the ranges tested.
+Merging R6 left every verdict and every avyra-today number unchanged; only
+the avyra+fixes arm, which now shares one summary cache, moved by a few
+tokens.
 
 | Id | Layer | Claim | control | avyra-today | avyra+fixes |
 | --- | --- | --- | --- | --- | --- |

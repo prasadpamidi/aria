@@ -21,15 +21,27 @@ import Foundation
 /// The summary itself becomes a new `.system` message inserted between
 /// the original systems and the kept-recent tail.
 ///
-/// **Cost.** One summarizer call per `beforeStep` where the threshold
-/// is met. The summarizer is typically a cheap LLM (gpt-4o-mini-ish)
-/// — call it once per ~20 conversation turns, not once per turn, so
-/// in practice the amortized cost is small. The middleware does *not*
-/// cache summaries; if you re-run with the same state above-threshold,
-/// you'll re-summarize the same slice. That's fine because in normal
-/// agent flow each turn calls `beforeStep` exactly once.
-/// `HistoryMiddleware` never saves the summary (it saves conversation,
-/// not injected context), so cross-turn reuse has to live here.
+/// **Cost.** `HistoryMiddleware` never saves the summary (it saves
+/// conversation, not injected context), so every turn loads the whole
+/// history again and the trigger stays met for the rest of the thread.
+/// Summarizing the whole older slice on each of those turns is one
+/// hidden model call per turn over an ever longer input. Instead the
+/// summary is kept in a `HistorySummaryCache`, with how much of the
+/// thread it covers, and on later turns:
+///
+/// - **Reused** while fewer than `extendAfterMessages` messages have
+///   left the recent tail since it was made. Those messages are sent
+///   verbatim between the summary and the tail, so nothing is lost.
+/// - **Extended** once that many have built up: the summarizer gets the
+///   previous summary message followed by only the new messages, never
+///   the whole thread again.
+/// - **Rebuilt** from the whole older slice only when the history no
+///   longer starts with what the summary covered (an edited or
+///   different thread).
+///
+/// Apps that build a new middleware for every send (Avyra rebuilds
+/// its agent per message) must pass the same `cache` to each one, or
+/// every turn starts from an empty cache and rebuilds.
 ///
 /// **Graceful degradation.** If the summarizer throws, the middleware
 /// leaves state untouched and the turn proceeds with the full
@@ -67,21 +79,38 @@ public struct HistorySummarizationMiddleware: AgentMiddleware {
     ///     Characters rather than tokens because this layer has no
     ///     `TokenCounter`; the trigger only needs to be roughly right,
     ///     and the assembler enforces the real budget downstream.
+    ///   - extendAfterMessages: How many messages may pile up between
+    ///     the summary and the recent tail, sent verbatim, before the
+    ///     summary is extended to cover them. `nil` means
+    ///     `triggerAfterTurns - keepRecentTurns + 1`: extend once the
+    ///     verbatim part would pass the same count that triggered the
+    ///     first summary, so the prompt stays within what you
+    ///     configured. Lower means more summarizer calls and a
+    ///     shorter prompt between them.
+    ///   - cache: Where summaries live between steps and turns. Pass
+    ///     one instance to every middleware built for the same
+    ///     conversation; the default is private to this middleware.
     ///   - summarizer: Async function the middleware calls with the
-    ///     older non-system slice, returns the summary text that
-    ///     becomes the new `.system` message. Errors are swallowed
-    ///     (state passes through unchanged on failure).
+    ///     messages to summarize, returns the summary text that becomes
+    ///     the new `.system` message. On a first summary it gets the
+    ///     older non-system slice. When extending, the first message is
+    ///     the previous summary (a `.system` message starting with
+    ///     `summaryPrefix`) and the rest are the messages it doesn't
+    ///     cover yet. Errors are swallowed (fail-open, see above).
     public init(
         triggerAfterTurns: Int,
         keepRecentTurns: Int,
         triggerAfterCharacters: Int? = 6000,
+        extendAfterMessages: Int? = nil,
+        cache: HistorySummaryCache = HistorySummaryCache(),
         summarizer: @escaping @Sendable ([Message]) async throws -> String
     ) {
         self.triggerAfterTurns = triggerAfterTurns
         self.keepRecentTurns = keepRecentTurns
         self.triggerAfterCharacters = triggerAfterCharacters
+        self.extendAfterMessages = max(1, extendAfterMessages ?? triggerAfterTurns - keepRecentTurns + 1)
         self.summarizer = summarizer
-        self.cache = SummaryCache()
+        self.cache = cache
     }
 
     // MARK: Public
@@ -101,6 +130,16 @@ public struct HistorySummarizationMiddleware: AgentMiddleware {
             }
         }
 
+        // A later step of the same run carries the summary this
+        // middleware put in on an earlier step. Then the list already
+        // starts after what it covers.
+        let cached = self.cache.entry(threadId: state.threadId)
+        var resumed = false
+        if let cached, let index = systems.firstIndex(of: cached.summary) {
+            systems.remove(at: index)
+            resumed = true
+        }
+
         // Trigger gate: strictly more non-system messages than the
         // threshold, AND there's an actual older slice to summarize
         // after carving out `keepRecentTurns`.
@@ -114,41 +153,40 @@ public struct HistorySummarizationMiddleware: AgentMiddleware {
               nonSystem.count > self.keepRecentTurns else {
             return state
         }
+        let keys = nonSystem.map(Self.key)
 
         let pivot = nonSystem.count - self.keepRecentTurns
         let older = Array(nonSystem.prefix(pivot))
         let recent = Array(nonSystem.suffix(self.keepRecentTurns))
 
-        // Cache check: keyed on (threadId, hash of older slice text).
-        // A cache hit reuses the cached `summaryMessage` verbatim —
-        // including its `createdAt` — so consecutive `beforeStep`
-        // calls with the same older slice produce identical state.
-        let olderHash = Self.olderSliceHash(older)
-        if let cached = self.cache.get(threadId: state.threadId, olderSliceHash: olderHash) {
+        func compacted(_ summary: Message, verbatim: ArraySlice<Message> = []) -> AgentState {
             var newState = state
-            newState.messages = systems + [cached] + recent
+            newState.messages = systems + [summary] + verbatim + recent
             return newState
         }
 
-        // Summarize. Fail-open: any error leaves state untouched.
-        let summary: String
-        do {
-            summary = try await self.summarizer(older)
-        } catch {
-            return state
+        // Reuse or extend the summary of this thread when the older
+        // slice is what it covered plus newer messages.
+        if let entry = cached, let covered = Self.coveredPrefix(of: keys, by: entry, resumed: resumed) {
+            let uncovered = older.dropFirst(covered)
+            if uncovered.count < self.extendAfterMessages {
+                return compacted(entry.summary, verbatim: uncovered)
+            }
+            // Fail-open: keep the summary we have and send the rest
+            // verbatim, which is still shorter than the full history.
+            guard let text = try? await self.summarizer([entry.summary] + uncovered) else {
+                return compacted(entry.summary, verbatim: uncovered)
+            }
+            let coveredKeys = entry.coveredKeys + keys[covered..<pivot]
+            return compacted(self.store(text, coveredKeys: coveredKeys, threadId: state.threadId))
         }
 
-        let summaryMessage = Message.system(
-            "\(Self.summaryPrefix)\n\(summary)"
-        )
-        self.cache.put(
-            threadId: state.threadId,
-            olderSliceHash: olderHash,
-            summaryMessage: summaryMessage
-        )
-        var newState = state
-        newState.messages = systems + [summaryMessage] + recent
-        return newState
+        // First summary of this thread, or the history changed under it.
+        // Fail-open: any error leaves state untouched.
+        guard let text = try? await self.summarizer(older) else {
+            return state
+        }
+        return compacted(self.store(text, coveredKeys: Array(keys[..<pivot]), threadId: state.threadId))
     }
 
     // MARK: Private
@@ -156,64 +194,87 @@ public struct HistorySummarizationMiddleware: AgentMiddleware {
     private let triggerAfterTurns: Int
     private let keepRecentTurns: Int
     private let triggerAfterCharacters: Int?
+    private let extendAfterMessages: Int
     private let summarizer: @Sendable ([Message]) async throws -> String
-    private let cache: SummaryCache
+    private let cache: HistorySummaryCache
 
-    /// Stable hash over the text content of the older slice. Used
-    /// as the cache key so a slice that exactly matches a prior call
-    /// reuses the summary verbatim. Includes roles so a
-    /// user/assistant ordering swap invalidates the cache.
-    private static func olderSliceHash(_ messages: [Message]) -> Int {
+    /// Identifies a message by role and text, so a later history that
+    /// starts with the messages a summary covered can reuse it. Roles
+    /// are included so a user/assistant swap invalidates the cache.
+    private static func key(_ message: Message) -> Int {
         var hasher = Hasher()
-        for message in messages {
-            hasher.combine(message.role.rawValue)
-            hasher.combine(message.textContent)
-        }
+        hasher.combine(message.role.rawValue)
+        hasher.combine(message.textContent)
         return hasher.finalize()
+    }
+
+    /// How many leading messages of `keys` the summary already covers,
+    /// or `nil` if the list doesn't continue from it.
+    private static func coveredPrefix(
+        of keys: [Int],
+        by entry: HistorySummaryCache.Entry,
+        resumed: Bool
+    ) -> Int? {
+        if resumed {
+            // The covered messages were replaced by the summary itself.
+            return 0
+        }
+        let count = entry.coveredKeys.count
+        guard count <= keys.count, keys.prefix(count).elementsEqual(entry.coveredKeys) else {
+            return nil
+        }
+        return count
+    }
+
+    private func store(_ text: String, coveredKeys: [Int], threadId: String) -> Message {
+        let summary = Message.system("\(Self.summaryPrefix)\n\(text)")
+        self.cache.put(threadId: threadId, HistorySummaryCache.Entry(summary: summary, coveredKeys: coveredKeys))
+        return summary
     }
 }
 
-// MARK: - SummaryCache
+// MARK: - HistorySummaryCache
 
-/// Per-process LRU-ish cache of summary messages, keyed on
-/// `(threadId, hash-of-older-slice)`. Reference-typed so the enclosing
-/// `HistorySummarizationMiddleware` struct can mutate it from
-/// non-mutating methods.
+/// The summary of each thread and how much of the thread it covers,
+/// shared by every `HistorySummarizationMiddleware` given the same
+/// instance.
 ///
-/// One entry per `threadId` is enough — a new older-slice hash
-/// overwrites the prior cached summary for that thread. (When the
-/// slice changes, the prior summary is stale anyway.)
+/// Hold one for as long as the conversation lives (an app-scoped
+/// object) and pass it to each middleware you build for it. One entry
+/// per thread: a newer summary replaces the older one. Kept in memory
+/// only; after a relaunch the first turn over the trigger summarizes
+/// again.
 ///
 /// `@unchecked Sendable` because the lock guarantees serialized
 /// access; Swift 6's checker can't infer that from `NSLock`.
-private final class SummaryCache: @unchecked Sendable {
+public final class HistorySummaryCache: @unchecked Sendable {
+    // MARK: Lifecycle
+
+    public init() { }
+
     // MARK: Internal
 
-    func get(threadId: String, olderSliceHash: Int) -> Message? {
-        self.lock.lock()
-        defer { self.lock.unlock() }
-        guard let entry = self.entries[threadId],
-              entry.olderSliceHash == olderSliceHash else {
-            return nil
-        }
-        return entry.summaryMessage
+    struct Entry {
+        let summary: Message
+        /// One key per leading non-system message of the thread that
+        /// the summary covers, to check a later history still starts
+        /// with them.
+        let coveredKeys: [Int]
     }
 
-    func put(threadId: String, olderSliceHash: Int, summaryMessage: Message) {
+    func entry(threadId: String) -> Entry? {
         self.lock.lock()
         defer { self.lock.unlock() }
-        self.entries[threadId] = Entry(
-            olderSliceHash: olderSliceHash,
-            summaryMessage: summaryMessage
-        )
+        return self.entries[threadId]
+    }
+
+    func put(threadId: String, _ entry: Entry) {
+        self.lock.lock()
+        defer { self.lock.unlock() }
+        self.entries[threadId] = entry
     }
 
     // MARK: Private
-
-    private struct Entry {
-        let olderSliceHash: Int
-        let summaryMessage: Message
-    }
 
     private let lock = NSLock()
     private var entries: [String: Entry] = [:]
