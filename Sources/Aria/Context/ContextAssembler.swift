@@ -502,44 +502,23 @@ public struct DefaultContextAssembler: ContextAssembler {
         // Whole messages, not just their text: an assistant turn that
         // only requests a tool has no body and is not free.
         let cost = { (message: Message) in self.tokenCounter.count(message: message) }
-        var total = messages.reduce(0) { $0 + cost($1) }
+        let total = messages.reduce(0) { $0 + cost($1) }
         guard total > limit else {
             return WindowedHistory(messages: messages, dropped: 0, tokens: total)
         }
 
-        var kept = messages
-        var dropped = 0
-        // Drop oldest non-system messages first. System messages carry
-        // instructions and recalled context; removing them changes
-        // behaviour rather than merely shortening it.
-        var index = 0
-        while total > limit, index < kept.count {
-            if kept[index].role == .system {
-                index += 1
-                continue
-            }
-            // Never drop the final message — the model needs something
-            // to respond to, even if it alone exceeds the budget.
-            if index == kept.count - 1 {
-                break
-            }
-            total -= cost(kept[index])
-            kept.remove(at: index)
-            dropped += 1
-        }
-
-        // A tool result whose originating assistant call was just
-        // dropped is worse than useless: the model sees an answer to a
-        // question it has no record of asking.
-        while let first = kept.first(where: { $0.role != .system }),
-              first.role == .tool,
-              kept.count > 1,
-              let position = kept.firstIndex(where: { $0.role != .system }) {
-            total -= cost(kept[position])
-            kept.remove(at: position)
-            dropped += 1
-        }
-
-        return WindowedHistory(messages: kept, dropped: dropped, tokens: total)
+        // Whole turns, oldest first, and within the newest turn whole
+        // call-and-result pieces. Dropping message by message could
+        // cut an assistant's call and keep its result, so the model
+        // reads an answer to a question it has no record of asking.
+        // System messages carry instructions and recalled context;
+        // removing them changes behaviour rather than merely
+        // shortening it, so they stay.
+        let trimmed = ConversationTurns.trim(messages, cost: cost) { _, tokens in tokens <= limit }
+        return WindowedHistory(
+            messages: trimmed.messages,
+            dropped: trimmed.dropped,
+            tokens: trimmed.messages.reduce(0) { $0 + cost($1) }
+        )
     }
 }

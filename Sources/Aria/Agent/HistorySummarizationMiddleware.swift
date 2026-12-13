@@ -16,8 +16,11 @@ import Foundation
 ///
 /// **What it preserves.** All pre-existing system messages stay above
 /// the summary (instructions + RAG recall don't get summarized).
-/// The most recent `keepRecentTurns` non-system messages survive
-/// verbatim (recent turns are usually the most context-sensitive).
+/// At least the most recent `keepRecentTurns` non-system messages
+/// survive verbatim (recent turns are usually the most
+/// context-sensitive), widened back to the start of their turn so the
+/// summary never splits a question from its answer or a tool call
+/// from its result.
 /// The summary itself becomes a new `.system` message inserted between
 /// the original systems and the kept-recent tail.
 ///
@@ -63,8 +66,10 @@ public struct HistorySummarizationMiddleware: AgentMiddleware {
     ///     exceeds this number, the middleware fires. Equality is the
     ///     boundary; strict-greater-than triggers.
     ///   - keepRecentTurns: How many of the most recent non-system
-    ///     messages to keep verbatim (not summarized). Anything older
-    ///     gets compressed.
+    ///     messages to keep verbatim (not summarized), at least. The
+    ///     kept part starts at the user message of the turn this count
+    ///     lands in, so it can be longer. Anything older gets
+    ///     compressed.
     ///   - triggerAfterCharacters: Fires when the non-system history
     ///     exceeds this many characters, regardless of message count.
     ///     `nil` disables the size trigger.
@@ -149,15 +154,22 @@ public struct HistorySummarizationMiddleware: AgentMiddleware {
         let characters = nonSystem.reduce(0) { $0 + $1.textContent.count }
         let overCount = nonSystem.count > self.triggerAfterTurns
         let overSize = self.triggerAfterCharacters.map { characters > $0 } ?? false
-        guard overCount || overSize,
-              nonSystem.count > self.keepRecentTurns else {
+        // Keep at least `keepRecentTurns` messages, from the start of
+        // the turn the count lands in: a cut mid-turn can keep a tool
+        // result without its call, which FoundationModels refuses
+        // ("Unable to tokenize prompt"), and opens the request with a
+        // reply. Nothing to summarize if that turn is the first.
+        let pivot = ConversationTurns.turnStart(
+            atOrBefore: nonSystem.count - self.keepRecentTurns,
+            in: nonSystem
+        )
+        guard overCount || overSize, pivot > 0 else {
             return state
         }
         let keys = nonSystem.map(Self.key)
 
-        let pivot = nonSystem.count - self.keepRecentTurns
         let older = Array(nonSystem.prefix(pivot))
-        let recent = Array(nonSystem.suffix(self.keepRecentTurns))
+        let recent = Array(nonSystem.suffix(from: pivot))
 
         func compacted(_ summary: Message, verbatim: ArraySlice<Message> = []) -> AgentState {
             var newState = state

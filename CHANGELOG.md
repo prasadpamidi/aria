@@ -39,6 +39,10 @@ and Aria adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   summaries are reused and extended), a `sharedSummaryCache` candidate, and
   an R6 regression guard. R6 now also requires each later turn to send a
   summary.
+- Harness eval: S12c hypothesis (the step that answers a turn still sees
+  every result that turn fetched; a known issue when one turn holds more
+  calls than the window), a `longTurn(lookups:)` stress script, and
+  `StepMeasurement.toolResultCallIds`.
 
 ### Fixed
 
@@ -70,6 +74,16 @@ and Aria adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `triggerAfterTurns - keepRecentTurns + 1`) pile up. Summaries live in a new
   `HistorySummaryCache`; apps that build middleware per send must pass one
   shared instance (`cache:`) to get the reuse.
+- **Trimmed history could keep a tool result without its call.**
+  `HistoryWindowMiddleware` and `HistorySummarizationMiddleware` cut by
+  message count, so the edge could fall between an assistant's tool call and
+  its result, or after the user's question. FoundationModels refuses such a
+  request ("Unable to tokenize prompt"). Both now trim whole turns (a user
+  message up to the next one); summarization keeps at least
+  `keepRecentTurns` messages, widened back to the start of their turn. When
+  the newest turn alone is over the window, only whole call-and-result
+  pieces between its question and its newest step are dropped. The context
+  assembler's history window does the same.
 
 ## [0.13.0] - 2026-09-09
 

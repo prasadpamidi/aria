@@ -3,7 +3,7 @@ import Foundation
 // MARK: - HistoryWindowMiddleware
 
 /// Caps the message history passed to the provider on every step,
-/// trimming oldest user/assistant turns until both a turn-count limit
+/// dropping the oldest whole turns until both a message-count limit
 /// and a token-budget limit are satisfied.
 ///
 /// **What this is for.** Persistent `ChatHistory` (loaded by
@@ -17,11 +17,14 @@ import Foundation
 ///
 /// **What it preserves.** System messages always survive — they carry
 /// the agent's instructions and dropping them would change the model's
-/// behavior. Tool messages stay paired with the assistant turn that
-/// emitted the tool call (dropping a tool result without its
-/// originating call leaves the model confused). The most recent
-/// assistant + user turns always survive even if both caps want to
-/// drop them — the provider needs *something* to respond to.
+/// behavior. History goes a whole turn at a time (a user message and
+/// everything up to the next one), so a tool result never stays
+/// without the call that produced it and the window never opens with
+/// a reply. That used to happen when the edge fell mid-turn, and
+/// FoundationModels refuses such a request ("Unable to tokenize
+/// prompt"). The newest turn always survives: if it alone is over a
+/// cap, only whole call-and-result pieces between its question and
+/// its last step go.
 ///
 /// **What it does not do.** No I/O. No persistence side-effects.
 /// `HistoryMiddleware` keeps writing every turn to storage (so future
@@ -47,11 +50,11 @@ public struct HistoryWindowMiddleware: AgentMiddleware {
     /// - Parameters:
     ///   - maxTurns: Maximum number of non-system messages to keep.
     ///     Counts user/assistant/tool messages; system messages are
-    ///     always preserved on top. `nil` disables the turn cap.
+    ///     always preserved on top. Whole turns drop, so fewer may be
+    ///     kept. `nil` disables the cap.
     ///   - maxTokens: Maximum total token budget across ALL messages
-    ///     (system + history). When exceeded, oldest non-system
-    ///     messages drop until the budget fits. `nil` disables the
-    ///     token cap.
+    ///     (system + history). When exceeded, the oldest whole turns
+    ///     drop until the budget fits. `nil` disables the token cap.
     ///   - tokenCounter: Optional per-message token counter. Defaults
     ///     to `max(1, message.textContent.count / 4)` — a rough
     ///     average across English text and code. Inject a real
@@ -99,37 +102,12 @@ public struct HistoryWindowMiddleware: AgentMiddleware {
         guard maxTurns != nil || maxTokens != nil else {
             return messages
         }
-        // Partition: system messages (always kept on top, in original
-        // order) vs non-system (the windowable tail).
-        var systems: [Message] = []
-        var tail: [Message] = []
-        for message in messages {
-            if message.role == .system {
-                systems.append(message)
-            } else {
-                tail.append(message)
-            }
-        }
-
-        // Apply the turn cap to the tail first — cheap to compute.
-        if let maxTurns, tail.count > maxTurns {
-            // Keep the last `maxTurns` non-system messages.
-            tail = Array(tail.suffix(maxTurns))
-        }
-
-        // Then apply the token cap. Drop oldest tail messages until
-        // (systems + tail) fits the budget. Always keep at least one
-        // tail message so the provider has something to respond to.
-        if let maxTokens {
-            let systemTokens = systems.reduce(0) { $0 + tokenCounter($1) }
-            var tailTokens = tail.reduce(0) { $0 + tokenCounter($1) }
-            while systemTokens + tailTokens > maxTokens, tail.count > 1 {
-                let dropped = tail.removeFirst()
-                tailTokens -= tokenCounter(dropped)
-            }
-        }
-
-        return systems + tail
+        // Whole turns, oldest first, so a tool call never leaves
+        // without its result and the window never opens mid-turn.
+        // System messages are kept and cost against the token cap.
+        return ConversationTurns.trim(messages, cost: tokenCounter) { count, tokens in
+            count <= (maxTurns ?? .max) && tokens <= (maxTokens ?? .max)
+        }.messages
     }
 
     // MARK: Private

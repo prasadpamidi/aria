@@ -61,7 +61,7 @@ exercised even when extraction is broken, and a turn can end in a model error
 Ids match the harness roadmap (R = reliability, F = facts/memory,
 T = tools, M = mobile, A = assembly).
 
-## Baseline (2026-12-13, after the R6 fix on top of the R2 fix)
+## Baseline (2026-12-13, after the S12 fix on top of R1, F1, R2 and R6)
 
 Arms: `control` is history only, `avyra-today` is `.avyraDefaults`,
 `avyra+fixes` adds the remaining candidates (extraction metadata read from
@@ -77,7 +77,7 @@ and a RAG minimum score of 0.3.
 | R2b | loop | A model that keeps calling a made-up tool still answers the turn. | fails | fails | fails |
 | F1 | memory | Automatic fact extraction runs once per user turn. | fails | holds | holds |
 | F1b | memory | Facts the user states are proposed for memory on that turn. | fails | holds | holds |
-| F1c | memory | Each proposed fact carries the words of the turn that stated it, even after the window trims them. | fails | fails | holds |
+| F1c | memory | Each proposed fact carries the words of the turn that stated it, even after the window trims them. | fails | holds | holds |
 | F2 | memory | When a fact changes (a move), the new value replaces the old one. | inconclusive | fails | fails |
 | F3 | recall | Turns unrelated to the user recall no personal memories. | inconclusive | fails | holds |
 | F3b | recall | Turns about the user recall the relevant, current fact. | inconclusive | fails | fails |
@@ -101,8 +101,7 @@ one.
 The cache only helps if it outlives the agent. Avyra builds new middleware
 on every send, so **avyra-today still fails R6** (16 of 16) until Avyra
 holds one `HistorySummaryCache` app-wide and passes it in; `avyra+fixes`
-models that and holds (6 of 16). That is the Avyra follow-up, alongside
-F1c's.
+models that and holds (6 of 16). That is the Avyra follow-up.
 
 The open problems after it:
 
@@ -110,8 +109,6 @@ The open problems after it:
   user's message.
 - **R2b**: a model that keeps calling a made-up tool spends all 10 steps on
   it and ends the turn with no answer.
-- **F1c**: Avyra's metadata closure reads the final state, so a fact from a
-  long tool turn gets an empty `sourceText`.
 - **F2 / F3b**: a move is stored beside the old city, and both are recalled.
 - **F3**: Avyra recalls with no minimum score (0 of 6 off-topic turns
   clean).
@@ -119,7 +116,32 @@ The open problems after it:
 - **M5**: still up to 2 hidden model calls in a turn with the fixes (mean
   1.39), 3 on avyra-today (mean 1.82).
 
-### What changed since the previous baseline (the R2 fix)
+### What changed since the previous baseline (the S12 fix)
+
+Trimming now works on whole turns (a user message up to the next one) and,
+inside the newest turn, on whole call-and-result pieces, through one helper
+(`ConversationTurns`) used by `HistoryWindowMiddleware`,
+`HistorySummarizationMiddleware` and the assembler's history window.
+Summarization still keeps at least `keepRecentTurns` messages, widened back
+to the question of the turn that count lands in; if that turn is the first,
+there is nothing whole to summarize and it leaves the history alone.
+
+- **F1c** avyra-today: fails → holds (1 → 2 of 2 proposals carry their
+  turn's words). The window used to cut the current turn's question out of
+  a long tool turn, and Avyra's metadata closure reads the final state; the
+  newest turn's question is now never trimmed. Avyra's 2-argument
+  `extraMetadata` switch is still the sturdier form, but no longer fixes a
+  failing claim.
+- **T2** avyra+fixes: tool tokens, last 3 turns 1,137 → 1,744 (growth 1 →
+  1.13×, still holds). Tool definitions are unchanged (the same two tools
+  every step); the rise is tool *results*: a notes result is now kept with
+  its call for as long as its turn is, where a message-count cut used to
+  drop it mid-turn.
+- **R6** guard: the first summary now reads 4 messages, not 5 (turns 1–2;
+  keeping 4 would have started mid-turn 3).
+- Every other verdict and number is unchanged.
+
+### Previous change (the R6 fix)
 
 - **R6** avyra+fixes: fails → holds (16 → 6 of 16 turns summarize, 100% →
   37.5%). R6 now also requires every turn from the first summary on to send
@@ -204,8 +226,9 @@ before it becomes a fix.
 `Tests/AriaTests/Eval/KnownIssueRegressionTests.swift` pins confirmed bugs as
 Swift Testing `withKnownIssue` tests. They pass while the bug exists and fail
 the moment it is fixed, which is the signal to delete the wrapper and keep the
-test as a regression guard. Open today: R1d, R2b, and from the stress tier S9, S9b
-and S12 (`StressKnownIssueTests.swift`). The R1, F1 and R2 tests
+test as a regression guard. Open today: R1d, R2b, and from the stress tier S9
+and S12c (`StressKnownIssueTests.swift`). S12, S12b and S9b are unwrapped
+guards since the S12 fix. The R1, F1 and R2 tests
 are now unwrapped guards; F1 adds two: a multi-step tool turn extracts
 exactly once, and extraction reads the turn's message after a window trims
 it. R2's guard also checks the model read the real tool's name and that the
@@ -232,21 +255,21 @@ compared.
 | `ConversationRunOptions` | Lets a 1,000-turn chat compare its saved history every 50 or 100 turns (and after the last) instead of after every turn. `HistoryIntegrity` now compares in linear time. |
 | `StressDeviceTests` | The same scenarios against the real on-device model (FoundationModels) through the same reference stack: latency per turn by tenth, p95, first-token time, whether answers name the latest city or an old one, whether the right tool was called, thermal states seen, peak memory. Mac only. |
 
-### Stress baseline (2026-12-13, main baed0a8 with the F1, R2 and R6 fixes)
+### Stress baseline (2026-12-13, after the S12 fix)
 
 Same arms as the main baseline. The quick and full tiers give identical
 verdicts, so none of these depend on size within the ranges tested.
-Merging R6 left every verdict and every avyra-today number unchanged; only
-the avyra+fixes arm, which now shares one summary cache, moved by a few
-tokens.
+The S12 fix turned S12, S12b and S9b from fails to holds on both Avyra arms
+and moved nothing else; S12c is new.
 
 | Id | Layer | Claim | control | avyra-today | avyra+fixes |
 | --- | --- | --- | --- | --- | --- |
 | S1 | history | Every message of a 200–1,000-turn chat is saved exactly once, in order. | holds | holds | holds |
 | S2 | cost | Tokens per request stay flat as a chat grows: the last tenth of turns costs ≤ 1.25× the second tenth. | fails | holds | holds |
 | S3 | context | Every request fits a 4,096-token on-device window, at any chat length, tool count or result size. | fails | holds | holds |
-| S12 | context | Every tool result in a request arrives with the call that produced it. | holds | fails | fails |
-| S12b | context | Every request's conversation starts at a user message. | holds | fails | fails |
+| S12 | context | Every tool result in a request arrives with the call that produced it. | holds | holds | holds |
+| S12b | context | Every request's conversation starts at a user message. | holds | holds | holds |
+| S12c | context | The step that answers a turn still sees every result that turn fetched. | holds | fails | fails |
 | S4 | recall | Hundreds of turns after a fact changes, asking about it recalls the latest value and not the old ones. | inconclusive | fails | fails |
 | S5 | recall | Facts stated in the first turns are still recalled hundreds of turns later. | inconclusive | holds | holds |
 | T3 | tools | With 50–200 tools whose names overlap, the tool a turn needs is offered. | holds | fails | fails |
@@ -255,7 +278,7 @@ tokens.
 | S6 | context | A 50–500 KB tool result reaches the model cut to its share of the window (≤ 25% of 4,096 tokens). | fails | holds | holds |
 | S7 | cost | Old large results don't pile up: the request after the last result carries ≤ 1.25× the result tokens of the one after the first. | fails | inconclusive | inconclusive |
 | S9 | context | The question right after a large result can still see that result (cut down, not dropped). | holds | fails | fails |
-| S9b | context | The model answering from a large result still sees the question that asked for it. | holds | fails | fails |
+| S9b | context | The model answering from a large result still sees the question that asked for it. | holds | holds | holds |
 | S8 | history | Saved history grows with the conversation, not the payload: a large result adds ≤ 8 KB to it. | fails | fails | fails |
 
 Full-tier numbers for avyra-today:
@@ -280,12 +303,13 @@ Full-tier numbers for avyra-today:
   result to its 749-token share (S6). But `HistoryWindowMiddleware` counts the
   raw result (13,000 to 130,000 tokens) against its 4,000-token cap and drops
   it whole: the next turn's question about it sees no result at all, 18 of 18
-  times (S9), and even the step that answers from the result has lost the
-  user's question, 18 of 18 (S9b). S7 is inconclusive because nothing carries
+  times (S9). The step that answers from the result used to lose the user's
+  question too (S9b, 18 of 18); since the S12 fix the newest turn keeps its
+  question and the whole turn goes only once it is no longer the newest. S7 is inconclusive because nothing carries
   over to pile up. Saved history grows by the full payload, 2.7 MB after six
   500 KB results (S8): expected until the roadmap's result digests exist.
 
-- **Tool results get cut from their calls (S12).** This is what broke the
+- **Tool results got cut from their calls (S12, fixed).** This is what broke the
   device. FoundationModels runs tools itself, so Aria saves such a turn as
   the user message, one reply carrying the calls, then the results.
   Summarization keeps the last four *messages* and the window the last
@@ -293,16 +317,25 @@ Full-tier numbers for avyra-today:
   goes system → tool → user. The `-device-shape` scripts replay the long and
   many-tools chats in that shape (`ConversationScript.providerRunsTools`):
   the 200-turn chat first orphans a result at turn 15, two turns after its
-  weather lookup. The token window does the same to large results (S9b). 26
-  of 2,113 requests are affected in the full tier.
-- **Requests start mid-turn (S12b).** From turn 5 of every long chat (turn 3
-  with tools), almost every request opens with the assistant's reply, by the
-  same count-based cut. The device has not shown this to fail on its own.
+  weather lookup. The token window did the same to large results (S9b). 26
+  of 2,113 requests were affected in the full tier; none are now (0 of 2,127
+  on avyra-today).
+- **Requests started mid-turn (S12b, fixed).** From turn 5 of every long
+  chat (turn 3 with tools), almost every request opened with the assistant's
+  reply, by the same count-based cut (452 of 491 in the quick tier). Now 0.
+- **A turn longer than the window loses its own results (S12c, new).**
+  `longTurn(lookups:)` makes 8 weather calls in one turn: 17 messages
+  against Avyra's 16. The window keeps the question and the newest step and
+  drops the oldest call-and-result piece between them, so the answer sees 7
+  of the 8 results it fetched. Whole pieces go, so nothing is orphaned, but
+  the model may fetch the missing one again. The control holds. (12 calls
+  would hit the agent's `maxSteps` of 10 first, which is why the script
+  makes 8.)
 
-`StressKnownIssueTests` pins S9, S9b, S12 (summary, window and token
-window) and S12b as known issues,
-and pins S9's cause: without the token window, the assembler alone keeps the
-result, cut to size.
+`StressKnownIssueTests` pins S9 and S12c as known issues and pins S9's
+cause: without the token window, the assembler alone keeps the result, cut
+to size. Its S12 (summary, window and token window), S12b and S9b tests are
+now guards.
 
 ### On device: first baseline (Mac, 2026-12-13)
 
@@ -334,10 +367,14 @@ and tests pass and every deterministic verdict matches Linux.
   in the bridges (`MCPToolFMBridge`, `JSPluginFMBridge`, workflows) with the
   same per-result limit, or move FoundationModels tool calls into Aria's loop
   so the assembler sees them.
-- **S12 fix direction** (not tried): summarize and window by turn
-  boundaries (cut only before a user message, never between a call and its
-  result) instead of by message count. Success: S12 and S12b hold, and the
-  device isolation test passes every stack for 30 turns.
+- **S12 on device** (fixed on Linux, device run pending): the isolation
+  test (`testTokenizeIsolationOnDevice`) should now pass every stack for 30
+  turns. If the window or summarization stacks still fail, the trigger was
+  not only the orphaned result.
+- **S12c fix candidates** (not tried): count a turn's own results against
+  a separate allowance instead of the history cap, or replace an old
+  in-turn result with a one-line digest rather than dropping it (the
+  roadmap's result digests).
 - **S13b** (device, measured once): even with results bounded, 2 of 8 large
   result turns overflowed and turns took 10–17 s. The 749-token share may be
   too large for FoundationModels' real tokenizer, or the bound misses what

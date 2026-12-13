@@ -75,6 +75,14 @@
             try Self.publish(runs)
         }
 
+        /// S12c on device: one turn with more calls than the window
+        /// holds. After the S12 fix it must not fail to tokenize; the
+        /// report shows whether the answer still names all eight cities.
+        func testLongTurnOnDevice() async throws {
+            let run = await Self.run(StressFixtures.longTurn(lookups: 8))
+            try Self.publish([run])
+        }
+
         func testManyToolsOnDevice() async throws {
             var runs: [DeviceRun] = []
             for count in [50, 200] {

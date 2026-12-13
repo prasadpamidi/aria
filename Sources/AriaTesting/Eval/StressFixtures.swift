@@ -281,6 +281,36 @@ public enum StressFixtures {
         )
     }
 
+    // MARK: Long turns
+
+    /// A few ordinary turns, then one turn that makes `lookups` calls
+    /// before it answers, then a follow-up.
+    ///
+    /// The long chats spread their calls one per turn. Here a single
+    /// turn holds more messages than Avyra's 16-message window, so the
+    /// window has to cut inside the turn it is answering. Keep
+    /// `lookups` under the agent's `maxSteps` (10 by default), or the
+    /// loop stops before the turn finishes and that is what you
+    /// measure.
+    public static func longTurn(lookups: Int) -> ConversationScript {
+        let places = (0..<lookups).map { "City \($0 + 1)" }
+        var turns = (1...4).map { index in
+            ConversationTurn("Message \(index): tell me something about \(Self.topics[index % Self.topics.count])")
+        }
+        turns.append(ConversationTurn(
+            "Compare today's weather in \(places.joined(separator: ", "))",
+            calls: places.map { ScriptedToolCall("simplemcp__get_weather", arguments: ["city": .string($0)]) },
+            reply: "Compared \(lookups) cities."
+        ))
+        turns.append(ConversationTurn("Which was warmest?"))
+        return ConversationScript(
+            name: "stress-long-turn-\(lookups)",
+            note: "One turn that makes \(lookups) tool calls before answering, after four short turns.",
+            tools: [ConversationFixtures.weather],
+            turns: turns
+        )
+    }
+
     // MARK: Catalog inputs
 
     public static func longChats(_ scale: StressScale) -> [ConversationScript] {
