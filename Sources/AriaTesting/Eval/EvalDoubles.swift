@@ -44,7 +44,7 @@ public struct BagOfWordsEmbedder: Embedder {
             .split { !$0.isLetter && !$0.isNumber }
             .map(String.init)
             .filter { $0.count > 1 && !Self.stopWords.contains($0) }
-            .map(Self.fold)
+            .map(self.fold)
     }
 
     // MARK: Private

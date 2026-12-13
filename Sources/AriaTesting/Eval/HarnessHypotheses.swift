@@ -12,24 +12,6 @@ import Foundation
 public enum HarnessHypotheses {
     // MARK: Public
 
-    public static var all: [Hypothesis] {
-        [
-            Self.historySavedExactly,
-            Self.injectedContextNotSaved,
-            Self.unknownToolRecoverable,
-            Self.extractionRunsEachTurn,
-            Self.statedFactsProposed,
-            Self.changedFactReplacesOld,
-            Self.offTopicRecallsNothing,
-            Self.onTopicRecallsFact,
-            Self.followUpKeepsTool,
-            Self.toolCostFlat,
-            Self.requestsFitBudget,
-            Self.oneHiddenCallPerTurn,
-            Self.summariesReused,
-        ]
-    }
-
     // MARK: History and loop
 
     public static let historySavedExactly = Hypothesis(
@@ -267,9 +249,27 @@ public enum HarnessHypotheses {
         )
     }
 
+    public static var all: [Hypothesis] {
+        [
+            historySavedExactly,
+            injectedContextNotSaved,
+            unknownToolRecoverable,
+            extractionRunsEachTurn,
+            statedFactsProposed,
+            changedFactReplacesOld,
+            offTopicRecallsNothing,
+            onTopicRecallsFact,
+            followUpKeepsTool,
+            toolCostFlat,
+            requestsFitBudget,
+            oneHiddenCallPerTurn,
+            summariesReused,
+        ]
+    }
+
     // MARK: Private
 
-    private static func mean<C: Collection>(_ values: C) -> Double where C.Element == Double {
+    private static func mean(_ values: some Collection<Double>) -> Double {
         values.isEmpty ? 0 : values.reduce(0, +) / Double(values.count)
     }
 

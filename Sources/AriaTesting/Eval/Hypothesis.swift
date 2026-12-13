@@ -212,7 +212,7 @@ public struct HarnessEvalReport: Sendable {
                 continue
             }
             let cells = self.arms.map { arm in
-                self.result(id, arm: arm).map { $0.assessment.verdict.rawValue } ?? "-"
+                self.result(id, arm: arm).map(\.assessment.verdict.rawValue) ?? "-"
             }
             lines.append(
                 "| \(id) | \(first.hypothesis.layer.rawValue) | \(first.hypothesis.claim) | "

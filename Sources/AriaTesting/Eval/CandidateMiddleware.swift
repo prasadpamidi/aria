@@ -1,8 +1,6 @@
 import Aria
 import Foundation
 
-// MARK: - Candidate middleware
-
 // Prototypes of proposed fixes, kept in the testing module so a
 // hypothesis can be run against "today" and "with the fix" side by
 // side before anything changes in Aria itself. They are deliberately

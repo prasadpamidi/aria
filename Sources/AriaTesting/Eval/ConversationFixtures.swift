@@ -148,7 +148,7 @@ public enum ConversationFixtures {
 
     /// The weather tool the fixtures use, executable.
     public static var weatherTool: AnyTool {
-        Self.weather.anyTool
+        weather.anyTool
     }
 
     // MARK: Internal

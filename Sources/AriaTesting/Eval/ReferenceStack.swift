@@ -58,10 +58,14 @@ public struct ReferenceStackConfiguration: Sendable {
     }
 
     public struct Summarization: Sendable {
+        // MARK: Lifecycle
+
         public init(triggerAfterTurns: Int, keepRecentTurns: Int) {
             self.triggerAfterTurns = triggerAfterTurns
             self.keepRecentTurns = keepRecentTurns
         }
+
+        // MARK: Public
 
         public let triggerAfterTurns: Int
         public let keepRecentTurns: Int
