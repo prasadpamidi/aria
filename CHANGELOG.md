@@ -63,6 +63,19 @@ and Aria adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- **A side effect never runs twice because the app was killed (G2).** New
+  `ToolCallLedger` (in memory in core, `GRDBToolCallLedger` /
+  `GRDBStorage.toolCallLedger` in `AriaApple`). With
+  `AgentConfig.toolCallLedger`, every tool call, the FoundationModels
+  provider's included, is journaled before it runs (pending, started,
+  finished) and closed once its step is saved; a call that cannot be
+  recorded is not run. `HistoryMiddleware(history:toolCallLedger:)`
+  writes the calls a killed run left open back into the thread (the result,
+  or "outcome unknown"), and a repeat of one is answered from its record
+  instead of running. A cancelled run no longer saves the step whose tools
+  it cut off. New G2 eval hypothesis (the app killed at every point of a
+  two-side-effect turn, then relaunched) and `CrashPlan` eval tooling.
+
 - **Every tool call takes one path, whoever runs it (G1).** Tools that
   FoundationModels ran inside its own session skipped the loop's
   safeguards: a hung tool held the turn for as long as it hung, and a tool

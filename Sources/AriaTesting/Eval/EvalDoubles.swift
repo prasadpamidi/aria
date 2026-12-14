@@ -256,3 +256,124 @@ final class RunawayScriptedProvider: LLMProvider, @unchecked Sendable {
         self.lock.unlock()
     }
 }
+
+// MARK: - SeesEarlierCallsModel
+
+/// A scripted model that reads its context the way a real one would
+/// after a relaunch (G2): it skips a scripted call the conversation
+/// already shows done, meaning the same tool with the same arguments
+/// and a result, including one that says its outcome is unknown and not
+/// to repeat it. A call the thread does not show, or shows as not run,
+/// it makes again.
+final class SeesEarlierCallsModel: LLMProvider, @unchecked Sendable {
+    // MARK: Lifecycle
+
+    init(_ base: any LLMProvider) {
+        self.base = base
+    }
+
+    // MARK: Internal
+
+    var capabilities: ProviderCapabilities {
+        self.base.capabilities
+    }
+
+    func stream(
+        messages: [Message],
+        tools: [ToolDefinition],
+        options: GenerationOptions
+    ) -> AsyncThrowingStream<ProviderEvent, any Error> {
+        let done = Self.doneCalls(in: messages)
+        let base = self.base
+        return AsyncThrowingStream { continuation in
+            let task = Task {
+                do {
+                    for event in try await Self.nextScene(
+                        of: base,
+                        messages: messages,
+                        tools: tools,
+                        options: options,
+                        done: done
+                    ) {
+                        continuation.yield(event)
+                    }
+                    continuation.finish()
+                } catch {
+                    continuation.finish(throwing: error)
+                }
+            }
+            continuation.onTermination = { _ in task.cancel() }
+        }
+    }
+
+    // MARK: Private
+
+    private let base: any LLMProvider
+
+    /// The next scene that makes a call not already done, or replies,
+    /// with done calls left out. A scene that only made done calls is
+    /// skipped: the model moves on.
+    private static func nextScene(
+        of base: any LLMProvider,
+        messages: [Message],
+        tools: [ToolDefinition],
+        options: GenerationOptions,
+        done: [ToolCall]
+    ) async throws -> [ProviderEvent] {
+        while true {
+            var events: [ProviderEvent] = []
+            for try await event in base.stream(messages: messages, tools: tools, options: options) {
+                events.append(event)
+            }
+            let dropped = Set(events.compactMap { event -> String? in
+                if case let .toolCallStart(call) = event, Self.repeats(event, of: done) {
+                    return call.id
+                }
+                return nil
+            })
+            let kept = events.filter { event in
+                if case let .toolCallEnd(id) = event {
+                    return !dropped.contains(id)
+                }
+                return !Self.repeats(event, of: done)
+            }
+            let stopsForTools = events.contains { event in
+                if case .messageStop(.toolUse) = event {
+                    true
+                } else {
+                    false
+                }
+            }
+            if events.contains(where: Self.isCall), !kept.contains(where: Self.isCall), stopsForTools {
+                continue
+            }
+            return kept
+        }
+    }
+
+    private static func doneCalls(in messages: [Message]) -> [ToolCall] {
+        let answered = Set(messages.compactMap { message -> String? in
+            guard message.role == .tool, !message.textContent.contains("was not run") else {
+                return nil
+            }
+            return message.toolCallId
+        })
+        return messages.flatMap(\.toolCalls).filter { answered.contains($0.id) }
+    }
+
+    private static func repeats(_ event: ProviderEvent, of done: [ToolCall]) -> Bool {
+        switch event {
+        case let .toolCallStart(call), let .toolCallExecuted(call, _):
+            done.contains { $0.name == call.name && $0.arguments == call.arguments }
+        default:
+            false
+        }
+    }
+
+    private static func isCall(_ event: ProviderEvent) -> Bool {
+        switch event {
+        case .toolCallStart, .toolCallExecuted: true
+        default: false
+        }
+    }
+}

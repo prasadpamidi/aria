@@ -22,7 +22,8 @@ public struct AgentConfig: Sendable {
         contextAssembler: (any ContextAssembler)? = nil,
         contextBudget: ContextBudget? = nil,
         toolResultPolicy: ToolResultPolicy? = nil,
-        onToolInvocation: (@Sendable (ToolInvocation) -> Void)? = nil
+        onToolInvocation: (@Sendable (ToolInvocation) -> Void)? = nil,
+        toolCallLedger: (any ToolCallLedger)? = nil
     ) {
         self.provider = provider
         self.tools = tools
@@ -37,6 +38,7 @@ public struct AgentConfig: Sendable {
         self.contextBudget = contextBudget
         self.toolResultPolicy = toolResultPolicy
         self.onToolInvocation = onToolInvocation
+        self.toolCallLedger = toolCallLedger
     }
 
     // MARK: Public
@@ -75,6 +77,13 @@ public struct AgentConfig: Sendable {
     /// ended (`ToolInvocationPipeline`). Calls a provider runs inside
     /// its own session go to that provider's pipeline instead.
     public let onToolInvocation: (@Sendable (ToolInvocation) -> Void)?
+
+    /// Journals every tool call of a run before it runs (G2), including
+    /// calls a provider runs in its own session. Pass the same ledger to
+    /// `HistoryMiddleware` so a run that ended mid-call is written back
+    /// into the conversation, and a repeat of its calls is answered from
+    /// the ledger instead of running twice. `nil` keeps no journal.
+    public let toolCallLedger: (any ToolCallLedger)?
 
     /// Decides what fits in each provider call.
     ///

@@ -38,7 +38,8 @@ final class ProviderRunsToolsModel: LLMProvider, @unchecked Sendable {
         self.base = base
         self.tools = Dictionary(tools.map { ($0.name, $0) }, uniquingKeysWith: { first, _ in first })
         self.path = path
-        self.pipeline = ToolInvocationPipeline(timeout: toolTimeout, onInvocation: onInvocation)
+        self.toolTimeout = toolTimeout
+        self.onInvocation = onInvocation
     }
 
     // MARK: Internal
@@ -78,7 +79,8 @@ final class ProviderRunsToolsModel: LLMProvider, @unchecked Sendable {
     private let base: any LLMProvider
     private let tools: [String: AnyTool]
     private let path: ProviderToolPath
-    private let pipeline: ToolInvocationPipeline
+    private let toolTimeout: Duration
+    private let onInvocation: (@Sendable (ToolInvocation) -> Void)?
 
     private func run(_ call: ToolCall) async throws -> ToolExecutionResult {
         guard let tool = self.tools[call.name] else {
@@ -90,7 +92,10 @@ final class ProviderRunsToolsModel: LLMProvider, @unchecked Sendable {
             let output = try await tool.invoke(call.arguments, ToolContext(runId: UUID()))
             return ToolExecutionResult(output: output, isError: false, duration: ContinuousClock.now - started)
         case .pipeline:
-            return await self.pipeline.invoke(call) {
+            // Made per call, inside the run, so it journals to the run's
+            // ledger as `FoundationModelsProvider`'s does (G2).
+            let pipeline = ToolInvocationPipeline(timeout: self.toolTimeout, onInvocation: self.onInvocation)
+            return await pipeline.invoke(call) {
                 try await .json(tool.invoke(call.arguments, ToolContext(runId: UUID())))
             }.result
         }

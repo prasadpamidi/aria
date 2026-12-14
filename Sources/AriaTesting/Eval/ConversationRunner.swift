@@ -91,6 +91,7 @@ public enum ConversationRunner {
         let tools = script.tools.map(\.anyTool)
         var expected: [String] = []
         var turns: [TurnTrace] = []
+        let killsTheApp = script.turns.contains { $0.crashAt != nil }
         await Self.seed(script.seedMemories, into: system)
 
         for (index, turn) in script.turns.enumerated() {
@@ -102,13 +103,17 @@ public enum ConversationRunner {
                 provider: provider,
                 model: turn.runsAway > 0 || turn.runsAwayAfterTools
                     ? RunawayScriptedProvider(provider, runaways: turn.runsAway, afterTools: turn.runsAwayAfterTools)
-                    : provider,
+                    : (turn.seesEarlierCalls ? SeesEarlierCallsModel(provider) as any LLMProvider : provider),
                 tools: tools,
                 probe: probe
             )
             let started = ContinuousClock.now
             let agent = await system.makeAgent(environment)
-            let outcome = await Self.stream(agent, user: turn.user)
+            // Only scripts that kill the app count crash points.
+            let plan = killsTheApp ? CrashPlan(crashAt: turn.crashAt) : nil
+            let outcome = await CrashPlan.$current.withValue(plan) {
+                await Self.stream(agent, user: turn.user)
+            }
             let duration = ContinuousClock.now - started
             expected.append(contentsOf: Self.expectedKeys(for: turn, index: index, in: script))
 
@@ -122,7 +127,7 @@ public enum ConversationRunner {
             let snapshot = probe.drain()
             let steps = provider.invocations.map { Self.measure($0, counter: tokenCounter) }
             let failures = Self.check(turn.expect, steps: steps, probe: snapshot)
-            turns.append(TurnTrace(
+            var trace = TurnTrace(
                 index: index,
                 user: turn.user,
                 answer: outcome.answer,
@@ -137,7 +142,9 @@ public enum ConversationRunner {
                 memories: memories,
                 expectationFailures: failures,
                 expectationCount: Self.count(turn.expect)
-            ))
+            )
+            Self.record(plan, saved: persisted, in: &trace)
+            turns.append(trace)
         }
         return ConversationTrace(script: script, turns: turns)
     }
@@ -175,6 +182,17 @@ public enum ConversationRunner {
         let answer: String
         let error: String?
         let toolsCalled: [String]
+    }
+
+    /// What a turn of a script that kills the app saw (G2).
+    private static func record(_ plan: CrashPlan?, saved: [Message], in trace: inout TurnTrace) {
+        guard let plan else {
+            return
+        }
+        trace.crashPoints = plan.points
+        trace.crashedAt = plan.crashedAt
+        trace.sideEffects = plan.effects
+        trace.savedMessages = saved
     }
 
     private static func resultTokensByTurn(_ messages: [Message], counter: any TokenCounter) -> [Int: Int] {

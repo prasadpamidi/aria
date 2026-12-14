@@ -173,6 +173,15 @@ public struct TurnTrace: Sendable {
     public let expectationFailures: [String]
     /// How many expectations the turn declared.
     public let expectationCount: Int
+    /// The crash points the turn reached, in order (`CrashPlan`).
+    public var crashPoints: [String] = []
+    /// The point the app was killed at, for a turn with `crashAt`.
+    public var crashedAt: String?
+    /// Side effects that happened in the turn, by tool name.
+    public var sideEffects: [String] = []
+    /// Saved history right after the turn, kept only for scripts that
+    /// kill the app (`crashAt`), whose hypotheses read what was saved.
+    public var savedMessages: [Message] = []
 
     public var auxiliaryCallCount: Int {
         self.probe.auxiliaryCalls.values.reduce(0, +)

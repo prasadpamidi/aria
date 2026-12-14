@@ -52,11 +52,20 @@ public struct Agent: Sendable {
                     if let threadId = self.config.threadId {
                         span.attributes[AriaSemConv.Aria.threadId] = threadId
                     }
-                    await self.runLoopHandlingErrors(
-                        input: input,
-                        options: options,
-                        continuation: continuation
-                    )
+                    let scope = self.config.toolCallLedger.map { ledger in
+                        ToolCallScope(
+                            ledger: ledger,
+                            threadId: self.config.threadId ?? UUID().uuidString,
+                            runId: UUID().uuidString
+                        )
+                    }
+                    await ToolCallScope.$current.withValue(scope) {
+                        await self.runLoopHandlingErrors(
+                            input: input,
+                            options: options,
+                            continuation: continuation
+                        )
+                    }
                 }
             }
             continuation.onTermination = { _ in task.cancel() }
@@ -172,6 +181,11 @@ public struct Agent: Sendable {
             localState = try await self.applyMiddleware(localState) { mw, current in
                 try await mw.afterStep(current)
             }
+            // The step, its calls and their results are saved: its
+            // calls are no longer open (G2).
+            if let scope = ToolCallScope.current {
+                try await scope.ledger.close(threadId: scope.threadId, runId: scope.runId)
+            }
             return (localState, outcome)
         }
     }
@@ -188,6 +202,11 @@ public struct Agent: Sendable {
         state = try await self.applyMiddleware(state) { mw, current in
             try await mw.afterRun(current, finalEvent: finalEvent)
         }
+        // The run answered with earlier runs' interrupted calls in
+        // view, so they stop guarding repeats.
+        if let scope = ToolCallScope.current {
+            try await scope.ledger.close(threadId: scope.threadId, runId: nil)
+        }
         state.lastFinishReason = finishReason
         continuation.yield(finalEvent)
         continuation.finish()
@@ -197,7 +216,7 @@ public struct Agent: Sendable {
         input: AgentInput,
         continuation: AsyncThrowingStream<AgentEvent, any Error>.Continuation
     ) -> AgentState {
-        let threadId = self.config.threadId ?? UUID().uuidString
+        let threadId = ToolCallScope.current?.threadId ?? self.config.threadId ?? UUID().uuidString
         var messages: [Message] = []
         for message in input.messages {
             messages.append(message)
