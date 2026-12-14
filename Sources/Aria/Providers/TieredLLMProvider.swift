@@ -128,6 +128,111 @@ public struct DefaultEscalationPolicy: EscalationPolicy {
     private let escalateOnUnknownTool: Bool
 }
 
+// MARK: - OutageEscalationPolicy
+
+/// Moves to the next tier only when the model could not serve the
+/// request: rate limited, out of quota, offline, the service down,
+/// unavailable or timed out (`ProviderFailureKind.isOutage`; A2).
+///
+/// For a ladder that puts a server model first and the on-device model
+/// behind it, such as Private Cloud Compute then `SystemLanguageModel`.
+/// An empty or odd answer from the server model is still its answer: the
+/// on-device model is the weaker one, and asking it again would trade a
+/// good model's reply for a worse one. Its limits move with server load,
+/// so the error, not a check made beforehand, decides.
+public struct OutageEscalationPolicy: EscalationPolicy {
+    // MARK: Lifecycle
+
+    /// - Parameter escalatesOnUnclassified: Also move on when the failure
+    ///   has no category (`ProviderFailureKind.unknown`, or not an
+    ///   `AgentError` at all). Nothing was shown, so asking the fallback
+    ///   costs only time; on the Mac, a refusal the mapper didn't know
+    ///   (Private Cloud Compute without its entitlement) failed 28 of 30
+    ///   turns that the on-device model could have answered.
+    public init(escalatesOnUnclassified: Bool = true) {
+        self.escalatesOnUnclassified = escalatesOnUnclassified
+    }
+
+    // MARK: Public
+
+    public func shouldEscalate(_ outcome: AttemptOutcome) -> Bool {
+        guard !outcome.emittedVisibleOutput, let error = outcome.error else {
+            return false
+        }
+        guard let kind = (error as? AgentError)?.providerFailure?.kind else {
+            return self.escalatesOnUnclassified && !(error is CancellationError) && (error as? AgentError) != .cancelled
+        }
+        return kind.isOutage || (self.escalatesOnUnclassified && kind == .unknown)
+    }
+
+    // MARK: Private
+
+    private let escalatesOnUnclassified: Bool
+}
+
+// MARK: - ProviderCooldown
+
+/// Tiers to pass over for a while after they said they are out of quota
+/// or rate limited (A2).
+///
+/// Without it every turn pays for a failed request to the server model
+/// before the fallback answers. A tier is skipped until the time the
+/// failure gave (`ProviderFailure.retryAfter`), or for
+/// `defaultDuration` when it gave none. Held by the app across turns,
+/// since a ladder is often built per send.
+public final class ProviderCooldown: @unchecked Sendable {
+    // MARK: Lifecycle
+
+    public init(
+        defaultDuration: TimeInterval = 60,
+        now: @escaping @Sendable () -> Date = { Date() }
+    ) {
+        self.defaultDuration = defaultDuration
+        self.now = now
+    }
+
+    // MARK: Public
+
+    /// Failures that start a cooldown: out of quota, rate limited, or the
+    /// model unavailable to this app (not eligible, not ready, or the
+    /// service refusing its sessions). A network failure or an outage
+    /// doesn't: the next request may well go through.
+    public static let coolingKinds: Set<ProviderFailureKind> = [.quotaExceeded, .rateLimited, .providerUnavailable]
+
+    /// Whether `tier` is being passed over now.
+    public func isCoolingDown(_ tier: Int) -> Bool {
+        let now = self.now()
+        return self.lock.withLock {
+            guard let until = self.until[tier] else {
+                return false
+            }
+            if until <= now {
+                self.until[tier] = nil
+                return false
+            }
+            return true
+        }
+    }
+
+    /// Note `tier`'s failure; one in `coolingKinds` starts its cooldown.
+    public func record(_ error: any Error, tier: Int) {
+        guard let failure = (error as? AgentError)?.providerFailure,
+              Self.coolingKinds.contains(failure.kind) else {
+            return
+        }
+        let now = self.now()
+        let until = failure.retryAfter.flatMap { $0 > now ? $0 : nil } ?? now.addingTimeInterval(self.defaultDuration)
+        self.lock.withLock { self.until[tier] = until }
+    }
+
+    // MARK: Private
+
+    private let defaultDuration: TimeInterval
+    private let now: @Sendable () -> Date
+    private let lock = NSLock()
+    private var until: [Int: Date] = [:]
+}
+
 // MARK: - TieredLLMProvider
 
 /// Runs the cheapest capable model first and retries upward on failure.
@@ -164,6 +269,14 @@ public struct DefaultEscalationPolicy: EscalationPolicy {
 /// for their entire duration. Tool calling is where small models fail
 /// hardest, and it is precisely where escalation is free.
 ///
+/// **Tools a tier already ran are not run again (A2).** A tier that runs
+/// tools in its own session (FoundationModels, Private Cloud Compute)
+/// can fail after a call took effect. The next tier is then asked to
+/// answer from those results (`RunawayGuard.answerMessages(_:from:)`),
+/// and the calls and results reach the consumer once, so they are saved
+/// with the turn. Sent the request unchanged it would ask for the same
+/// email to be sent twice.
+///
 /// Known limit: degenerate repetition begins *after* the first token
 /// and so falls outside the window. Catching it would require aborting
 /// mid-stream and having the consumer discard partial output.
@@ -193,12 +306,14 @@ public struct TieredLLMProvider: LLMProvider {
         tiers: [any LLMProvider],
         policy: any EscalationPolicy = DefaultEscalationPolicy(),
         validateBeforeYield: Bool = false,
+        cooldown: ProviderCooldown? = nil,
         onEscalation: (@Sendable (AttemptOutcome) -> Void)? = nil
     ) {
         precondition(!tiers.isEmpty, "TieredLLMProvider requires at least one tier")
         self.tiers = tiers
         self.policy = policy
         self.validateBeforeYield = validateBeforeYield
+        self.cooldown = cooldown
         self.onEscalation = onEscalation
     }
 
@@ -238,14 +353,33 @@ public struct TieredLLMProvider: LLMProvider {
         )
     }
 
+    /// A server model with an on-device fallback (A2): `primary` answers
+    /// unless it is out of quota, rate limited, offline or down, and
+    /// then `fallback` answers the same turn. After a quota or rate
+    /// limit `primary` is passed over until it said it would be back
+    /// (`cooldown`).
+    public static func withFallback(
+        primary: any LLMProvider,
+        fallback: any LLMProvider,
+        cooldown: ProviderCooldown? = nil,
+        onEscalation: (@Sendable (AttemptOutcome) -> Void)? = nil
+    ) -> Self {
+        Self(
+            tiers: [primary, fallback],
+            policy: OutageEscalationPolicy(),
+            cooldown: cooldown,
+            onEscalation: onEscalation
+        )
+    }
+
     public func stream(
         messages: [Message],
         tools: [ToolDefinition],
         options: GenerationOptions
     ) -> AsyncThrowingStream<ProviderEvent, any Error> {
         let names = Set(tools.map(\.name))
-        return self.runTiers(knownToolNames: names) { tier in
-            tier.stream(messages: messages, tools: tools, options: options)
+        return self.runTiers(knownToolNames: names) { tier, carried in
+            tier.stream(messages: Self.messages(messages, carrying: carried), tools: tools, options: options)
         }
     }
 
@@ -259,10 +393,19 @@ public struct TieredLLMProvider: LLMProvider {
         options: GenerationOptions
     ) -> AsyncThrowingStream<ProviderEvent, any Error> {
         let names = Set(executableTools.map(\.name))
-        return self.runTiers(knownToolNames: names) { tier in
-            tier.stream(messages: messages, executableTools: executableTools, options: options)
+        return self.runTiers(knownToolNames: names) { tier, carried in
+            tier.stream(
+                messages: Self.messages(messages, carrying: carried),
+                executableTools: executableTools,
+                options: options
+            )
         }
     }
+
+    // MARK: Internal
+
+    typealias Attempt = @Sendable (any LLMProvider, [RunawayGuard.ExecutedCall])
+        -> AsyncThrowingStream<ProviderEvent, any Error>
 
     // MARK: Private
 
@@ -274,6 +417,16 @@ public struct TieredLLMProvider: LLMProvider {
         var toolCalls: [ToolCall] = []
         var finishReason: FinishReason?
         var committed = false
+
+        /// Tools this attempt, or an abandoned tier before it, ran.
+        var executed: [RunawayGuard.ExecutedCall] {
+            self.events.compactMap { event in
+                if case let .toolCallExecuted(call, result) = event {
+                    return RunawayGuard.ExecutedCall(call: call, result: result)
+                }
+                return nil
+            }
+        }
 
         /// `true` once non-whitespace text has been seen. Whitespace
         /// alone does not close the window — a model that emits a
@@ -300,6 +453,7 @@ public struct TieredLLMProvider: LLMProvider {
     private let tiers: [any LLMProvider]
     private let policy: any EscalationPolicy
     private let validateBeforeYield: Bool
+    private let cooldown: ProviderCooldown?
     private let onEscalation: (@Sendable (AttemptOutcome) -> Void)?
 
     /// Smallest declared window, ignoring tiers that declare none.
@@ -315,9 +469,15 @@ public struct TieredLLMProvider: LLMProvider {
         capabilities.compactMap { $0[keyPath: keyPath] }.min()
     }
 
+    /// The request for a tier: unchanged, or, once an abandoned tier
+    /// ran tools, asking for an answer from their results.
+    private static func messages(_ messages: [Message], carrying carried: [RunawayGuard.ExecutedCall]) -> [Message] {
+        carried.isEmpty ? messages : RunawayGuard.answerMessages(messages, from: carried)
+    }
+
     private func runTiers(
         knownToolNames: Set<String>,
-        attempt: @escaping @Sendable (any LLMProvider) -> AsyncThrowingStream<ProviderEvent, any Error>
+        attempt: @escaping Attempt
     ) -> AsyncThrowingStream<ProviderEvent, any Error> {
         AsyncThrowingStream { continuation in
             let task = Task {
@@ -334,15 +494,26 @@ public struct TieredLLMProvider: LLMProvider {
     /// Walk the ladder until a tier is accepted or the tiers run out.
     private func driveTiers(
         knownToolNames: Set<String>,
-        attempt: @Sendable (any LLMProvider) -> AsyncThrowingStream<ProviderEvent, any Error>,
+        attempt: Attempt,
         continuation: AsyncThrowingStream<ProviderEvent, any Error>.Continuation
     ) async {
+        // Calls an abandoned tier ran, as events: reported once, ahead
+        // of the tier that answers.
+        var carried: [ProviderEvent] = []
         for (index, tier) in self.tiers.enumerated() {
+            let isLastTier = index == self.tiers.count - 1
+            if !isLastTier, self.cooldown?.isCoolingDown(index) == true {
+                continue
+            }
             let (buffer, caught) = await self.runAttempt(
                 on: tier,
+                carrying: carried,
                 attempt: attempt,
                 continuation: continuation
             )
+            if let caught {
+                self.cooldown?.record(caught, tier: index)
+            }
 
             // Already on screen: the attempt stands, error and all.
             // Retrying now would retract text the user has read.
@@ -361,9 +532,9 @@ public struct TieredLLMProvider: LLMProvider {
                 tierIndex: index
             )
 
-            let isLastTier = index == self.tiers.count - 1
             if !isLastTier, self.policy.shouldEscalate(outcome) {
                 self.onEscalation?(outcome)
+                carried = buffer.executed.map { .toolCallExecuted(call: $0.call, result: $0.result) }
                 continue
             }
 
@@ -382,12 +553,14 @@ public struct TieredLLMProvider: LLMProvider {
     /// committed to.
     private func runAttempt(
         on tier: any LLMProvider,
-        attempt: @Sendable (any LLMProvider) -> AsyncThrowingStream<ProviderEvent, any Error>,
+        carrying carried: [ProviderEvent],
+        attempt: Attempt,
         continuation: AsyncThrowingStream<ProviderEvent, any Error>.Continuation
     ) async -> (AttemptBuffer, (any Error)?) {
-        var buffer = AttemptBuffer()
+        var buffer = AttemptBuffer(events: carried)
+        let executed = buffer.executed
         do {
-            for try await event in attempt(tier) {
+            for try await event in attempt(tier, executed) {
                 let becameVisible = buffer.absorb(event)
                 if buffer.committed {
                     continuation.yield(event)

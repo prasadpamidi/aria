@@ -423,7 +423,7 @@
             messages: [Message],
             executableTools: [AnyTool],
             honourSelection: Bool,
-            maximumResponseTokens: Int,
+            reply: ReplyShape,
             progress: RunawayGuard.Progress,
             continuation: AsyncThrowingStream<ProviderEvent, any Error>.Continuation
         ) async {
@@ -432,7 +432,7 @@
                     messages: messages,
                     executableTools: executableTools,
                     honourSelection: honourSelection,
-                    maximumResponseTokens: maximumResponseTokens,
+                    reply: reply,
                     progress: progress,
                     continuation: continuation
                 )
@@ -484,7 +484,7 @@
             messages: [Message],
             executableTools: [AnyTool],
             honourSelection: Bool,
-            maximumResponseTokens: Int,
+            reply: ReplyShape,
             progress: RunawayGuard.Progress,
             continuation: AsyncThrowingStream<ProviderEvent, any Error>.Continuation
         ) async throws {
@@ -563,10 +563,7 @@
             continuation.yield(.messageStart(messageId: messageId))
 
             var emittedCount = 0
-            let stream = session.streamResponse(
-                to: input.prompt,
-                options: FoundationModels.GenerationOptions(maximumResponseTokens: maximumResponseTokens)
-            )
+            let stream = self.responseStream(session, to: input.prompt, reply: reply)
             for try await snapshot in stream {
                 try Task.checkCancellation()
                 // Extract the cumulative text synchronously inside the loop
@@ -584,7 +581,7 @@
 
             // What the request really cost, in the model's tokens, so
             // the agent can calibrate its estimate (A1).
-            if #available(iOS 26.4, macOS 26.4, *), let usage = await Self.usage(of: session.transcript) {
+            if let usage = await self.usage(of: session) {
                 continuation.yield(.usage(usage))
             }
             continuation.yield(.messageStop(.endTurn))
@@ -592,7 +589,95 @@
         }
     }
 
-    // MARK: - Usage (A1)
+    // MARK: - Usage (A1) and reasoning (A2)
+
+    @available(iOS 26.0, macOS 26.0, *)
+    extension FoundationModelsProvider {
+        /// How long the reply may run, and how much the model thinks
+        /// first where it reasons (A2).
+        struct ReplyShape: Sendable {
+            let maximumTokens: Int
+            let reasoningLevel: Aria.ReasoningLevel?
+        }
+
+        /// What the request cost: counted by the system model's own
+        /// tokenizer for the system model, and read from the session for
+        /// any other model (Private Cloud Compute, Core AI; A2), whose
+        /// tokens the system tokenizer doesn't count.
+        func usage(of session: LanguageModelSession) async -> TokenUsage? {
+            if self.sessionFactory.countsWithSystemModel {
+                guard #available(iOS 26.4, macOS 26.4, *) else {
+                    return nil
+                }
+                return await Self.usage(of: session.transcript)
+            }
+            #if compiler(>=6.4)
+                if #available(iOS 27.0, macOS 27.0, visionOS 27.0, watchOS 27.0, *) {
+                    return Self.sessionUsage(session)
+                }
+            #endif
+            return nil
+        }
+
+        /// The session's reply to `prompt`, with `reasoningLevel` where
+        /// the model reasons (A2).
+        func responseStream(
+            _ session: LanguageModelSession,
+            to prompt: Prompt,
+            reply: ReplyShape
+        ) -> LanguageModelSession.ResponseStream<String> {
+            let options = FoundationModels.GenerationOptions(maximumResponseTokens: reply.maximumTokens)
+            #if compiler(>=6.4)
+                if #available(iOS 27.0, macOS 27.0, visionOS 27.0, watchOS 27.0, *),
+                   let reasoningLevel = reply.reasoningLevel,
+                   self.sessionFactory.supportsReasoning {
+                    return session.streamResponse(
+                        to: prompt,
+                        options: options,
+                        contextOptions: ContextOptions(reasoningLevel: Self.contextLevel(reasoningLevel))
+                    )
+                }
+            #endif
+            return session.streamResponse(to: prompt, options: options)
+        }
+
+        #if compiler(>=6.4)
+            @available(iOS 27.0, macOS 27.0, visionOS 27.0, watchOS 27.0, *)
+            static func contextLevel(_ level: Aria.ReasoningLevel) -> ContextOptions.ReasoningLevel {
+                switch level {
+                case .light: .light
+                case .moderate: .moderate
+                case .deep: .deep
+                case let .custom(name): .custom(name)
+                }
+            }
+
+            /// The session's own usage, for a request that ran no tools: a
+            /// session that ran tools sent several requests, and their sum
+            /// isn't what the assembler priced (A1).
+            @available(iOS 27.0, macOS 27.0, visionOS 27.0, watchOS 27.0, *)
+            static func sessionUsage(_ session: LanguageModelSession) -> TokenUsage? {
+                let entries = Array(session.transcript)
+                let prompt = entries.lastIndex { entry in
+                    if case .prompt = entry {
+                        return true
+                    }
+                    return false
+                } ?? 0
+                let ranTools = entries[prompt...].contains { entry in
+                    if case .toolCalls = entry {
+                        return true
+                    }
+                    return false
+                }
+                guard !ranTools else {
+                    return nil
+                }
+                let usage = session.usage
+                return TokenUsage(inputTokens: usage.input.totalTokenCount, outputTokens: usage.output.totalTokenCount)
+            }
+        #endif
+    }
 
     @available(iOS 26.4, macOS 26.4, *)
     extension FoundationModelsProvider {
@@ -659,7 +744,10 @@
                                 messages: sent,
                                 executableTools: withoutTools ? [] : executableTools,
                                 honourSelection: withoutTools || honourSelection,
-                                maximumResponseTokens: maximumResponseTokens,
+                                reply: ReplyShape(
+                                    maximumTokens: maximumResponseTokens,
+                                    reasoningLevel: options.reasoningLevel
+                                ),
                                 progress: progress,
                                 continuation: continuation
                             )

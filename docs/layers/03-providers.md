@@ -352,6 +352,42 @@ relevant seams in Niora are:
 workflow surface is migrated to Aria's `LLMProvider`; this integration must not
 silently bypass that boundary.
 
+### Private Cloud Compute (A2)
+
+`FoundationModelsProvider.privateCloudCompute()` (iOS / macOS 27) wraps
+Apple's `PrivateCloudComputeLanguageModel`. It checks the service's
+availability before each request, reads the window from `contextSize`, and
+reports usage from the session (only for requests that ran no tool). The app
+needs Apple's Private Cloud Compute entitlement.
+
+The service's limits move with load, and a quota can read healthy while
+requests are refused, so failures, not a check beforehand, drive fallback:
+
+| Failure | `ProviderFailureKind` | `retryAfter` |
+| --- | --- | --- |
+| `quotaLimitReached` | `quotaExceeded` | the reset date |
+| `networkFailure` | `networkUnavailable` | – |
+| `serviceUnavailable` | `serviceUnavailable` | – |
+| `LanguageModelError.rateLimited` | `rateLimited` | the reset date |
+
+Put the on-device model behind it with
+`TieredLLMProvider.withFallback(primary:fallback:cooldown:)`. Its
+`OutageEscalationPolicy` moves on for `ProviderFailureKind.isOutage`
+failures and, by default, unclassified ones, with nothing shown yet; an
+overflow or a safety refusal stays the server model's. Availability is not
+proof: on the Mac a test host without the entitlement read `.available`,
+then every session was refused ("Operation not permitted",
+`ModelManagerError` 1046), which now maps to `providerUnavailable`. A `ProviderCooldown` held across sends passes the server over until
+the reset after a quota or rate limit, or for 60 s after it was unavailable
+(also when no reset was given). Tools the
+server ran before it failed are not run again: the fallback answers from
+their results. Never call `QuotaUsage.LimitIncreaseSuggestion.show()` from a
+turn; it presents system UI and belongs to a user action.
+
+`GenerationOptions.reasoningLevel` (`light`, `moderate`, `deep`, `custom`)
+becomes the request's `ContextOptions.reasoningLevel` where the model reports
+the reasoning capability, and is ignored elsewhere.
+
 ## What this layer does NOT include
 
 - Concrete provider implementations. Those live in `AriaApple`.

@@ -51,6 +51,7 @@ exercised even when extraction is broken, and a turn can end in a model error
 | D3b | loop | A reply that overflows the window after part of it was shown ends with that part, not an error, with no resend, and the turn's tool results are kept. |
 | A1b | context | After its first three requests, the assembler's estimate of every request is within 15% of the model's own count, and no request needs more than the window less the reply reserve. |
 | D5 | tools | An offline turn offers no tool that needs the network and its request says why, local tools stay offered, and online turns offer the network tool again. |
+| A2 | loop | A turn whose server model is out of quota, rate limited, offline or down is answered by the on-device model, with history intact and no tool call run twice. |
 | F1 | memory | Automatic fact extraction runs once per user turn. |
 | F1b | memory | Facts the user states are proposed for memory on that turn. |
 | F1c | memory | Each proposed fact carries the words of the turn that stated it, even after the window trims them. |
@@ -80,7 +81,7 @@ Ids match the harness roadmap (R = reliability, F = facts/memory,
 T = tools, M = mobile, A = assembly, G = governance: what every tool call
 passes through, D = device: budgets and conditions on a phone).
 
-## Baseline (2026-12-14, after D3b cut-off replies, D5 MCP sessions and offline turns, A1 real token counts, D3 overflow recovery, D2 device conditions, D1 turn limits and G7 guardrails on top of G6, G5, G4, G3, G2, G1, R1, R1d, F1, R2, R6, S12 and T1)
+## Baseline (2026-12-14, after A2 Private Cloud Compute fallback, D3b cut-off replies, D5 MCP sessions and offline turns, A1 real token counts, D3 overflow recovery, D2 device conditions, D1 turn limits and G7 guardrails on top of G6, G5, G4, G3, G2, G1, R1, R1d, F1, R2, R6, S12 and T1)
 
 Arms: `control` is history only, `avyra-today` is `.avyraDefaults`,
 `avyra+fixes` adds the remaining candidates (extraction metadata read from
@@ -91,7 +92,8 @@ a `ToolCallLedger` passed to the agent and to history, G2; a `ToolGate` in
 `ToolAuditLog` for the conversation, G5; `Guardrails.standard`, G7;
 `TurnLimits.device`, D1; scripted device conditions, D2; one
 `TokenCalibration` for the conversation with a `CalibratedTokenCounter` in
-the assembler, A1) and a RAG
+the assembler, A1; the model behind `TieredLLMProvider.withFallback`, as a
+server model with the on-device model behind it, A2) and a RAG
 minimum score of 0.3.
 
 | Id | Layer | Claim | control | avyra-today | avyra+fixes |
@@ -131,6 +133,7 @@ minimum score of 0.3.
 | D3b | loop | A reply that overflows the window after part of it was shown ends with that part, not an error, with no resend, and the turn's tool results are kept. | holds | holds | holds |
 | A1b | context | After its first three requests, the assembler's estimate of every request is within 15% of the model's own count, and no request needs more than the window less the reply reserve. | fails | fails | holds |
 | D5 | tools | An offline turn offers no tool that needs the network and its request says why, local tools stay offered, and online turns offer the network tool again. | fails | fails | holds |
+| A2 | loop | A turn whose server model is out of quota, rate limited, offline or down is answered by the on-device model, with history intact and no tool call run twice. | fails | fails | holds |
 
 Reading it: R6 is fixed in Aria. `HistorySummarizationMiddleware` keeps
 each thread's summary in a `HistorySummaryCache` together with the messages
@@ -155,7 +158,39 @@ The open problems after it:
 - **M5**: still up to 2 hidden model calls in a turn with the fixes (mean
   1.39), 3 on avyra-today (mean 1.82).
 
-### What changed since the previous baseline (D3b cut-off replies)
+### What changed since the previous baseline (A2 Private Cloud Compute)
+
+Apple's Private Cloud Compute model (`PrivateCloudComputeLanguageModel`,
+iOS / macOS 27) is a `LanguageModel`, so it runs through
+`FoundationModelsProvider` like the on-device model:
+`FoundationModelsProvider.privateCloudCompute()` checks availability,
+reads the window from `contextSize` and maps the service's failures to new
+`ProviderFailureKind`s: `quotaExceeded` (with the reset date as
+`ProviderFailure.retryAfter`), `networkUnavailable` and
+`serviceUnavailable`; a rate limit keeps its reset date too. Its limits
+move with server load, so the error, not a quota check beforehand, decides
+the fallback: `TieredLLMProvider.withFallback(primary:fallback:cooldown:)`
+with the new `OutageEscalationPolicy` hands a turn the server can't serve
+to the on-device model, and an optional `ProviderCooldown` passes the
+server over until its reset after a quota or rate limit.
+`GenerationOptions.reasoningLevel` sets how much a reasoning model thinks.
+
+The fallback had a G2 hole: a server session that ran a tool and then lost
+the network was resent unchanged, so the on-device model ran the tool
+again. `TieredLLMProvider` now carries the tools an abandoned tier ran:
+the next tier answers from their results
+(`RunawayGuard.answerMessages(_:from:)`), and the calls reach the agent
+once, so they are saved with the turn.
+
+The `cloud-outages` scripts (quota before a tool, network loss after a
+tool result, rate limit and outage on plain turns; also with the model
+running its own tools, where each failure comes after the tools ran) give
+A2: control and avyra-today answer 0 of 8 outage turns; avyra+fixes
+answers 8 of 8 with history intact and no tool run twice. With the
+carry-over removed, the fixes arm still answers 8 of 8 but runs 2 tools
+twice. No other verdict or stress number moves.
+
+### Previous change (D3b cut-off replies)
 
 The last device errors after Stage 3 were 4,098-token overflows that came
 after the model had started answering: once after a tool call committed
@@ -758,8 +793,29 @@ reshaping the list passed.
 
 ## Open hypotheses
 
-Ideas the R1, F1, R2, R6, G1, G2, G3, G4, G5, G6 and G7 fixes exposed that are not fixed yet. Each should become a probe
+Ideas the R1, F1, R2, R6, G1, G2, G3, G4, G5, G6, G7 and A2 fixes exposed that are not fixed yet. Each should become a probe
 before it becomes a fix.
+
+- **A2b** (not probed): the fallback answers from the tools the server
+  model ran, with no tools offered for more. A turn that needed one more
+  call after the server failed gets an answer from part of the work. Probe:
+  a two-call turn that fails after the first call; does the on-device
+  answer say what is missing?
+- **A2c** (not probed): a ladder's window is the smaller of its tiers', so a
+  request built for the on-device fallback never uses the server's larger
+  window. Routing by size is A3's job; until then the server model gets
+  4,096-token requests.
+- **A2e** (device, blocked on signing): the first Mac run (PR 78) never
+  reached the real service. The unsigned test host read `.available`,
+  `belowLimit`, a 32,768-token window and reasoning, then every session was
+  refused ("Operation not permitted", `ModelManagerError` 1046). That
+  mapped to `.unknown`, which the fallback ignored, so 28 of 30 turns
+  failed; refused sessions are now `providerUnavailable` and unclassified
+  failures fall back. A real PCC chat needs a signed host with Apple's
+  Private Cloud Compute entitlement.
+- **A2d** (device): Private Cloud Compute reports usage only for requests
+  that ran no tool (a session that ran tools sent several requests), so
+  calibration learns from fewer samples on tool turns.
 
 - **R1g** (device probe, `ErroredTurnDeviceTests`): since the R1d fix a
   failed turn leaves its message in history, so the next request can hold

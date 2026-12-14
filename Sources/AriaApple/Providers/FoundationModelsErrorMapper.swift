@@ -50,6 +50,17 @@
             }
         }
 
+        /// The model service refused to open a session for this process
+        /// (A2). On the Mac a test host without Private Cloud Compute's
+        /// entitlement saw `availability == .available`, then every
+        /// request failed as `LanguageModelError` -1 wrapping
+        /// `ModelManagerError` 1046, "Operation not permitted". The model
+        /// can't serve this app, so another one should answer.
+        static func isRefusedSession(_ lowered: String) -> Bool {
+            lowered.contains("operation not permitted")
+                || (lowered.contains("modelmanagererror") && lowered.contains("1046"))
+        }
+
         // MARK: Private
 
         private static func mapLegacy(
@@ -82,7 +93,13 @@
         #if compiler(>=6.4)
             @available(iOS 27.0, macOS 27.0, visionOS 27.0, watchOS 27.0, *)
             private static func mapCurrent(_ error: any Error) -> AgentError? {
+                if let error = error as? PrivateCloudComputeLanguageModel.Error {
+                    return self.mapPrivateCloud(error)
+                }
                 if let error = error as? LanguageModelError {
+                    if case let .rateLimited(limit) = error {
+                        return self.rejected(.rateLimited, error, retryAfter: limit.resetDate)
+                    }
                     let kind: ProviderFailureKind =
                         switch error {
                         case .contextSizeExceeded:
@@ -126,11 +143,46 @@
                 }
                 return nil
             }
+
+            /// Private Cloud Compute's own failures (A2): out of quota until
+            /// a reset, the network, or the service. Each says the model
+            /// can't serve requests now, so a fallback takes the turn.
+            @available(iOS 27.0, macOS 27.0, visionOS 27.0, watchOS 27.0, *)
+            static func mapPrivateCloud(_ error: PrivateCloudComputeLanguageModel.Error) -> AgentError {
+                switch error {
+                case let .quotaLimitReached(limit):
+                    self.rejected(.quotaExceeded, error, retryAfter: limit.resetDate)
+                case .networkFailure:
+                    self.rejected(.networkUnavailable, error)
+                case .serviceUnavailable:
+                    self.rejected(.serviceUnavailable, error)
+                @unknown default:
+                    self.rejected(.serviceUnavailable, error)
+                }
+            }
+
+            /// Private Cloud Compute's availability as an error, `nil` when
+            /// it is available (A2).
+            @available(iOS 27.0, macOS 27.0, visionOS 27.0, watchOS 27.0, *)
+            static func mapPrivateCloudAvailability(
+                _ availability: PrivateCloudComputeLanguageModel.Availability
+            ) -> AgentError? {
+                switch availability {
+                case .available:
+                    nil
+                case let .unavailable(reason):
+                    self.rejected(
+                        .providerUnavailable,
+                        message: "Private Cloud Compute is unavailable: \(String(describing: reason))"
+                    )
+                }
+            }
         #endif
 
         private static func rejected(
             _ kind: ProviderFailureKind,
-            _ error: any Error
+            _ error: any Error,
+            retryAfter: Date? = nil
         ) -> AgentError {
             let underlying = ErrorBox(error)
             // The window filling up is worded "Provided 4,411 tokens, but
@@ -138,13 +190,19 @@
             // … exceeds the maximum allowed context size"; classify both
             // as an overflow when the framework's case didn't (S15b).
             let lowered = underlying.message.lowercased()
-            let kind = kind == .unknown && lowered.contains("tokens") && lowered.contains("maximum allowed")
-                ? .contextWindowExceeded
-                : kind
+            let kind: ProviderFailureKind =
+                if kind == .unknown, lowered.contains("tokens"), lowered.contains("maximum allowed") {
+                    .contextWindowExceeded
+                } else if kind == .unknown, Self.isRefusedSession(lowered) {
+                    .providerUnavailable
+                } else {
+                    kind
+                }
             return .providerRejected(.init(
                 kind: kind,
                 message: underlying.message,
-                underlying: underlying
+                underlying: underlying,
+                retryAfter: retryAfter
             ))
         }
 
