@@ -1,3 +1,4 @@
+import Aria
 import Foundation
 
 // MARK: - MCPToolDescriptor
@@ -13,10 +14,18 @@ import Foundation
 public struct MCPToolDescriptor: Sendable, Equatable, Identifiable {
     // MARK: Lifecycle
 
-    public init(name: String, description: String?, inputSchemaJSON: String?) {
+    public init(
+        name: String,
+        description: String?,
+        inputSchemaJSON: String?,
+        readOnlyHint: Bool? = nil,
+        destructiveHint: Bool? = nil
+    ) {
         self.name = name
         self.description = description
         self.inputSchemaJSON = inputSchemaJSON
+        self.readOnlyHint = readOnlyHint
+        self.destructiveHint = destructiveHint
     }
 
     // MARK: Public
@@ -24,8 +33,18 @@ public struct MCPToolDescriptor: Sendable, Equatable, Identifiable {
     public let name: String
     public let description: String?
     public let inputSchemaJSON: String?
+    /// The server's `annotations.readOnlyHint`, if it sent one.
+    public let readOnlyHint: Bool?
+    /// The server's `annotations.destructiveHint`, if it sent one.
+    public let destructiveHint: Bool?
 
     public var id: String {
         self.name
+    }
+
+    /// What a call does, for a `ToolGate` (G3), from the server's hints
+    /// (`ToolEffect.fromHints`).
+    public var effect: ToolEffect {
+        ToolEffect.fromHints(readOnly: self.readOnlyHint, destructive: self.destructiveHint)
     }
 }

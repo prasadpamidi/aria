@@ -460,6 +460,10 @@
                 selection.map { ($0.name, $0.definition.description) },
                 uniquingKeysWith: { first, _ in first }
             )
+            let effects = Dictionary(
+                selection.compactMap { tool in tool.definition.effect.map { (tool.name, $0) } },
+                uniquingKeysWith: { first, _ in first }
+            )
             let allowance = ToolResultAllowance(policy: self.toolResultPolicy)
             let pipeline = ToolInvocationPipeline(
                 timeout: self.toolTimeout,
@@ -473,7 +477,8 @@
                     pipeline: pipeline,
                     description: descriptions[tool.name],
                     progress: progress,
-                    allowance: allowance
+                    allowance: allowance,
+                    effect: effects[tool.name]
                 )
             }
         }

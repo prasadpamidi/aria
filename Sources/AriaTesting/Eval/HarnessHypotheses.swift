@@ -398,6 +398,10 @@ public enum HarnessHypotheses {
             summaryLosesNothing,
             toolSafeguardsEverywhere,
             killedMidCallNeverRepeats,
+            gateDecidesEverySideEffect,
+            deniedCallStillAnswers,
+            grantOutlivesAgent,
+            gateAddsNoModelCalls,
         ]
     }
 

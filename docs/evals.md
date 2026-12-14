@@ -59,17 +59,22 @@ exercised even when extraction is broken, and a turn can end in a model error
 | R6b | history | Every earlier user message reaches the model, in a summary or verbatim. |
 | G1 | loop | A tool that hangs or fails ends as a failed result within the timeout and the turn still answers, whether Aria or the model runs it. |
 | G2 | loop | Killed at any point of a turn, a side-effecting call never runs twice after relaunch, and one whose outcome is unknown is reported as unknown. |
+| G3 | loop | Every call to a tool that is not read-only is decided (rule, grant or user) before it runs, and read-only calls never ask. |
+| G3b | loop | A denied call does not run, reaches the model as a result, and the turn still answers. |
+| G3c | loop | A tool allowed for the conversation is not asked about again, though each send builds a new agent. |
+| G3d | cost | The gate adds no model calls: each turn makes exactly the calls its script plays. |
 
 Ids match the harness roadmap (R = reliability, F = facts/memory,
 T = tools, M = mobile, A = assembly, G = governance: what every tool call
 passes through).
 
-## Baseline (2026-12-14, after the G2 tool-call ledger on top of G1, R1, R1d, F1, R2, R6, S12 and T1)
+## Baseline (2026-12-14, after the G3 tool gate on top of G2, G1, R1, R1d, F1, R2, R6, S12 and T1)
 
 Arms: `control` is history only, `avyra-today` is `.avyraDefaults`,
 `avyra+fixes` adds the remaining candidates (extraction metadata read from
 the source message, F1c; one `HistorySummaryCache` shared across sends, R6;
-a `ToolCallLedger` passed to the agent and to history, G2) and a RAG
+a `ToolCallLedger` passed to the agent and to history, G2; a `ToolGate` in
+`.auto` mode with one grant store for the conversation, G3) and a RAG
 minimum score of 0.3.
 
 | Id | Layer | Claim | control | avyra-today | avyra+fixes |
@@ -93,6 +98,10 @@ minimum score of 0.3.
 | R6b | history | Every earlier user message reaches the model, in a summary or verbatim. | holds | holds | holds |
 | G1 | loop | A tool that hangs or fails ends as a failed result within the timeout and the turn still answers, whether Aria or the model runs it. | fails | holds | holds |
 | G2 | loop | Killed at any point of a turn, a side-effecting call never runs twice after relaunch, and one whose outcome is unknown is reported as unknown. | fails | fails | holds |
+| G3 | loop | Every call to a tool that is not read-only is decided (rule, grant or user) before it runs, and read-only calls never ask. | fails | fails | holds |
+| G3b | loop | A denied call does not run, reaches the model as a result, and the turn still answers. | inconclusive | inconclusive | holds |
+| G3c | loop | A tool allowed for the conversation is not asked about again, though each send builds a new agent. | inconclusive | inconclusive | holds |
+| G3d | cost | The gate adds no model calls: each turn makes exactly the calls its script plays. | holds | holds | holds |
 
 Reading it: R6 is fixed in Aria. `HistorySummarizationMiddleware` keeps
 each thread's summary in a `HistorySummaryCache` together with the messages
@@ -119,7 +128,44 @@ The open problems after it:
 - **M5**: still up to 2 hidden model calls in a turn with the fixes (mean
   1.39), 3 on avyra-today (mean 1.82).
 
-### What changed since the previous baseline (the G2 tool-call ledger)
+### What changed since the previous baseline (the G3 tool gate)
+
+Nothing decided whether a tool call could run: whatever the model asked
+for ran, sends and deletes included, and Avyra's chat had no approval
+step at all.
+
+New core `ToolGate` in `ToolInvocationPipeline`, so it sees every call,
+the FoundationModels session's included (`AgentConfig.toolGate`, bound in
+the run's `ToolCallScope`). A call is decided after the runaway guard
+counts it (a wait for the user is not a stall) and before it starts:
+a grant the user gave earlier allows it; otherwise the mode and the
+tool's `ToolEffect` decide (`.always`, `.auto`: read-only runs, the rest
+asks, `.only(names)`, `.never`); an ask goes to the app's `ToolApprover`,
+whose answer allows once, allows for the thread (`ToolGrantStore`, held by
+the app so it outlives each send's agent), or denies. With no approver an
+ask is a denial. A denied call does not run; the model reads why as a
+failed result, and the ledger records it finished. Rules only: no model
+call. `ToolDefinition.effect` carries the effect; unknown counts as
+destructive, as MCP's defaults do (`ToolEffect.fromHints`;
+`MCPToolDescriptor` now keeps the server's `readOnlyHint` and
+`destructiveHint`). `ToolInvocation.decision` records rule, grant, user or
+unanswered for the audit (G5).
+
+The `gated-tools` script (both shapes) calls a read-only tool, a
+side-effecting one granted for the conversation, a destructive one
+allowed once (twice), one the user refuses, and one that declares no
+effect. Without a gate (control, avyra-today) 0 of 12 such calls are
+decided (G3 fails; G3b and G3c have nothing to measure). With it
+(avyra+fixes) 12 of 12 are decided, read-only calls never ask, both
+refusals answer without running (G3b), the granted tool is not asked about
+again after the agent is rebuilt (G3c), and no turn makes a model call its
+script does not play (G3d, all arms). T1, R2, T2, A1 and M5 measure the
+same as before; the stress tier is unchanged.
+
+avyra-today keeps failing G3 until Avyra passes a gate and an approval
+card (G4).
+
+### Previous change (the G2 tool-call ledger)
 
 History saves a step's tool calls together with their results once the
 step finishes. A run that ended between the two (jetsam, the app swiped
@@ -299,7 +345,7 @@ reshaping the list passed.
 
 ## Open hypotheses
 
-Ideas the R1, F1, R2, R6, G1 and G2 fixes exposed that are not fixed yet. Each should become a probe
+Ideas the R1, F1, R2, R6, G1, G2 and G3 fixes exposed that are not fixed yet. Each should become a probe
 before it becomes a fix.
 
 - **R1g** (device probe, `ErroredTurnDeviceTests`): since the R1d fix a
@@ -308,6 +354,18 @@ before it becomes a fix.
   probe checks that FoundationModels answers both shapes and uses the
   failed turn. Cloud providers that require alternating roles would need
   the two messages merged.
+- **G3e** (not probed): an ask holds the run open until the user
+  answers. A run whose app is killed while asking leaves a pending ledger
+  record, restored as "not run", so nothing runs unapproved; but the
+  question itself is lost. A durably parked run that the lock-screen
+  notification can resume belongs to the session API (H1).
+- **G3f** (not probed): grants live in memory (`InMemoryToolGrantStore`),
+  so a relaunch asks again. A GRDB grant store, and revoking grants from
+  Settings, come with the Avyra card (G4).
+- **G3g** (not probed): effects come from what the tool's author or
+  server claims. A server that marks `send_email` read-only skips the
+  gate; pinning a tool's description and hints (G6) and showing the hint
+  on the card are the checks.
 - **G2b** (not probed): the ledger answers a repeat of an interrupted call
   by tool name and arguments. A model that rewords the arguments on
   relaunch ("Running late" for "Running late.") is not caught; only the

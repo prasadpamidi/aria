@@ -292,7 +292,7 @@ struct ToolCallLedgerTests {
     private static let send = ToolCall(id: "c1", name: "send_email", arguments: ["to": "ana@example.com"])
 
     private static func scope(_ ledger: any ToolCallLedger, run: String) -> ToolCallScope {
-        ToolCallScope(ledger: ledger, threadId: "t", runId: run)
+        ToolCallScope(threadId: "t", runId: run, ledger: ledger)
     }
 
     private static func record(_ state: ToolCallState, run: String, result: String? = nil) -> ToolCallRecord {

@@ -137,29 +137,37 @@ public actor InMemoryToolCallLedger: ToolCallLedger {
 
 // MARK: - ToolCallScope
 
-/// The ledger and run a tool call belongs to.
+/// What every tool call of one run answers to: the run's ledger (G2) and
+/// gate (G3).
 ///
 /// `Agent` binds it for the length of a run when
-/// `AgentConfig.toolCallLedger` is set. A `ToolInvocationPipeline` made
-/// inside the run picks it up, including one a provider makes for the
-/// tools it runs in its own session, so a provider needs no thread id of
-/// its own.
+/// `AgentConfig.toolCallLedger` or `AgentConfig.toolGate` is set. A
+/// `ToolInvocationPipeline` made inside the run picks it up, including
+/// one a provider makes for the tools it runs in its own session, so a
+/// provider needs no thread id of its own.
 public struct ToolCallScope: Sendable {
     // MARK: Lifecycle
 
-    public init(ledger: any ToolCallLedger, threadId: String, runId: String) {
-        self.ledger = ledger
+    public init(
+        threadId: String,
+        runId: String,
+        ledger: (any ToolCallLedger)? = nil,
+        gate: ToolGate? = nil
+    ) {
         self.threadId = threadId
         self.runId = runId
+        self.ledger = ledger
+        self.gate = gate
     }
 
     // MARK: Public
 
     @TaskLocal public static var current: ToolCallScope?
 
-    public let ledger: any ToolCallLedger
     public let threadId: String
     public let runId: String
+    public let ledger: (any ToolCallLedger)?
+    public let gate: ToolGate?
 }
 
 // MARK: - Interrupted calls

@@ -101,7 +101,7 @@ extension Agent {
         }
 
         continuation.yield(.toolExecutionStart(callId: call.id))
-        let invocation = await self.toolPipeline.invoke(call) {
+        let invocation = await self.toolPipeline.invoke(call, effect: tool.definition.effect) {
             try await .json(tool.invoke(call.arguments, ToolContext(runId: UUID())))
         }
         let result = invocation.result
