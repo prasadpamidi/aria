@@ -110,8 +110,9 @@ public struct FixedDeviceConditions: DeviceConditionsReading {
 ///   shrinks by `lowMemoryContextScale`, since a longer prompt needs a
 ///   bigger cache.
 ///
-/// The network and foreground state are read and reported but change
-/// nothing yet: offline tools are D5 and backgrounding is H3.
+/// Offline, tools that need the network are not offered and the model
+/// is told which and why (D5). The foreground state is read and
+/// reported but changes nothing yet (H3).
 public struct DeviceAdaptation: Sendable, Equatable {
     // MARK: Lifecycle
 
@@ -121,9 +122,11 @@ public struct DeviceAdaptation: Sendable, Equatable {
         refusesWhenCritical: Bool = true,
         lowMemoryBytes: Int = 512 * 1024 * 1024,
         lowMemoryContextScale: Double = 0.75,
-        deferredHiddenCalls: Set<String> = ["extract", "validate"]
+        deferredHiddenCalls: Set<String> = ["extract", "validate"],
+        withholdsNetworkToolsOffline: Bool = true
     ) {
         self.deferredHiddenCalls = deferredHiddenCalls
+        self.withholdsNetworkToolsOffline = withholdsNetworkToolsOffline
         self.constrainedReplyTokens = max(1, constrainedReplyTokens)
         self.constrainedModelCalls = max(1, constrainedModelCalls)
         self.refusesWhenCritical = refusesWhenCritical
@@ -146,6 +149,24 @@ public struct DeviceAdaptation: Sendable, Equatable {
     public let lowMemoryContextScale: Double
     /// Hidden calls a constrained turn leaves for a later one.
     public let deferredHiddenCalls: Set<String>
+    /// Offline, leave out tools whose definition says they need the
+    /// network (`ToolDefinition.requiresNetwork`) and say so (D5).
+    public let withholdsNetworkToolsOffline: Bool
+
+    /// What the system prompt says when the device is offline and some
+    /// of `tools` need the network; `nil` when nothing is withheld.
+    public func offlineNote(for tools: [AnyTool], under conditions: DeviceConditions) -> String? {
+        guard self.withholdsNetworkToolsOffline, conditions.network == .offline else {
+            return nil
+        }
+        let withheld = tools.filter { $0.definition.requiresNetwork == true }.map(\.name)
+        guard !withheld.isEmpty else {
+            return nil
+        }
+        return "The device is offline, so these tools can't be used now: "
+            + withheld.joined(separator: ", ")
+            + ". If the user asks for something that needs them, say it needs a connection."
+    }
 
     /// Whether these conditions call for the constrained turn.
     public func isConstrained(_ conditions: DeviceConditions) -> Bool {

@@ -54,7 +54,8 @@ public enum ToolCard {
             outputSchema: nil,
             promptGuidance: definition.promptGuidance,
             effect: definition.effect,
-            pinnedHash: definition.descriptorHash
+            pinnedHash: definition.descriptorHash,
+            requiresNetwork: definition.requiresNetwork
         )
         // Compacting a card must not change it, or a provider that
         // compares descriptions would see a new tool every turn.

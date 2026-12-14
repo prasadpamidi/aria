@@ -191,7 +191,9 @@ The heart of the agent. Pseudocode:
    the agent reads the device's conditions once and `DeviceAdaptation`
    shapes the turn's limits and context budget (D2); critical heat
    refuses the turn with `providerUnavailable` before `beforeRun`, so
-   nothing is saved and the app can resend to a cloud model.
+   nothing is saved and the app can resend to a cloud model. Offline,
+   tools whose definition says they need the network are not offered,
+   and the system prompt names them and says why (D5).
 
    Before each step the turn's `TurnBudget` decides whether it must be the
    wrap-up (D1): the last of `maxSteps`, the last model call left

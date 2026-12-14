@@ -38,7 +38,8 @@ public struct ToolDefinition: Sendable, Equatable, Codable {
         outputSchema: JSONSchema? = nil,
         promptGuidance: String? = nil,
         effect: ToolEffect? = nil,
-        pinnedHash: String? = nil
+        pinnedHash: String? = nil,
+        requiresNetwork: Bool? = nil
     ) {
         self.name = name
         self.description = description
@@ -47,6 +48,7 @@ public struct ToolDefinition: Sendable, Equatable, Codable {
         self.promptGuidance = promptGuidance
         self.effect = effect
         self.pinnedHash = pinnedHash
+        self.requiresNetwork = requiresNetwork
     }
 
     // MARK: Public
@@ -84,6 +86,13 @@ public struct ToolDefinition: Sendable, Equatable, Codable {
     /// it is a shortened copy (a `ToolCard`), so the copy is bound to the
     /// tool the server actually described (G6).
     public let pinnedHash: String?
+
+    /// Whether a call needs the network, as an MCP server's tools do
+    /// (D5). Offline, an agent with device conditions does not offer
+    /// such a tool. `nil` is unknown and is offered. Not part of
+    /// `descriptorHash`: it is the host's knowledge, not the author's
+    /// description.
+    public let requiresNetwork: Bool?
 
     /// A fingerprint of everything the tool's author says about it: name,
     /// description, schemas, guidance and effect (G6). A grant is bound

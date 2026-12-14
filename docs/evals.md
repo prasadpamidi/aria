@@ -49,6 +49,7 @@ exercised even when extraction is broken, and a turn can end in a model error
 | D2 | cost | A serious-heat or Low Power turn caps replies at 384 tokens, a serious-heat turn leaves fact extraction to a later turn that catches it up, and a critical turn runs no model and is refused so the app can offer the cloud. |
 | D3 | loop | A turn whose model call overflows the window or comes back empty still answers, with at most one resend, whether Aria or the model runs the tools and with or without tools offered. |
 | A1b | context | After its first three requests, the assembler's estimate of every request is within 15% of the model's own count, and no request needs more than the window less the reply reserve. |
+| D5 | tools | An offline turn offers no tool that needs the network and its request says why, local tools stay offered, and online turns offer the network tool again. |
 | F1 | memory | Automatic fact extraction runs once per user turn. |
 | F1b | memory | Facts the user states are proposed for memory on that turn. |
 | F1c | memory | Each proposed fact carries the words of the turn that stated it, even after the window trims them. |
@@ -78,7 +79,7 @@ Ids match the harness roadmap (R = reliability, F = facts/memory,
 T = tools, M = mobile, A = assembly, G = governance: what every tool call
 passes through, D = device: budgets and conditions on a phone).
 
-## Baseline (2026-12-14, after A1 real token counts, D3 overflow recovery, D2 device conditions, D1 turn limits and G7 guardrails on top of G6, G5, G4, G3, G2, G1, R1, R1d, F1, R2, R6, S12 and T1)
+## Baseline (2026-12-14, after D5 MCP sessions and offline turns, A1 real token counts, D3 overflow recovery, D2 device conditions, D1 turn limits and G7 guardrails on top of G6, G5, G4, G3, G2, G1, R1, R1d, F1, R2, R6, S12 and T1)
 
 Arms: `control` is history only, `avyra-today` is `.avyraDefaults`,
 `avyra+fixes` adds the remaining candidates (extraction metadata read from
@@ -127,6 +128,7 @@ minimum score of 0.3.
 | D2 | cost | A serious-heat or Low Power turn caps replies at 384 tokens, a serious-heat turn leaves fact extraction to a later turn that catches it up, and a critical turn runs no model and is refused so the app can offer the cloud. | fails | fails | holds |
 | D3 | loop | A turn whose model call overflows the window or comes back empty still answers, with at most one resend, whether Aria or the model runs the tools and with or without tools offered. | holds | holds | holds |
 | A1b | context | After its first three requests, the assembler's estimate of every request is within 15% of the model's own count, and no request needs more than the window less the reply reserve. | fails | fails | holds |
+| D5 | tools | An offline turn offers no tool that needs the network and its request says why, local tools stay offered, and online turns offer the network tool again. | fails | fails | holds |
 
 Reading it: R6 is fixed in Aria. `HistorySummarizationMiddleware` keeps
 each thread's summary in a `HistorySummaryCache` together with the messages
@@ -151,7 +153,45 @@ The open problems after it:
 - **M5**: still up to 2 hidden model calls in a turn with the fixes (mean
   1.39), 3 on avyra-today (mean 1.82).
 
-### What changed since the previous baseline (A1 real token counts)
+### What changed since the previous baseline (D5 MCP sessions and offline turns)
+
+`MCPClient` connected and ran the MCP handshake for every call and
+dropped the session afterwards, so a turn calling three tools paid three
+handshakes, and a server keeping per-session state saw a new client each
+time. Offline, every network tool was still offered; the model called
+it, the call failed, and the turn spent a model call learning that.
+
+- New WorkflowKit `MCPSessionPool`: one session per server, credential
+  and client identity, shared by calls that arrive while it opens,
+  closed after 3 minutes idle or by `MCPClient.closeAllSessions()` (for
+  the app going to the background). A failed call is sent again on a new
+  session only when it cannot have reached the server: the session had
+  closed, the server said it expired (HTTP 404), or the host was
+  unreachable. A call whose connection was lost mid-request is not
+  resent, since it may have run (G2); `tools/list` is resent on any
+  connection failure. `MCPClient(reusesSession: false)` keeps the old
+  behaviour. The session work of the closed aria PR 47 is rebuilt here.
+- New `ToolDefinition.requiresNetwork` (nil = unknown, offered). With
+  device conditions (D2), an offline turn leaves out tools that need the
+  network and the system prompt names them and says to tell the user
+  they need a connection (`DeviceAdaptation.withholdsNetworkToolsOffline`,
+  default on).
+
+Connections: `MCPSessionPoolTests` counts 10 for ten calls per call
+(before) and 1 pooled, 1 for five concurrent calls, and 2 after a
+session expires mid-chat (the call that met the expiry runs once).
+
+The `offline-turns` script (8 turns, offline for turns 4–6, a weather
+tool that needs the network and a local timer) gives D5: control and
+avyra-today offer the network tool on 6 of 6 offline requests and never
+say why; avyra+fixes offers it on 0 of 6, says why on 6 of 6, keeps the
+timer, and offers weather again on every online request. No other
+verdict or stress number moves.
+
+Avyra follow-ups: set `requiresNetwork: true` on MCP bridge tools, and
+call `MCPClient.closeAllSessions()` when the app backgrounds.
+
+### Previous change (A1 real token counts)
 
 Every budget was a guess. Core carries no tokenizer, and on
 FoundationModels the heuristic was off in both directions (S15c): one
@@ -209,7 +249,7 @@ the calibration is per conversation in the eval; an app should hold one
 per model for its lifetime. **A1e**, a counter for MLX models from their
 tokenizer, and `response.usage` from Core AI models on iOS 27.
 
-### Previous change (D3 overflow recovery)
+### Earlier change (D3 overflow recovery)
 
 On a 4K window an overflow is a normal event, but only `RunawayGuard`
 handled it, and only on attempts it was watching. Every device error

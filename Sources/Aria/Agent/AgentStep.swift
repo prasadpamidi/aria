@@ -166,26 +166,15 @@ extension Agent {
         ToolFailure.render(result)
     }
 
-    private func buildProviderMessages(state: AgentState) -> [Message] {
+    private func buildProviderMessages(state: AgentState, systemPrompt: String?) -> [Message] {
         var result: [Message] = []
-        if let systemPrompt = config.systemPrompt, !systemPrompt.isEmpty {
+        if let systemPrompt, !systemPrompt.isEmpty {
             result.append(.system(systemPrompt))
         }
         result.append(contentsOf: state.messages)
         return result
     }
 
-    /// Build the request for this step.
-    ///
-    /// This is the only point in the loop where the system prompt, the
-    /// tool set, and the message history are all in scope — which is
-    /// why context budgeting belongs here rather than in middleware.
-    /// Middleware runs strictly earlier, before the system prompt is
-    /// prepended, and tool definitions never pass through `AgentState`
-    /// at all.
-    ///
-    /// With no assembler configured the behaviour is unchanged from
-    /// before this hook existed: prompt prepended, every tool sent.
     /// Tell the calibration what the request the assembler priced
     /// really cost, when the provider said (A1).
     /// A wrap-up's request carries a note the assembler never priced,
@@ -203,11 +192,26 @@ extension Agent {
         calibration.record(calibrated: allocation.totalTokens, under: fit, actual: actual)
     }
 
+    /// Build the request for this step.
+    ///
+    /// This is the only point in the loop where the system prompt, the
+    /// tool set, and the message history are all in scope — which is
+    /// why context budgeting belongs here rather than in middleware.
+    /// Middleware runs strictly earlier, before the system prompt is
+    /// prepended, and tool definitions never pass through `AgentState`
+    /// at all.
+    ///
+    /// With no assembler configured the behaviour is unchanged from
+    /// before this hook existed: prompt prepended, every tool sent.
+    ///
+    /// Offline (D5), tools that need the network are not offered and
+    /// the system prompt says which and why.
     func assembleContext(state: AgentState) async -> AssembledContext {
+        let (tools, systemPrompt) = self.reachableTools()
         guard let assembler = config.contextAssembler else {
             return AssembledContext(
-                messages: self.buildProviderMessages(state: state),
-                tools: self.config.tools,
+                messages: self.buildProviderMessages(state: state, systemPrompt: systemPrompt),
+                tools: tools,
                 allocation: ContextAllocation()
             )
         }
@@ -219,11 +223,25 @@ extension Agent {
         let budget = TurnBudget.current?.conditions
             .map { self.config.deviceAdaptation.budget(configured, under: $0) } ?? configured
         return await assembler.assemble(
-            systemPrompt: self.config.systemPrompt,
-            tools: self.config.tools,
+            systemPrompt: systemPrompt,
+            tools: tools,
             state: state,
             budget: budget
         )
+    }
+
+    /// The tools this turn can use and the system prompt to send with
+    /// them: all of them, unless the turn's conditions say the device
+    /// is offline and `DeviceAdaptation` withholds network tools then.
+    private func reachableTools() -> (tools: [AnyTool], systemPrompt: String?) {
+        guard let conditions = TurnBudget.current?.conditions,
+              let note = self.config.deviceAdaptation.offlineNote(for: self.config.tools, under: conditions) else {
+            return (self.config.tools, self.config.systemPrompt)
+        }
+        let tools = self.config.tools.filter { $0.definition.requiresNetwork != true }
+        let prompt = [self.config.systemPrompt, note].compactMap { $0 }.filter { !$0.isEmpty }
+            .joined(separator: "\n\n")
+        return (tools, prompt)
     }
 
     /// Fall back to the provider's own reported window when the caller
