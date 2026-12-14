@@ -48,7 +48,9 @@ struct TokenCalibrationTests {
         #expect(abs(calibration.fit.scale - 1.2) < 0.001)
         #expect(calibration.fit.overhead == 0)
         let wild = TokenCalibration()
-        wild.record(estimate: 100, actual: 10000)
+        for _ in 0..<3 {
+            wild.record(estimate: 100, actual: 10000)
+        }
         #expect(wild.fit.scale == 3.0)
     }
 
@@ -57,8 +59,24 @@ struct TokenCalibrationTests {
         let calibration = TokenCalibration()
         let fit = TokenCalibration.Fit(scale: 1.5, overhead: 20, samples: 3)
         // 1,000 estimated tokens became 1,520 under the fit.
-        calibration.record(calibrated: 1520, under: fit, actual: 1300)
+        for _ in 0..<3 {
+            calibration.record(calibrated: 1520, under: fit, actual: 1300)
+        }
         #expect(abs(calibration.fit.scale - 1.3) < 0.001)
+    }
+
+    @Test("A few low samples never price below the estimate; the first ones change nothing")
+    func fewSamplesStayOnTheSafeSide() {
+        let calibration = TokenCalibration()
+        calibration.record(estimate: 600, actual: 330)
+        calibration.record(estimate: 600, actual: 320)
+        #expect(calibration.fit.scale == 1)
+        calibration.record(estimate: 600, actual: 310)
+        #expect(calibration.fit.scale == 1)
+        for _ in 0..<5 {
+            calibration.record(estimate: 600, actual: 300)
+        }
+        #expect(calibration.fit.scale < 0.6)
     }
 
     @Test("The agent feeds reported input tokens to the calibration and the assembler holds back the fixed cost")
@@ -76,7 +94,6 @@ struct TokenCalibrationTests {
             for try await _ in agent.stream(.message(.user(user))) {}
         }
         #expect(calibration.fit.samples == 2)
-        #expect(calibration.fit.scale > 1)
     }
 
     // MARK: Private

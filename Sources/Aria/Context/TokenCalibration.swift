@@ -93,6 +93,7 @@ public final class TokenCalibration: @unchecked Sendable {
 
     // MARK: Private
 
+    private static let minimumSamples = 3
     private static let minimumLineSamples = 8
 
     private let capacity: Int
@@ -112,9 +113,22 @@ public final class TokenCalibration: @unchecked Sendable {
     /// line fitted from four or five requests of similar size flipped
     /// between 1.5× + 0 and 0.92× + 396 from one run to the next, and a
     /// request priced right after a flip missed by up to half (A1b).
+    ///
+    /// Few samples move it only in the safe direction. The first
+    /// request of a chat on the Mac counted 176 or 714 against an
+    /// estimate of 328, and a ratio of 0.54 taken from it priced the
+    /// second request 72% low. So the estimate stands until
+    /// `minimumSamples` requests, and the scale goes below 1 only from
+    /// `minimumLineSamples`.
     private func refit() -> Fit {
+        guard self.pairs.count >= Self.minimumSamples else {
+            return Fit(scale: 1, overhead: 0, samples: self.pairs.count)
+        }
         let ratios = self.pairs.map { $0.actual / $0.estimate }.sorted()
-        let median = min(max(ratios[ratios.count / 2], self.scales.lowerBound), self.scales.upperBound)
+        let floor = self.pairs.count >= Self.minimumLineSamples
+            ? self.scales.lowerBound
+            : max(1, self.scales.lowerBound)
+        let median = min(max(ratios[ratios.count / 2], floor), self.scales.upperBound)
         let ratioFit = Fit(scale: median, overhead: 0, samples: self.pairs.count)
         guard let line = self.lineFit(), self.miss(line) <= self.miss(ratioFit) * 0.75 else {
             return ratioFit
