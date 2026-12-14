@@ -102,7 +102,9 @@ struct RunawayGuardTests {
     func toolCallLimit() async throws {
         let refused = AttemptLog()
         let retries = AttemptLog()
-        let runawayGuard = RunawayGuard(silenceLimit: .milliseconds(200), maxToolCalls: 3)
+        // A silence limit far above the 20 ms between calls, so a loaded
+        // simulator cannot stall the attempt before the limit trips.
+        let runawayGuard = RunawayGuard(silenceLimit: .seconds(2), maxToolCalls: 3)
         let stream = runawayGuard.stream(
             onRetry: { retries.add($0.reason.rawValue) },
             attempt: { attempt, progress in

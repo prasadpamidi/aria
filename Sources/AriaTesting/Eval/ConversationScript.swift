@@ -234,12 +234,20 @@ public enum ScriptedModelFailure: Sendable {
     case overflow
     /// FoundationModels' "the model produced an empty response".
     case emptyResponse
+    /// The overflow after part of the reply was shown (D3b), as when
+    /// FoundationModels ran out of window mid-answer.
+    case overflowAfterText
 
     // MARK: Public
 
+    /// Whether part of the reply streams before the failure.
+    public var showsText: Bool {
+        self == .overflowAfterText
+    }
+
     public var error: AgentError {
         switch self {
-        case .overflow:
+        case .overflow, .overflowAfterText:
             .providerRejected(ProviderFailure(
                 kind: .contextWindowExceeded,
                 message: "Provided 4,100 tokens, but the maximum allowed is 4,096."

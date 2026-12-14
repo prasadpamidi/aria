@@ -180,7 +180,9 @@ The heart of the agent. Pseudocode:
    response before any text was shown, the step sends it once more,
    smaller (D3): provider-run tool calls kept, earlier results left out,
    this turn's results cut, and no tools once the turn has results.
-   Each logs a notice on `com.aria.agent.recovery`.
+   An overflow after text was shown ends the reply there instead,
+   keeping the text and the calls the provider ran (D3b). Each logs a
+   notice on `com.aria.agent.recovery`.
 
    When the provider reports a step's input tokens and
    `AgentConfig.tokenCalibration` is set, the step records them against

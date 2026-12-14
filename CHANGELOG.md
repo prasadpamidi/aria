@@ -9,6 +9,12 @@ and Aria adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- **Replies cut off by the window are kept (D3b).** An overflow after part
+  of the reply was shown now ends the reply there, like the reply cap:
+  the text, the calls the provider ran and their results are saved, and
+  the turn finishes with `maxTokens` instead of an error. New D3b eval
+  hypothesis and `cut-off-replies` scripts.
+
 - **One MCP session per server, and offline turns (D5).** `MCPClient`
   keeps its session in a new `MCPSessionPool` (one per server,
   credential and client identity, closed after 3 minutes idle or by

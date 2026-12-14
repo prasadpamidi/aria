@@ -35,6 +35,21 @@ extension Agent {
         /// before it, so the step can decide whether to send it again
         /// (D3). Cancellation is never kept: it is thrown.
         var failure: (any Error)?
+
+        /// This response ended where the window cut it (D3b): no
+        /// failure, stopped for length, and without the calls it was
+        /// still asking for, which never ran. Calls the provider ran
+        /// are kept.
+        func cutOff() -> ProviderStreamResponse {
+            ProviderStreamResponse(
+                assistantText: self.assistantText,
+                toolCalls: [],
+                preExecuted: self.preExecuted,
+                finishReason: .maxTokens,
+                outputTokens: self.outputTokens,
+                inputTokens: self.inputTokens
+            )
+        }
     }
 
     /// Pull events off the provider stream, translate them into agent
