@@ -21,6 +21,11 @@ extension Agent {
         let preExecuted: [(call: ToolCall, result: ToolExecutionResult)]
 
         let finishReason: FinishReason
+
+        /// Output tokens the call produced: the provider's own count
+        /// when it reports usage, otherwise an estimate from the text
+        /// and tool-call arguments (four characters a token).
+        let outputTokens: Int
     }
 
     /// Pull events off the provider stream, translate them into agent
@@ -29,6 +34,7 @@ extension Agent {
     func streamProviderResponse(
         messages: [Message],
         executableTools: [AnyTool],
+        options: GenerationOptions,
         continuation: AsyncThrowingStream<AgentEvent, any Error>.Continuation
     ) async throws -> ProviderStreamResponse {
         try await withSpan(AriaSemConv.Span.providerStream, ofKind: .client) { span in
@@ -39,6 +45,7 @@ extension Agent {
             return try await self.streamProviderResponseSpanned(
                 messages: messages,
                 executableTools: executableTools,
+                options: options,
                 continuation: continuation,
                 span: span
             )
@@ -48,6 +55,7 @@ extension Agent {
     private func streamProviderResponseSpanned(
         messages: [Message],
         executableTools: [AnyTool],
+        options: GenerationOptions,
         continuation: AsyncThrowingStream<AgentEvent, any Error>.Continuation,
         span: Span
     ) async throws -> ProviderStreamResponse {
@@ -63,7 +71,7 @@ extension Agent {
         let stream = self.config.provider.stream(
             messages: outgoing,
             executableTools: executableTools,
-            options: self.config.generationOptions
+            options: options
         )
         for try await event in stream {
             try Task.checkCancellation()
@@ -74,7 +82,8 @@ extension Agent {
             assistantText: accumulator.assistantText,
             toolCalls: accumulator.assembler.collected,
             preExecuted: accumulator.preExecuted,
-            finishReason: accumulator.finishReason
+            finishReason: accumulator.finishReason,
+            outputTokens: accumulator.reportedOutputTokens ?? accumulator.estimatedOutputTokens
         )
     }
 
@@ -90,6 +99,7 @@ extension Agent {
         case .messageStart:
             return
         case let .usage(usage):
+            accumulator.reportedOutputTokens = (accumulator.reportedOutputTokens ?? 0) + usage.outputTokens
             // Surface OTel GenAI semconv attributes + metrics so
             // downstream backends auto-render token usage.
             span.attributes[AriaSemConv.GenAI.inputTokens] = Int64(usage.inputTokens)
@@ -129,6 +139,12 @@ private struct ProviderStreamAccumulator {
     var preExecuted: [(call: ToolCall, result: ToolExecutionResult)] = []
     var assistantText: String = ""
     var finishReason: FinishReason = .endTurn
+    var reportedOutputTokens: Int?
+
+    var estimatedOutputTokens: Int {
+        let arguments = self.assembler.collected.reduce(0) { $0 + $1.name.count + "\($1.arguments)".count }
+        return (self.assistantText.count + arguments + 3) / 4
+    }
 }
 
 // MARK: - ToolCallAssembler

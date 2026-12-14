@@ -82,6 +82,11 @@ public struct ReferenceStackConfiguration: Sendable {
         /// call asks once a result read like instructions (G7). Avyra
         /// runs none today.
         case guardrails
+        /// `TurnLimits.device`: eight model calls a turn, hidden ones
+        /// included, 768 reply tokens a call and 1,536 a turn, 90 s
+        /// (D1). Avyra sets none today, so it gets
+        /// `TurnLimits.standard`.
+        case turnLimits
     }
 
     public struct Summarization: Sendable {
@@ -282,6 +287,7 @@ public enum ReferenceStack {
         toolGate: ToolGate? = nil,
         toolAudit: (any ToolAuditLog)? = nil,
         guardrails: Guardrails? = nil,
+        turnLimits: TurnLimits? = nil,
         probe: ConversationProbe
     ) -> Agent {
         let namespace = ["user"]
@@ -317,7 +323,9 @@ public enum ReferenceStack {
             toolCallLedger: toolCallLedger,
             toolGate: toolGate,
             toolAudit: toolAudit,
-            guardrails: guardrails
+            guardrails: guardrails,
+            // The candidate's limits unless the caller passes its own.
+            turnLimits: turnLimits ?? (configuration.candidates.contains(.turnLimits) ? .device : .standard)
         ))
     }
 

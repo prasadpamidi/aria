@@ -31,4 +31,8 @@ public struct AgentState: Sendable, Codable {
     public var stepCount: Int
     public var scratchpad: [String: JSONValue]
     public var lastFinishReason: FinishReason?
+
+    /// The limit that made this turn wrap up (D1), or `nil` when the
+    /// model finished on its own. Set before `afterRun`.
+    public var turnLimit: TurnLimitReason?
 }

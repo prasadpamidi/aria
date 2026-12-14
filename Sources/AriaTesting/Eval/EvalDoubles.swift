@@ -377,3 +377,39 @@ final class SeesEarlierCallsModel: LLMProvider, @unchecked Sendable {
         }
     }
 }
+
+// MARK: - AnswersWithoutToolsModel
+
+/// `base`, which cannot call a tool it was not offered (D1).
+///
+/// A request with no tools, such as a turn's wrap-up, skips the scenes
+/// that call tools and gets the reply. A scripted model would otherwise
+/// keep replaying calls to tools it was never shown.
+final class AnswersWithoutToolsModel: LLMProvider, @unchecked Sendable {
+    // MARK: Lifecycle
+
+    init(_ base: MockLLMProvider) {
+        self.base = base
+    }
+
+    // MARK: Internal
+
+    var capabilities: ProviderCapabilities {
+        self.base.capabilities
+    }
+
+    func stream(
+        messages: [Message],
+        tools: [ToolDefinition],
+        options: GenerationOptions
+    ) -> AsyncThrowingStream<ProviderEvent, any Error> {
+        if tools.isEmpty {
+            self.base.dropLeadingToolCallScenes()
+        }
+        return self.base.stream(messages: messages, tools: tools, options: options)
+    }
+
+    // MARK: Private
+
+    private let base: MockLLMProvider
+}

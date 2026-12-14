@@ -18,18 +18,29 @@ extension Agent {
     /// and record any tools the provider already executed.
     func runStep(
         state: AgentState,
+        wrapUp: TurnLimitReason? = nil,
         continuation: AsyncThrowingStream<AgentEvent, any Error>.Continuation
     ) async throws -> StepOutcome {
         var workingState = state
         let assembled = await self.assembleContext(state: workingState)
+        let budget = TurnBudget.current
 
         continuation.yield(.assistantStart)
 
+        // The wrap-up (D1) offers no tools and says why, so the model
+        // answers from what the turn already has.
         let response = try await self.streamProviderResponse(
-            messages: assembled.messages,
-            executableTools: assembled.tools,
+            messages: wrapUp == nil ? assembled.messages : Self.wrappingUp(assembled.messages),
+            executableTools: wrapUp == nil ? assembled.tools : [],
+            options: budget?.options(self.config.generationOptions, wrappingUp: wrapUp != nil)
+                ?? self.config.generationOptions,
             continuation: continuation
         )
+        budget?.recordCall(outputTokens: response.outputTokens)
+
+        if wrapUp != nil {
+            return self.wrapUpOutcome(response, state: workingState, budget: budget, continuation: continuation)
+        }
 
         let allToolCalls = response.toolCalls + response.preExecuted.map(\.call)
         let assistantMessage = Message.assistant(
@@ -46,6 +57,7 @@ extension Agent {
             let text = await self.boundToolResult(Self.renderResult(entry.result), toolName: entry.call.name)
             workingState.messages.append(.tool(callId: entry.call.id, text: text))
         }
+        budget?.recordToolCalls(response.preExecuted.map { ($0.call.name, $0.result.isError) })
 
         let modelWantsTools = !response.toolCalls.isEmpty
             && response.finishReason == .toolUse
@@ -73,6 +85,44 @@ extension Agent {
             finishReason: response.finishReason,
             isTerminal: false
         )
+    }
+
+    /// `messages` with the wrap-up note added to the system message,
+    /// or opening a new one.
+    static func wrappingUp(_ messages: [Message]) -> [Message] {
+        if let first = messages.first, first.role == .system {
+            var noted = messages
+            noted[0] = Message(
+                role: .system,
+                content: first.content + [.text("\n" + TurnLimits.wrapUpNote)],
+                metadata: first.metadata,
+                createdAt: first.createdAt
+            )
+            return noted
+        }
+        return [.system(TurnLimits.wrapUpNote)] + messages
+    }
+
+    /// The wrap-up always ends the turn with an answer. Tool calls it
+    /// asks for anyway are not run and not saved, so history holds no
+    /// call without a result; a wrap-up that said nothing answers with
+    /// the fallback.
+    private func wrapUpOutcome(
+        _ response: ProviderStreamResponse,
+        state: AgentState,
+        budget: TurnBudget?,
+        continuation: AsyncThrowingStream<AgentEvent, any Error>.Continuation
+    ) -> StepOutcome {
+        var workingState = state
+        var text = response.assistantText
+        if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            let fallback = budget?.limits.fallbackAnswer ?? TurnLimits.defaultFallbackAnswer
+            continuation.yield(.textDelta(fallback))
+            text = fallback
+        }
+        workingState.messages.append(.assistant(text))
+        let reason: FinishReason = response.finishReason == .toolUse ? .endTurn : response.finishReason
+        return StepOutcome(state: workingState, finishReason: reason, isTerminal: true)
     }
 
     /// Render a `ToolExecutionResult` back into a string suitable for

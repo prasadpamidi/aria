@@ -98,6 +98,10 @@ public struct FactExtractionMiddleware: AgentMiddleware {
         }
         var newState = state
         newState.scratchpad[Self.sourceMessageKey] = encoded
+        // Extraction and one check of what it finds run after the
+        // answer: keep room for them in the turn's budget (D1).
+        TurnBudget.current?.reserveHidden("extract")
+        TurnBudget.current?.reserveHidden("validate")
         return newState
     }
 
@@ -108,6 +112,11 @@ public struct FactExtractionMiddleware: AgentMiddleware {
             return state
         }
 
+        // A turn with no model call left (D1) skips extraction, as if
+        // the extractor had failed.
+        guard TurnBudget.current?.admitHidden("extract") ?? true else {
+            return newState
+        }
         let facts: [String]
         do {
             facts = try await self.extractor(source)

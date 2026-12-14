@@ -223,7 +223,7 @@ struct KnownIssueRegressionTests {
         #expect(saved == [.user, .assistant, .tool, .assistant])
     }
 
-    // MARK: R2b — made-up tool, again and again
+    // MARK: R2b — made-up tool, again and again (fixed in D1)
 
     @Test("R2b: a model that keeps calling a made-up tool still answers")
     func repeatedUnknownToolStillAnswers() async throws {
@@ -236,9 +236,11 @@ struct KnownIssueRegressionTests {
                 answer += delta
             }
         }
-        withKnownIssue("R2b: every step goes to the made-up tool until maxSteps, and the turn ends with no answer") {
-            #expect(!answer.isEmpty)
-        }
+        // The second failed call to the same tool makes the next call
+        // the wrap-up (D1): no tools, so the turn answers.
+        #expect(!answer.isEmpty)
+        #expect(provider.invocations.count == 3)
+        #expect(provider.invocations.last?.tools.isEmpty == true)
     }
 
     // MARK: R6 — summary recomputed every turn

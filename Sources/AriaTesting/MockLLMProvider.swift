@@ -80,6 +80,13 @@ public final class MockLLMProvider: LLMProvider, @unchecked Sendable {
         }
     }
 
+    /// Drop the queued scenes that call tools, up to the first that
+    /// does not: what a scripted model does when it is offered no tools
+    /// and so cannot call one.
+    public func dropLeadingToolCallScenes() {
+        self.storage.dropLeadingToolCalls()
+    }
+
     /// Append a scene the next call to `stream` will replay.
     public func enqueue(_ scene: Scene) {
         self.storage.enqueue(scene)
@@ -125,6 +132,14 @@ extension MockLLMProvider {
             self.locked { self._invocations.append(invocation) }
         }
 
+        func dropLeadingToolCalls() {
+            self.locked {
+                while let first = self._scenes.first, first.events.contains(where: Self.isToolCall) {
+                    self._scenes.removeFirst()
+                }
+            }
+        }
+
         func enqueue(_ scene: Scene) {
             self.locked { self._scenes.append(scene) }
         }
@@ -136,8 +151,18 @@ extension MockLLMProvider {
         // MARK: Private
 
         private let lock = NSLock()
+
         private var _scenes: [Scene] = []
         private var _invocations: [Invocation] = []
+
+        private static func isToolCall(_ event: ProviderEvent) -> Bool {
+            switch event {
+            case .toolCallStart, .toolCallExecuted:
+                true
+            default:
+                false
+            }
+        }
 
         /// Cross-platform lock helper. `NSLock.withLock` is not available
         /// on swift-corelibs-foundation (Linux), so we use the manual
