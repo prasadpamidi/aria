@@ -16,8 +16,8 @@ struct ToolInvocationPipelineTests {
         let pipeline = ToolInvocationPipeline(timeout: .milliseconds(100))
         let started = ContinuousClock.now
         let invocation = await pipeline.invoke(Self.call("hub__sync")) {
-            // A blocking wait that never checks for cancellation.
-            Self.block(for: 2)
+            // A wait that never checks for cancellation.
+            await Self.ignoringCancellation(for: 2)
             return .text("late")
         }
         let elapsed = ContinuousClock.now - started
@@ -162,9 +162,15 @@ struct ToolInvocationPipelineTests {
 
     private static let counter = HeuristicTokenCounter(charactersPerTextToken: 3)
 
-    /// Blocks the thread, as a tool stuck in synchronous I/O would.
-    private static func block(for seconds: TimeInterval) {
-        Thread.sleep(forTimeInterval: seconds)
+    /// Waits without ever checking for cancellation, as a tool stuck on
+    /// a server that never answers would. It does not hold a thread, so
+    /// other tests running alongside are not starved.
+    private static func ignoringCancellation(for seconds: TimeInterval) async {
+        await withCheckedContinuation { continuation in
+            DispatchQueue.global().asyncAfter(deadline: .now() + seconds) {
+                continuation.resume()
+            }
+        }
     }
 
     private static func call(_ name: String) -> ToolCall {

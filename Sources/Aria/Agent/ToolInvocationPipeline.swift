@@ -37,8 +37,15 @@ public struct ToolInvocation: Sendable {
 ///    one attempt's results together, otherwise `ToolResultPolicy`);
 /// 5. reports the call to `onInvocation`.
 ///
-/// It is the place later per-call work hangs on, such as a ledger
-/// written before a call runs, or a gate that decides whether it may.
+/// With a `ToolCallScope` (G2) it also journals the call: a repeat of a
+/// call that a run ended early left open is answered from its record
+/// and not run again; otherwise the call is written as pending before
+/// anything else, as started just before it runs, and as finished with
+/// the text the model reads. A call whose pending or started record
+/// cannot be written is not run.
+///
+/// It is the place later per-call work hangs on, such as a gate that
+/// decides whether a call may run.
 public struct ToolInvocationPipeline: Sendable {
     // MARK: Lifecycle
 
@@ -49,16 +56,21 @@ public struct ToolInvocationPipeline: Sendable {
     ///   - readerAvailable: Whether the model can call
     ///     `ReadToolResultTool`, so a digest's footer offers it.
     ///   - onInvocation: Told about every call once it has ended.
+    ///   - scope: The ledger and run calls are journaled to (G2). By
+    ///     default the scope `Agent` binds for the run this pipeline is
+    ///     made in, if any.
     public init(
         timeout: Duration = .seconds(60),
         resultPolicy: ToolResultPolicy? = nil,
         readerAvailable: Bool = false,
-        onInvocation: (@Sendable (ToolInvocation) -> Void)? = nil
+        onInvocation: (@Sendable (ToolInvocation) -> Void)? = nil,
+        scope: ToolCallScope? = ToolCallScope.current
     ) {
         self.timeout = timeout
         self.resultPolicy = resultPolicy
         self.readerAvailable = readerAvailable
         self.onInvocation = onInvocation
+        self.scope = scope
     }
 
     // MARK: Public
@@ -71,10 +83,17 @@ public struct ToolInvocationPipeline: Sendable {
         case text(String)
     }
 
+    /// Text for a call the ledger could not record, which is therefore
+    /// not run: running a call nothing would remember is how it ends up
+    /// running twice.
+    public static let notRecordedText =
+        "The call was not run: it could not be recorded first. Tell the user it did not happen."
+
     public let timeout: Duration
     public let resultPolicy: ToolResultPolicy?
     public let readerAvailable: Bool
     public let onInvocation: (@Sendable (ToolInvocation) -> Void)?
+    public let scope: ToolCallScope?
 
     /// Run `call` through every stage; never throws.
     ///
@@ -89,6 +108,20 @@ public struct ToolInvocationPipeline: Sendable {
         progress: RunawayGuard.Progress? = nil,
         _ body: @escaping @Sendable () async throws -> Output
     ) async -> ToolInvocation {
+        if let scope, let earlier = await Self.interrupted(matching: call, in: scope) {
+            return self.report(ToolInvocation(
+                call: call,
+                result: ToolExecutionResult(
+                    output: .string(earlier.interruptedResult.text),
+                    isError: earlier.interruptedResult.isError
+                ),
+                text: earlier.interruptedResult.text
+            ))
+        }
+        let journal = scope.map { Journal(scope: $0, call: call) }
+        guard await journal?.write(.pending) ?? true else {
+            return self.notRecorded(call)
+        }
         if let progress, !progress.mark() {
             let refused = ToolInvocation(
                 call: call,
@@ -98,44 +131,35 @@ public struct ToolInvocationPipeline: Sendable {
                 ),
                 text: RunawayGuard.toolCallLimitMessage
             )
-            self.onInvocation?(refused)
-            return refused
+            _ = await journal?.write(.finished, text: refused.text, isError: true)
+            return self.report(refused)
         }
         defer { progress?.markFinished() }
-
-        let started = ContinuousClock.now
-        let result: ToolExecutionResult
-        let rendered: String
-        do {
-            let output = try await Self.run(body, timeout: self.timeout)
-            switch output {
-            case let .json(value):
-                result = ToolExecutionResult(output: value, isError: false, duration: ContinuousClock.now - started)
-                rendered = ToolFailure.render(result)
-            case let .text(text):
-                result = ToolExecutionResult(
-                    output: .string(text),
-                    isError: false,
-                    duration: ContinuousClock.now - started
-                )
-                rendered = text
-            }
-        } catch {
-            result = ToolExecutionResult(
-                output: .object(["error": .string(String(describing: error))]),
-                isError: true,
-                duration: ContinuousClock.now - started
-            )
-            rendered = ToolFailure.render(result)
+        guard await journal?.write(.started) ?? true else {
+            return self.notRecorded(call)
         }
 
-        let text = await self.bound(rendered, toolName: call.name, allowance: allowance)
-        let invocation = ToolInvocation(call: call, result: result, text: text)
-        self.onInvocation?(invocation)
-        return invocation
+        let execution = await self.execute(body)
+        let text = await self.bound(execution.rendered, toolName: call.name, allowance: allowance)
+        // Cancelled mid-call: whether it took effect is unknown, so the
+        // record stays started and the next run says so.
+        if !execution.cancelled {
+            _ = await journal?.write(.finished, text: text, isError: execution.result.isError)
+        }
+        return self.report(ToolInvocation(call: call, result: execution.result, text: text))
     }
 
     // MARK: Internal
+
+    /// An open record from an earlier run on this thread for the same
+    /// call, if one finished or was left running. A pending one never
+    /// started, so the call may run.
+    static func interrupted(matching call: ToolCall, in scope: ToolCallScope) async -> ToolCallRecord? {
+        let open = await (try? scope.ledger.open(threadId: scope.threadId)) ?? []
+        return open.last { record in
+            record.runId != scope.runId && record.state != .pending && record.matches(call)
+        }
+    }
 
     /// Runs `body`, or throws `AgentError.timeout` once `timeout`
     /// passes.
@@ -176,6 +200,53 @@ public struct ToolInvocationPipeline: Sendable {
 
     // MARK: Private
 
+    /// What one run of a tool produced.
+    private struct Execution {
+        let result: ToolExecutionResult
+        let rendered: String
+        let cancelled: Bool
+    }
+
+    private func notRecorded(_ call: ToolCall) -> ToolInvocation {
+        let result = ToolExecutionResult(output: .string(Self.notRecordedText), isError: true)
+        return self.report(ToolInvocation(call: call, result: result, text: Self.notRecordedText))
+    }
+
+    private func report(_ invocation: ToolInvocation) -> ToolInvocation {
+        self.onInvocation?(invocation)
+        return invocation
+    }
+
+    /// Runs the tool under the timeout.
+    private func execute(_ body: @escaping @Sendable () async throws -> Output) async -> Execution {
+        let started = ContinuousClock.now
+        do {
+            switch try await Self.run(body, timeout: self.timeout) {
+            case let .json(value):
+                let result = ToolExecutionResult(output: value, isError: false, duration: ContinuousClock.now - started)
+                return Execution(result: result, rendered: ToolFailure.render(result), cancelled: false)
+            case let .text(text):
+                let result = ToolExecutionResult(
+                    output: .string(text),
+                    isError: false,
+                    duration: ContinuousClock.now - started
+                )
+                return Execution(result: result, rendered: text, cancelled: false)
+            }
+        } catch {
+            let result = ToolExecutionResult(
+                output: .object(["error": .string(String(describing: error))]),
+                isError: true,
+                duration: ContinuousClock.now - started
+            )
+            return Execution(
+                result: result,
+                rendered: ToolFailure.render(result),
+                cancelled: error is CancellationError
+            )
+        }
+    }
+
     private func bound(_ text: String, toolName: String, allowance: ToolResultAllowance?) async -> String {
         // The reader's own pages are already bounded; digesting one
         // again would hand the model a reference to a reference.
@@ -189,6 +260,33 @@ public struct ToolInvocationPipeline: Sendable {
             return await policy.bound(text, toolName: toolName, readerAvailable: self.readerAvailable)
         }
         return text
+    }
+}
+
+// MARK: - Journal
+
+/// Writes one call's record as it moves through the pipeline.
+private struct Journal {
+    let scope: ToolCallScope
+    let call: ToolCall
+
+    /// Whether the write landed.
+    func write(_ state: ToolCallState, text: String? = nil, isError: Bool = false) async -> Bool {
+        do {
+            try await self.scope.ledger.write(ToolCallRecord(
+                callId: self.call.id,
+                threadId: self.scope.threadId,
+                runId: self.scope.runId,
+                toolName: self.call.name,
+                arguments: self.call.arguments,
+                state: state,
+                resultText: text,
+                isError: isError
+            ))
+            return true
+        } catch {
+            return false
+        }
     }
 }
 

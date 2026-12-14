@@ -58,17 +58,19 @@ exercised even when extraction is broken, and a turn can end in a model error
 | R6 | cost | History summaries are extended and reused, not recomputed on most turns. |
 | R6b | history | Every earlier user message reaches the model, in a summary or verbatim. |
 | G1 | loop | A tool that hangs or fails ends as a failed result within the timeout and the turn still answers, whether Aria or the model runs it. |
+| G2 | loop | Killed at any point of a turn, a side-effecting call never runs twice after relaunch, and one whose outcome is unknown is reported as unknown. |
 
 Ids match the harness roadmap (R = reliability, F = facts/memory,
 T = tools, M = mobile, A = assembly, G = governance: what every tool call
 passes through).
 
-## Baseline (2026-12-14, after the G1 tool pipeline on top of R1, R1d, F1, R2, R6, S12 and T1)
+## Baseline (2026-12-14, after the G2 tool-call ledger on top of G1, R1, R1d, F1, R2, R6, S12 and T1)
 
 Arms: `control` is history only, `avyra-today` is `.avyraDefaults`,
 `avyra+fixes` adds the remaining candidates (extraction metadata read from
-the source message, F1c; one `HistorySummaryCache` shared across sends, R6)
-and a RAG minimum score of 0.3.
+the source message, F1c; one `HistorySummaryCache` shared across sends, R6;
+a `ToolCallLedger` passed to the agent and to history, G2) and a RAG
+minimum score of 0.3.
 
 | Id | Layer | Claim | control | avyra-today | avyra+fixes |
 | --- | --- | --- | --- | --- | --- |
@@ -90,6 +92,7 @@ and a RAG minimum score of 0.3.
 | R6 | cost | History summaries are extended and reused, not recomputed on most turns. | inconclusive | fails | holds |
 | R6b | history | Every earlier user message reaches the model, in a summary or verbatim. | holds | holds | holds |
 | G1 | loop | A tool that hangs or fails ends as a failed result within the timeout and the turn still answers, whether Aria or the model runs it. | fails | holds | holds |
+| G2 | loop | Killed at any point of a turn, a side-effecting call never runs twice after relaunch, and one whose outcome is unknown is reported as unknown. | fails | fails | holds |
 
 Reading it: R6 is fixed in Aria. `HistorySummarizationMiddleware` keeps
 each thread's summary in a `HistorySummaryCache` together with the messages
@@ -116,7 +119,48 @@ The open problems after it:
 - **M5**: still up to 2 hidden model calls in a turn with the fixes (mean
   1.39), 3 on avyra-today (mean 1.82).
 
-### What changed since the previous baseline (the G1 tool pipeline)
+### What changed since the previous baseline (the G2 tool-call ledger)
+
+History saves a step's tool calls together with their results once the
+step finishes. A run that ended between the two (jetsam, the app swiped
+away, the user cancelling) left no trace of a call that had already sent
+an email, so the relaunched turn asked for it again and it ran twice.
+
+New core `ToolCallLedger` (`InMemoryToolCallLedger`; `GRDBToolCallLedger`
+in `AriaApple`, table `tool_call_ledger` in the history's SQLite file).
+With `AgentConfig.toolCallLedger` set, the agent binds a `ToolCallScope`
+for the run, and every `ToolInvocationPipeline` made inside it, the
+FoundationModels provider's included, writes each call as pending before
+anything else, as started just before it runs, and as finished with what
+the model read. A call whose record cannot be written is not run. The
+agent closes a run's records once its step is saved, and all of the
+thread's at the end of a run that answered. A cancelled run no longer
+saves the step whose tools it cut off (it read as a plain failure).
+
+On the next run, `HistoryMiddleware(history:toolCallLedger:)` writes the
+records still open back into the thread before loading it: a finished
+call with its real result, a started one as "outcome unknown, do not call
+it again", one that never started as "not run". The pipeline answers a
+repeat of an interrupted call from its record (the result, or "outcome
+unknown") instead of running it.
+
+The new G2 hypothesis kills the app at every point of a turn that sends an
+email and then creates an event (40 planned points, in both shapes: Aria
+runs the tools, or the model does): before each history write, ledger
+write, model event, and around each side effect. The killed turn's
+writes stop there; the next turn is the relaunch, with the same request
+and a model that skips what the thread shows done. Without a ledger
+(control, avyra-today) a side effect runs twice at 18 and 17 of 60; with
+it (avyra+fixes) 0 of 96 at 48 kill points, 12 calls are reported as
+outcome unknown (killed while the tool ran), nothing is lost without a
+word, every relaunched turn answers, and no tool result is orphaned. No
+other verdict moved in the eval or the stress tier.
+
+avyra-today keeps failing G2 until Avyra passes a `GRDBToolCallLedger` to
+its agent and its `HistoryMiddleware` (Avyra follow-up, with the shared
+summary cache).
+
+### Previous change (the G1 tool pipeline)
 
 Tool calls took two paths. When Aria's loop ran a tool, it applied a
 per-call timeout, turned a thrown error into a failed result with
@@ -255,7 +299,7 @@ reshaping the list passed.
 
 ## Open hypotheses
 
-Ideas the R1, F1, R2, R6 and G1 fixes exposed that are not fixed yet. Each should become a probe
+Ideas the R1, F1, R2, R6, G1 and G2 fixes exposed that are not fixed yet. Each should become a probe
 before it becomes a fix.
 
 - **R1g** (device probe, `ErroredTurnDeviceTests`): since the R1d fix a
@@ -264,6 +308,18 @@ before it becomes a fix.
   probe checks that FoundationModels answers both shapes and uses the
   failed turn. Cloud providers that require alternating roles would need
   the two messages merged.
+- **G2b** (not probed): the ledger answers a repeat of an interrupted call
+  by tool name and arguments. A model that rewords the arguments on
+  relaunch ("Running late" for "Running late.") is not caught; only the
+  restored "outcome unknown" note stops it. Measuring how often a real
+  model rewords would say whether a looser match is worth its risk.
+- **G2c** (not probed): a finished call's record is answered from the
+  ledger only until the relaunched run ends. A user who really wants the
+  same email sent twice in that one run gets the first result back.
+- **G2d** (not probed): the ledger journals every call, read-only ones
+  included, at three SQLite writes each. G3's side-effect flags could
+  limit it to calls that change something, if device timings show the
+  writes matter.
 - **G1b** (not probed): a timed-out call inside a typed FoundationModels
   tool that reports its own `toolCallExecuted` (Avyra's MCP bridge does)
   never reaches that report, so the saved history can lack the call even
@@ -656,6 +712,15 @@ the time (R1d, R2b, S12c). Device runs on FoundationModels:
   request with no tools that overflows before any progress therefore isn't
   resent without earlier results. Open item for the overflow retry (D3),
   together with real token counts (S15c).
+
+### On device after the tool pipeline (Mac, 2026-12-14, G1)
+
+`ToolSafeguardsDeviceTests` (PR 65, 3 trials per shape, 5 s timeout): a
+typed FoundationModels tool that waits 60 s ignoring cancellation ended at
+5,026–5,066 ms as a failed result and the turn answered in 8.0–8.2 s; a
+tool that throws gave a failed result and the turn answered in
+1.9–2.1 s. 6 of 6 answered. Large results (6 stacks), many tools and the
+200-turn chat: 0 errors, as before.
 
 ### Open hypotheses from the stress tier
 

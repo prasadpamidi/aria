@@ -18,11 +18,21 @@ public struct ScriptedTool: Sendable {
     ///     hung server).
     ///   - failure: When set, every call throws an error with this
     ///     message instead of returning `output`.
-    public init(_ definition: ToolDefinition, output: JSONValue, delay: Duration? = nil, failure: String? = nil) {
+    ///   - sideEffect: The call changes something outside the chat
+    ///     (sends, books, deletes). Each call that gets that far is
+    ///     recorded on the turn's `CrashPlan` (G2).
+    public init(
+        _ definition: ToolDefinition,
+        output: JSONValue,
+        delay: Duration? = nil,
+        failure: String? = nil,
+        sideEffect: Bool = false
+    ) {
         self.definition = definition
         self.output = output
         self.delay = delay
         self.failure = failure
+        self.sideEffect = sideEffect
     }
 
     // MARK: Public
@@ -31,18 +41,27 @@ public struct ScriptedTool: Sendable {
     public let output: JSONValue
     public let delay: Duration?
     public let failure: String?
+    public let sideEffect: Bool
 
     /// Executable form handed to the system under test.
     public var anyTool: AnyTool {
         let output = self.output
         let delay = self.delay
         let failure = self.failure
+        let sideEffect = self.sideEffect
+        let name = self.definition.name
         return AnyTool(definition: self.definition) { _, _ in
             if let delay {
                 try await Task.sleep(for: delay)
             }
             if let failure {
                 throw ScriptedToolError(message: failure)
+            }
+            if sideEffect {
+                let plan = CrashPlan.current
+                try plan?.tick("tool.\(name).effect")
+                plan?.recordEffect(name)
+                try plan?.tick("tool.\(name).return")
             }
             return output
         }
@@ -144,6 +163,9 @@ public struct ConversationTurn: Sendable {
     ///     first model call runs the turn's tools and then overflows
     ///     instead of replying, as FoundationModels does more often than
     ///     the silent kind (S15b). A later call without tools replies.
+    ///   - crashAt: Kill the app at this point of the turn (G2).
+    ///   - seesEarlierCalls: The model does not repeat a call the
+    ///     conversation shows done (`SeesEarlierCallsModel`).
     public init(
         _ user: String,
         calls: [ScriptedToolCall] = [],
@@ -151,8 +173,12 @@ public struct ConversationTurn: Sendable {
         expect: TurnExpectation = TurnExpectation(),
         modelFails: Bool = false,
         runsAway: Int = 0,
-        runsAwayAfterTools: Bool = false
+        runsAwayAfterTools: Bool = false,
+        crashAt: Int? = nil,
+        seesEarlierCalls: Bool = false
     ) {
+        self.crashAt = crashAt
+        self.seesEarlierCalls = seesEarlierCalls
         self.user = user
         self.calls = calls
         self.reply = reply ?? "Noted: \(user)"
@@ -171,6 +197,12 @@ public struct ConversationTurn: Sendable {
     public let modelFails: Bool
     public let runsAway: Int
     public let runsAwayAfterTools: Bool
+    /// The point of this turn where the app is killed (`CrashPlan`),
+    /// counted from 1; the next turn is the relaunch.
+    public let crashAt: Int?
+    /// The scripted model skips calls the conversation already shows
+    /// done, as a real model reading its context would (G2).
+    public let seesEarlierCalls: Bool
 }
 
 // MARK: - ConversationScript

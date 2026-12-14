@@ -7,7 +7,7 @@
     // MARK: - GRDBStorage
 
     /// A shared SQLite container that hosts Aria's `ChatHistory`,
-    /// `Checkpointer`, and `VectorStore` implementations.
+    /// `Checkpointer`, `ToolCallLedger` and `VectorStore` implementations.
     ///
     /// One `GRDBStorage` corresponds to one SQLite file. The accessors
     /// return implementations bound to this container; all share the
@@ -48,6 +48,13 @@
             GRDBCheckpointer(dbQueue: self.dbQueue)
         }
 
+        /// A `ToolCallLedger` writing to this storage (G2). Pass it as
+        /// both `AgentConfig.toolCallLedger` and
+        /// `HistoryMiddleware(toolCallLedger:)`.
+        public var toolCallLedger: GRDBToolCallLedger {
+            GRDBToolCallLedger(dbQueue: self.dbQueue)
+        }
+
         /// A `VectorStore` writing to this storage. Pass the
         /// dimensionality of the embedder you intend to use; one storage
         /// can host vectors at multiple dimensionalities — items with
@@ -73,6 +80,7 @@
             migrator.registerMigration("v1.tables", migrate: Self.migrateV1Tables(_:))
             migrator.registerMigration("v2.vectors", migrate: Self.migrateV2Vectors(_:))
             migrator.registerMigration("v3.embedderIdentity", migrate: Self.migrateV3EmbedderIdentity(_:))
+            migrator.registerMigration("v4.toolCallLedger", migrate: GRDBToolCallLedger.createTable(_:))
             return migrator
         }()
 

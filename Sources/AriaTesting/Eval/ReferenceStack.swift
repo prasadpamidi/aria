@@ -64,6 +64,10 @@ public struct ReferenceStackConfiguration: Sendable {
         /// (Avyra builds a fresh middleware, and so a fresh cache, per
         /// send).
         case sharedSummaryCache
+        /// A `ToolCallLedger` journals every tool call before it runs,
+        /// and history writes back the calls a killed run left open
+        /// (G2). Avyra keeps none today.
+        case toolCallLedger
     }
 
     public struct Summarization: Sendable {
@@ -169,15 +173,20 @@ public enum ReferenceStack {
         _ configuration: ReferenceStackConfiguration,
         embedder: any Embedder = BagOfWordsEmbedder()
     ) -> ConversationSystem {
-        let history = InMemoryChatHistory()
+        let stored = InMemoryChatHistory()
+        // Writes are crash points; the runner reads the store directly.
+        let history = CrashableChatHistory(stored)
+        let ledger: (any ToolCallLedger)? = configuration.candidates.contains(.toolCallLedger)
+            ? CrashableToolCallLedger(InMemoryToolCallLedger())
+            : nil
         let summaryCache = HistorySummaryCache()
         let namespace = ["user"]
         let memory = DefaultMemoryStore(
             embedder: embedder,
             store: InMemoryVectorStore(dimensions: embedder.dimensions)
         )
-        return ConversationSystem(history: history, memory: memory, memoryNamespace: namespace) { environment in
-            let model: any LLMProvider = environment.script.providerRunsTools
+        return ConversationSystem(history: stored, memory: memory, memoryNamespace: namespace) { environment in
+            let scripted: any LLMProvider = environment.script.providerRunsTools
                 ? ProviderRunsToolsModel(
                     environment.model,
                     tools: environment.tools,
@@ -186,6 +195,7 @@ public enum ReferenceStack {
                     onInvocation: { environment.probe.recordToolInvocation($0) }
                 )
                 : environment.model
+            let model = CrashableProvider(scripted)
             return Self.agent(
                 configuration,
                 provider: configuration.runawayGuard.map { RunawayGuardedProvider(model, guard: $0) } ?? model,
@@ -197,6 +207,7 @@ public enum ReferenceStack {
                     ? summaryCache
                     : HistorySummaryCache(),
                 toolTimeout: environment.script.toolTimeout ?? Self.defaultToolTimeout,
+                toolCallLedger: ledger,
                 probe: environment.probe
             )
         }
@@ -217,12 +228,14 @@ public enum ReferenceStack {
         memory: any MemoryStore,
         summaryCache: HistorySummaryCache = HistorySummaryCache(),
         toolTimeout: Duration = Self.defaultToolTimeout,
+        toolCallLedger: (any ToolCallLedger)? = nil,
         probe: ConversationProbe
     ) -> Agent {
         let namespace = ["user"]
         let middleware = Self.middleware(
             configuration,
             history: history,
+            toolCallLedger: toolCallLedger,
             memory: memory,
             namespace: namespace,
             summaryCache: summaryCache,
@@ -247,7 +260,8 @@ public enum ReferenceStack {
             contextAssembler: assembler,
             contextBudget: configuration.contextBudget,
             toolResultPolicy: configuration.toolResultPolicy,
-            onToolInvocation: { probe.recordToolInvocation($0) }
+            onToolInvocation: { probe.recordToolInvocation($0) },
+            toolCallLedger: toolCallLedger
         ))
     }
 
@@ -295,9 +309,10 @@ public enum ReferenceStack {
     }
 
     /// Same order as Avyra's `ChatScreen.makeMiddleware`.
-    private static func middleware(
+    private static func middleware( // swiftlint:disable:this function_parameter_count
         _ configuration: ReferenceStackConfiguration,
         history: any ChatHistory,
+        toolCallLedger: (any ToolCallLedger)?,
         memory: any MemoryStore,
         namespace: [String],
         summaryCache: HistorySummaryCache,
@@ -305,7 +320,7 @@ public enum ReferenceStack {
     ) -> [any AgentMiddleware] {
         var middleware: [any AgentMiddleware] = []
         if configuration.historyEnabled {
-            middleware.append(HistoryMiddleware(history: history))
+            middleware.append(HistoryMiddleware(history: history, toolCallLedger: toolCallLedger))
         }
         if let summarization = configuration.summarization {
             middleware.append(HistorySummarizationMiddleware(

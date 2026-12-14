@@ -9,6 +9,13 @@ Memory in Aria is split into four orthogonal protocols, each addressing one conc
 | `VectorStore` | Similarity search over embeddings | App-managed |
 | `MemoryStore` | High-level "remember/recall" | Forever, namespaced |
 
+The agent layer adds one journal beside them: `ToolCallLedger` (core, in
+`Agent/`), the tool calls of a run that are not yet saved in `ChatHistory`.
+A record lives from just before its call runs until the step that made it
+is saved; one still open at the next run is a call a killed run left
+behind (see 05-agent.md). `GRDBStorage.toolCallLedger` keeps it in the same
+SQLite file as the history, so both survive the app being killed.
+
 Plus one stateless **policy** that prunes the disk side:
 
 | Type | Concern | Lifetime |

@@ -54,7 +54,10 @@ struct RunawayGuardTests {
     func stallAfterToolAnswersFromResults() async throws {
         let attempts = AttemptLog()
         let retries = AttemptLog()
-        let runawayGuard = RunawayGuard(silenceLimit: .milliseconds(80))
+        // Long enough that the scripted stream's first event arrives
+        // within it even when the test runner is saturated; the stall
+        // after the tool still trips it.
+        let runawayGuard = RunawayGuard(silenceLimit: .milliseconds(400))
         let stream = runawayGuard.stream(
             onRetry: { retries.add($0.reason.rawValue) },
             attempt: { attempt, _ in

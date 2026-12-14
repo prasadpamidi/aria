@@ -62,6 +62,10 @@ extension Agent {
             offered: assembled.tools.map(\.name),
             continuation: continuation
         )
+        // Cancelled while tools ran: a call cut off mid-run reads as a
+        // failure, but whether it took effect is unknown. End the run
+        // without saving the step; its ledger records say so (G2).
+        try Task.checkCancellation()
         workingState.messages.append(contentsOf: toolMessages)
 
         return StepOutcome(

@@ -38,8 +38,13 @@ private let historyLogger = Logger(label: "com.aria.agent.history")
 public final class HistoryMiddleware: AgentMiddleware, @unchecked Sendable {
     // MARK: Lifecycle
 
-    public init(history: any ChatHistory) {
+    /// - Parameters:
+    ///   - toolCallLedger: The ledger the agent journals tool calls to
+    ///     (`AgentConfig.toolCallLedger`). Calls an earlier run left open
+    ///     are written into the thread before it loads (G2).
+    public init(history: any ChatHistory, toolCallLedger: (any ToolCallLedger)? = nil) {
         self.history = history
+        self.toolCallLedger = toolCallLedger
     }
 
     // MARK: Public
@@ -55,6 +60,9 @@ public final class HistoryMiddleware: AgentMiddleware, @unchecked Sendable {
         // connection) lost what the user said, and the next turn's
         // "try that again" had nothing to refer to. Steps that finish
         // are still saved as they finish.
+        if let ledger = self.toolCallLedger {
+            try await Self.restoreInterruptedCalls(from: ledger, into: self.history, threadId: state.threadId)
+        }
         let loaded = try await history.messages(threadId: state.threadId)
         var newState = state
         newState.messages = loaded + state.messages
@@ -127,9 +135,48 @@ public final class HistoryMiddleware: AgentMiddleware, @unchecked Sendable {
         return tail.reversed()
     }
 
+    /// Write the calls an earlier run left open back into the thread
+    /// (G2).
+    ///
+    /// History saves a step's calls and results only once the step
+    /// finishes, so a run that ended mid-step left no trace of calls
+    /// that may already have sent an email. Each open record is written
+    /// as the call plus its result: the real result for a finished
+    /// call, "outcome unknown" for one that was running, "not run" for
+    /// one that never started. A record is written once (`repaired`),
+    /// and skipped when the thread already holds the call: by id, or,
+    /// since a provider's own session names calls itself, by the same
+    /// tool and arguments after the thread's last user message.
+    static func restoreInterruptedCalls(
+        from ledger: any ToolCallLedger,
+        into history: any ChatHistory,
+        threadId: String
+    ) async throws {
+        let open = try await ledger.open(threadId: threadId).filter { !$0.repaired }
+        guard !open.isEmpty else {
+            return
+        }
+        let saved = try await history.messages(threadId: threadId)
+        let savedIds = Set(saved.flatMap(\.toolCalls).map(\.id))
+        let lastUser = saved.lastIndex { $0.role == .user } ?? -1
+        let sinceUser = saved.suffix(from: lastUser + 1).flatMap(\.toolCalls)
+        let missing = open.filter { record in
+            !savedIds.contains(record.callId) && !sinceUser.contains { record.matches($0) }
+        }
+        if !missing.isEmpty {
+            try await history.appendAll(ToolCallRecord.conversation(for: missing), threadId: threadId)
+        }
+        for var record in open {
+            record.repaired = true
+            try await ledger.write(record)
+        }
+        historyLogger.info("[beforeRun] thread=\(threadId) restored \(missing.count) interrupted tool call(s)")
+    }
+
     // MARK: Private
 
     private let history: any ChatHistory
+    private let toolCallLedger: (any ToolCallLedger)?
     private let lock = NSLock()
     private var runs: [String: RunLedger] = [:]
 
