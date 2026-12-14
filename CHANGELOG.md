@@ -9,6 +9,17 @@ and Aria adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- **Routing between the device and server models (A3).** New
+  `ModelRouter` picks each turn's model from `DeviceConditions` and the
+  conversation's size: Private Cloud Compute when hot, in Low Power or
+  when the conversation outgrows the on-device window, the device when
+  offline, a paid model only under `RoutingPolicy(usesPaidCloud: true)`.
+  `ModelRoute` gives the provider (the chosen model with the others as
+  fallbacks), `budget(from:)` for the model's window and
+  `adaptation(_:)` for a turn off device. `TieredLLMProvider` takes
+  `fittingEachTier:` to cut a fallback's request to its window. New A3
+  eval hypothesis and `routed-turns` script.
+
 - **Private Cloud Compute, with the on-device model behind it (A2).**
   `FoundationModelsProvider.privateCloudCompute()` (iOS / macOS 27) runs
   Apple's `PrivateCloudComputeLanguageModel` through the same transcript,

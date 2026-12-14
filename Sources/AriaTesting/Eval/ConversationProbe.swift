@@ -43,6 +43,9 @@ public struct ProbeSnapshot: Sendable {
     /// Tools a scripted model ran in its own session, by name, each time
     /// it ran one: a name twice for one scripted call is a repeat (A2).
     public var modelToolRuns: [String] = []
+    /// The tier each route of the turn chose, when the stack routes (A3).
+    public var routes: [ModelRoute.Reason] = []
+    public var routedTiers: [ModelTier] = []
 }
 
 // MARK: - ConversationProbe
@@ -101,6 +104,14 @@ public final class ConversationProbe: @unchecked Sendable {
         }
     }
 
+    /// Note where a routing stack sent the turn (A3).
+    public func recordRoute(_ route: ModelRoute) {
+        self.locked {
+            self.routes.append(route.reason)
+            self.routedTiers.append(route.tier)
+        }
+    }
+
     /// Note that a scripted model ran `toolName` in its own session (A2).
     public func recordModelToolRun(_ toolName: String) {
         self.locked { self.modelToolRuns.append(toolName) }
@@ -151,6 +162,10 @@ public final class ConversationProbe: @unchecked Sendable {
             self.changedToolAsks = []
             snapshot.modelToolRuns = self.modelToolRuns
             self.modelToolRuns = []
+            snapshot.routes = self.routes
+            self.routes = []
+            snapshot.routedTiers = self.routedTiers
+            self.routedTiers = []
             self.recalled = []
             self.allocations = []
             self.proposals = []
@@ -179,6 +194,8 @@ public final class ConversationProbe: @unchecked Sendable {
     private var auditRecords: [ToolAuditRecord] = []
     private var changedToolAsks: [String] = []
     private var modelToolRuns: [String] = []
+    private var routes: [ModelRoute.Reason] = []
+    private var routedTiers: [ModelTier] = []
 
     private func locked<T>(_ body: () -> T) -> T {
         self.lock.lock()

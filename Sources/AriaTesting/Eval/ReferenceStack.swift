@@ -105,6 +105,14 @@ public struct ReferenceStackConfiguration: Sendable {
         /// tools the server already ran (A2). Both tiers play the
         /// script. Avyra has no server model today.
         case cloudFallback
+        /// A `ModelRouter` picks each turn's model, when the script gives
+        /// the app a server model (`serverModelWindow`): Private Cloud
+        /// Compute when hot, in Low Power or when the conversation
+        /// outgrows 4K, the device when offline (A3). A turn routed off
+        /// device is built for the server's window, with the history
+        /// window and summary trigger scaled to it. Avyra runs every turn
+        /// on device today.
+        case routing
     }
 
     public struct Summarization: Sendable {
@@ -224,6 +232,7 @@ public enum ReferenceStack {
         let summaryCache = HistorySummaryCache()
         let extractionBacklog = FactExtractionBacklog()
         let calibration = TokenCalibration()
+        let cooldown = ProviderCooldown()
         // Held for the whole conversation, as an app holds it, so a
         // grant outlives the agent built for each send (G3c).
         let grants = InMemoryToolGrantStore()
@@ -234,23 +243,17 @@ public enum ReferenceStack {
             store: InMemoryVectorStore(dimensions: embedder.dimensions)
         )
         return ConversationSystem(history: stored, memory: memory, memoryNamespace: namespace) { environment in
-            let scripted: any LLMProvider = environment.script.providerRunsTools
-                ? ProviderRunsToolsModel(
-                    environment.model,
-                    tools: environment.tools,
-                    path: configuration.providerToolPath,
-                    toolTimeout: environment.script.toolTimeout ?? Self.defaultToolTimeout,
-                    onInvocation: { environment.probe.recordToolInvocation($0) }
-                )
-                : environment.model
-            let model = CrashableProvider(scripted)
-            let guarded: any LLMProvider = configuration.runawayGuard
-                .map { RunawayGuardedProvider(model, guard: $0) } ?? model
-            return Self.agent(
+            let routed = await Self.routed(
                 configuration,
-                provider: configuration.candidates.contains(.cloudFallback)
-                    ? TieredLLMProvider.withFallback(primary: guarded, fallback: guarded)
-                    : guarded,
+                model: Self.turnModel(configuration, environment: environment),
+                environment: environment,
+                history: stored,
+                cooldown: cooldown
+            )
+            return Self.agent(
+                routed.configuration,
+                provider: routed.provider,
+                deviceAdaptation: routed.adaptation,
                 tools: environment.tools,
                 threadId: environment.threadId,
                 history: history,
@@ -311,6 +314,7 @@ public enum ReferenceStack {
     public static func agent( // swiftlint:disable:this function_parameter_count
         _ configuration: ReferenceStackConfiguration,
         provider: any LLMProvider,
+        deviceAdaptation: DeviceAdaptation = .standard,
         tools: [AnyTool],
         threadId: String,
         history: any ChatHistory,
@@ -368,6 +372,7 @@ public enum ReferenceStack {
             turnLimits: turnLimits ?? (configuration.candidates.contains(.turnLimits) ? .device : .standard),
             deviceConditions: deviceConditions
                 ?? (configuration.candidates.contains(.deviceConditions) ? configuration.deviceConditions : nil),
+            deviceAdaptation: deviceAdaptation,
             tokenCalibration: tokenCalibration
         ))
     }
@@ -399,6 +404,93 @@ public enum ReferenceStack {
         }
         let text = "Covered \(covered) messages. User said: " + users.joined(separator: "; ")
         return String(text.prefix(Self.summaryCharacterLimit))
+    }
+
+    // MARK: Internal
+
+    /// One turn's stack, model and adaptation after routing (A3).
+    struct RoutedTurn {
+        let configuration: ReferenceStackConfiguration
+        let provider: any LLMProvider
+        let adaptation: DeviceAdaptation
+    }
+
+    /// The turn's stack and model under `.routing` (A3): with a server
+    /// model in the script, a `ModelRouter` over the on-device window
+    /// (4,096) and the server's picks the model from the turn's
+    /// conditions and the whole conversation's size, and a turn routed
+    /// off device gets its budget, history window and summary trigger
+    /// scaled to the server's window. Otherwise `model` and
+    /// `configuration` unchanged.
+    static func routed(
+        _ configuration: ReferenceStackConfiguration,
+        model: any LLMProvider,
+        environment: ConversationTurnEnvironment,
+        history: any ChatHistory,
+        cooldown: ProviderCooldown
+    ) async -> RoutedTurn {
+        guard configuration.candidates.contains(.routing),
+              let serverWindow = environment.script.serverModelWindow else {
+            return RoutedTurn(configuration: configuration, provider: model, adaptation: .standard)
+        }
+        let onDeviceWindow = configuration.contextBudget?.total ?? 4096
+        let router = ModelRouter(
+            onDevice: WindowedModel(model, window: onDeviceWindow, identifier: "eval.on-device"),
+            privateCloud: WindowedModel(model, window: serverWindow, identifier: "eval.private-cloud"),
+            cooldown: cooldown
+        )
+        let turn = environment.script.turns[environment.turnIndex]
+        let earlier = await (try? history.messages(threadId: environment.threadId)) ?? []
+        let tokens = router.promptTokens(
+            [.system(configuration.systemPrompt)] + earlier + [.user(turn.user)],
+            tools: environment.tools.map(\.definition)
+        )
+        let route = router.route(conditions: turn.conditions ?? .normal, promptTokens: tokens)
+        environment.probe.recordRoute(route)
+        guard !route.runsOnDevice else {
+            return RoutedTurn(
+                configuration: configuration,
+                provider: route.provider,
+                adaptation: route.adaptation(.standard)
+            )
+        }
+        let scale = max(1, serverWindow / max(1, onDeviceWindow))
+        let scaled = configuration.with { stack in
+            stack.contextBudget = stack.contextBudget.map(route.budget(from:))
+            stack.windowMaxTurns = stack.windowMaxTurns.map { $0 * scale }
+            stack.windowMaxTokens = stack.windowMaxTokens.map { $0 * scale }
+            stack.summarization = stack.summarization.map { summary in
+                ReferenceStackConfiguration.Summarization(
+                    triggerAfterTurns: summary.triggerAfterTurns * scale,
+                    keepRecentTurns: summary.keepRecentTurns * scale
+                )
+            }
+        }
+        return RoutedTurn(configuration: scaled, provider: route.provider, adaptation: route.adaptation(.standard))
+    }
+
+    /// The scripted model as the stack runs it: running its own tools
+    /// when the script says so, killable, behind the runaway guard, and
+    /// behind a fallback to itself under `.cloudFallback` (A2).
+    static func turnModel(
+        _ configuration: ReferenceStackConfiguration,
+        environment: ConversationTurnEnvironment
+    ) -> any LLMProvider {
+        let scripted: any LLMProvider = environment.script.providerRunsTools
+            ? ProviderRunsToolsModel(
+                environment.model,
+                tools: environment.tools,
+                path: configuration.providerToolPath,
+                toolTimeout: environment.script.toolTimeout ?? Self.defaultToolTimeout,
+                onInvocation: { environment.probe.recordToolInvocation($0) }
+            )
+            : environment.model
+        let model = CrashableProvider(scripted)
+        let guarded: any LLMProvider = configuration.runawayGuard
+            .map { RunawayGuardedProvider(model, guard: $0) } ?? model
+        return configuration.candidates.contains(.cloudFallback)
+            ? TieredLLMProvider.withFallback(primary: guarded, fallback: guarded)
+            : guarded
     }
 
     // MARK: Private

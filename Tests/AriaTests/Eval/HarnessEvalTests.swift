@@ -108,6 +108,8 @@ struct HarnessEvalTests {
         // A2: a server model outage falls back on device without
         // running a tool twice.
         #expect(report.result("A2", arm: "avyra+fixes")?.assessment.verdict == .holds)
+        // A3: turns run where conditions and size say.
+        #expect(report.result("A3", arm: "avyra+fixes")?.assessment.verdict == .holds)
     }
 
     // MARK: Internal
@@ -116,7 +118,7 @@ struct HarnessEvalTests {
         ReferenceStack.arm("control", .bare),
         ReferenceStack.arm("avyra-today", .avyraDefaults),
         ReferenceStack.arm("avyra+fixes", ReferenceStackConfiguration.avyraDefaults.with {
-            $0.candidates = [.sourceMessageMetadata, .sharedSummaryCache, .toolCallLedger, .toolGate, .toolAudit, .guardrails, .turnLimits, .deviceConditions, .tokenCalibration, .cloudFallback]
+            $0.candidates = [.sourceMessageMetadata, .sharedSummaryCache, .toolCallLedger, .toolGate, .toolAudit, .guardrails, .turnLimits, .deviceConditions, .tokenCalibration, .cloudFallback, .routing]
             $0.ragMinimumScore = 0.3
         }),
     ]

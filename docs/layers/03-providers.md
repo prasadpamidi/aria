@@ -388,6 +388,28 @@ turn; it presents system UI and belongs to a user action.
 becomes the request's `ContextOptions.reasoningLevel` where the model reports
 the reasoning capability, and is ignored elsewhere.
 
+### Routing between models (A3)
+
+`ModelRouter(onDevice:privateCloud:cloud:policy:cooldown:)` decides each
+turn's model before its request is built, from the turn's
+`DeviceConditions` and `promptTokens(_:tools:)` of the whole conversation:
+
+| Condition | Model |
+| --- | --- |
+| Offline | on device |
+| Heat at `policy.offloadsAt` (`.serious`) or above | Private Cloud Compute |
+| Low Power Mode (`offloadsInLowPower`) | Private Cloud Compute |
+| Conversation plus reply over the on-device window | Private Cloud Compute |
+| Otherwise | on device |
+
+A tier with no model, a paid model without `usesPaidCloud`, or a model
+cooling down is skipped. The route's provider is the chosen model with the
+others behind it under `OutageEscalationPolicy`; a fallback with a smaller
+window is sent the request cut to fit by whole turns. Build the turn's
+agent with `route.provider`, `route.budget(from:)` and
+`route.adaptation(_:)`; off device the phone's heat neither refuses nor caps
+the turn. Hidden calls still run wherever the app runs them.
+
 ## What this layer does NOT include
 
 - Concrete provider implementations. Those live in `AriaApple`.

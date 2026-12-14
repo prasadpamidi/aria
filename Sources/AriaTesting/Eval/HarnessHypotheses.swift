@@ -415,6 +415,7 @@ public enum HarnessHypotheses {
             estimatesTrackModel,
             offlineWithholdsNetworkTools,
             cloudOutageFallsBack,
+            turnsRouteByConditionsAndSize,
         ]
     }
 
