@@ -1,0 +1,255 @@
+import Foundation
+
+// MARK: - ToolInvocation
+
+/// One tool call as the pipeline ran it: what the tool returned, and
+/// the text the model reads for it.
+public struct ToolInvocation: Sendable {
+    public let call: ToolCall
+    /// What the tool returned, or the error it ended in (`isError`).
+    public let result: ToolExecutionResult
+    /// What the model reads: the result rendered, with failure guidance
+    /// when it failed, and bounded to the result share.
+    public let text: String
+}
+
+// MARK: - ToolInvocationPipeline
+
+/// The one path every tool call takes, whether Aria's loop runs it or
+/// a provider runs it inside its own session (G1).
+///
+/// FoundationModels runs tools itself: the session calls the tool and
+/// feeds its output straight back into generation, so the safeguards
+/// Aria's loop applied never reached those calls. A hung server held the
+/// turn for as long as it hung, and a tool that threw ended the model's
+/// response, so the turn failed. Now both paths hand each call to this
+/// pipeline, which in order:
+///
+/// 1. counts the call against the attempt's limit, when a runaway
+///    guard watches it (`RunawayGuard.Progress`), and refuses it past
+///    the limit;
+/// 2. runs it under `timeout`, without waiting on a tool that ignores
+///    cancellation;
+/// 3. turns a thrown error or a timeout into a failed result carrying
+///    `ToolFailure.guidance`, so the model reads the failure and the
+///    turn goes on;
+/// 4. bounds the text to the result share (`ToolResultAllowance` for
+///    one attempt's results together, otherwise `ToolResultPolicy`);
+/// 5. reports the call to `onInvocation`.
+///
+/// It is the place later per-call work hangs on, such as a ledger
+/// written before a call runs, or a gate that decides whether it may.
+public struct ToolInvocationPipeline: Sendable {
+    // MARK: Lifecycle
+
+    /// - Parameters:
+    ///   - timeout: How long one call may run.
+    ///   - resultPolicy: Bounds what one result may cost; `nil` leaves
+    ///     results whole.
+    ///   - readerAvailable: Whether the model can call
+    ///     `ReadToolResultTool`, so a digest's footer offers it.
+    ///   - onInvocation: Told about every call once it has ended.
+    public init(
+        timeout: Duration = .seconds(60),
+        resultPolicy: ToolResultPolicy? = nil,
+        readerAvailable: Bool = false,
+        onInvocation: (@Sendable (ToolInvocation) -> Void)? = nil
+    ) {
+        self.timeout = timeout
+        self.resultPolicy = resultPolicy
+        self.readerAvailable = readerAvailable
+        self.onInvocation = onInvocation
+    }
+
+    // MARK: Public
+
+    /// What a tool hands back.
+    public enum Output: Sendable {
+        /// Structured output, rendered as canonical JSON.
+        case json(JSONValue)
+        /// Text the model reads as it is.
+        case text(String)
+    }
+
+    public let timeout: Duration
+    public let resultPolicy: ToolResultPolicy?
+    public let readerAvailable: Bool
+    public let onInvocation: (@Sendable (ToolInvocation) -> Void)?
+
+    /// Run `call` through every stage; never throws.
+    ///
+    /// - Parameters:
+    ///   - allowance: The attempt's shared result allowance, when its
+    ///     results should fit the share together.
+    ///   - progress: The runaway guard's record of the attempt.
+    ///   - body: Runs the tool.
+    public func invoke(
+        _ call: ToolCall,
+        allowance: ToolResultAllowance? = nil,
+        progress: RunawayGuard.Progress? = nil,
+        _ body: @escaping @Sendable () async throws -> Output
+    ) async -> ToolInvocation {
+        if let progress, !progress.mark() {
+            let refused = ToolInvocation(
+                call: call,
+                result: ToolExecutionResult(
+                    output: .object(["error": .string(RunawayGuard.toolCallLimitMessage)]),
+                    isError: true
+                ),
+                text: RunawayGuard.toolCallLimitMessage
+            )
+            self.onInvocation?(refused)
+            return refused
+        }
+        defer { progress?.markFinished() }
+
+        let started = ContinuousClock.now
+        let result: ToolExecutionResult
+        let rendered: String
+        do {
+            let output = try await Self.run(body, timeout: self.timeout)
+            switch output {
+            case let .json(value):
+                result = ToolExecutionResult(output: value, isError: false, duration: ContinuousClock.now - started)
+                rendered = ToolFailure.render(result)
+            case let .text(text):
+                result = ToolExecutionResult(
+                    output: .string(text),
+                    isError: false,
+                    duration: ContinuousClock.now - started
+                )
+                rendered = text
+            }
+        } catch {
+            result = ToolExecutionResult(
+                output: .object(["error": .string(String(describing: error))]),
+                isError: true,
+                duration: ContinuousClock.now - started
+            )
+            rendered = ToolFailure.render(result)
+        }
+
+        let text = await self.bound(rendered, toolName: call.name, allowance: allowance)
+        let invocation = ToolInvocation(call: call, result: result, text: text)
+        self.onInvocation?(invocation)
+        return invocation
+    }
+
+    // MARK: Internal
+
+    /// Runs `body`, or throws `AgentError.timeout` once `timeout`
+    /// passes.
+    ///
+    /// A task group would wait for a child that ignores cancellation
+    /// before returning, so a tool stuck in a call that never checks
+    /// for cancellation would hold the turn anyway. Here the tool runs
+    /// in its own task: on timeout it is cancelled and left behind, and
+    /// the caller moves on.
+    static func run<T: Sendable>(
+        _ body: @escaping @Sendable () async throws -> T,
+        timeout: Duration
+    ) async throws -> T {
+        let race = Race<T>()
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                race.start(continuation)
+                let work = Task {
+                    do {
+                        try await race.finish(.success(body()))
+                    } catch {
+                        race.finish(.failure(error))
+                    }
+                }
+                let timer = Task {
+                    try? await Task.sleep(for: timeout)
+                    race.finish(.failure(AgentError.timeout(timeout)))
+                }
+                race.onFinish {
+                    work.cancel()
+                    timer.cancel()
+                }
+            }
+        } onCancel: {
+            race.finish(.failure(CancellationError()))
+        }
+    }
+
+    // MARK: Private
+
+    private func bound(_ text: String, toolName: String, allowance: ToolResultAllowance?) async -> String {
+        // The reader's own pages are already bounded; digesting one
+        // again would hand the model a reference to a reference.
+        guard toolName != ReadToolResultTool.name else {
+            return text
+        }
+        if let allowance {
+            return await allowance.bound(text, toolName: toolName, readerAvailable: self.readerAvailable)
+        }
+        if let policy = self.resultPolicy {
+            return await policy.bound(text, toolName: toolName, readerAvailable: self.readerAvailable)
+        }
+        return text
+    }
+}
+
+// MARK: - Race
+
+/// Resumes one continuation with whichever outcome comes first.
+private final class Race<T: Sendable>: @unchecked Sendable {
+    // MARK: Internal
+
+    func start(_ continuation: CheckedContinuation<T, any Error>) {
+        let early: Result<T, any Error>? = self.locked {
+            if let outcome = self.outcome {
+                return outcome
+            }
+            self.continuation = continuation
+            return nil
+        }
+        if let early {
+            continuation.resume(with: early)
+        }
+    }
+
+    func onFinish(_ cleanup: @escaping @Sendable () -> Void) {
+        let finished = self.locked {
+            if self.outcome != nil {
+                return true
+            }
+            self.cleanup = cleanup
+            return false
+        }
+        if finished {
+            cleanup()
+        }
+    }
+
+    func finish(_ outcome: Result<T, any Error>) {
+        let (continuation, cleanup): (CheckedContinuation<T, any Error>?, (@Sendable () -> Void)?) = self.locked {
+            guard self.outcome == nil else {
+                return (nil, nil)
+            }
+            self.outcome = outcome
+            defer {
+                self.continuation = nil
+                self.cleanup = nil
+            }
+            return (self.continuation, self.cleanup)
+        }
+        continuation?.resume(with: outcome)
+        cleanup?()
+    }
+
+    // MARK: Private
+
+    private let lock = NSLock()
+    private var outcome: Result<T, any Error>?
+    private var continuation: CheckedContinuation<T, any Error>?
+    private var cleanup: (@Sendable () -> Void)?
+
+    private func locked<R>(_ body: () -> R) -> R {
+        self.lock.lock()
+        defer { self.lock.unlock() }
+        return body()
+    }
+}

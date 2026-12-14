@@ -21,7 +21,8 @@ public struct AgentConfig: Sendable {
         toolTimeout: Duration = .seconds(60),
         contextAssembler: (any ContextAssembler)? = nil,
         contextBudget: ContextBudget? = nil,
-        toolResultPolicy: ToolResultPolicy? = nil
+        toolResultPolicy: ToolResultPolicy? = nil,
+        onToolInvocation: (@Sendable (ToolInvocation) -> Void)? = nil
     ) {
         self.provider = provider
         self.tools = tools
@@ -35,6 +36,7 @@ public struct AgentConfig: Sendable {
         self.contextAssembler = contextAssembler
         self.contextBudget = contextBudget
         self.toolResultPolicy = toolResultPolicy
+        self.onToolInvocation = onToolInvocation
     }
 
     // MARK: Public
@@ -69,6 +71,10 @@ public struct AgentConfig: Sendable {
 
     /// Per-tool execution timeout. Triggers `AgentError.timeout`.
     public let toolTimeout: Duration
+    /// Told about every tool call this agent's loop runs, once it has
+    /// ended (`ToolInvocationPipeline`). Calls a provider runs inside
+    /// its own session go to that provider's pipeline instead.
+    public let onToolInvocation: (@Sendable (ToolInvocation) -> Void)?
 
     /// Decides what fits in each provider call.
     ///

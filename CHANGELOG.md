@@ -63,6 +63,18 @@ and Aria adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- **Every tool call takes one path, whoever runs it (G1).** Tools that
+  FoundationModels ran inside its own session skipped the loop's
+  safeguards: a hung tool held the turn for as long as it hung, and a tool
+  that threw ended the response. New `ToolInvocationPipeline` counts each
+  call against the runaway guard, runs it under a timeout without waiting
+  on a tool that ignores cancellation, turns errors into failed results
+  with guidance, bounds the result and reports the call. Aria's loop and
+  `FoundationModelsProvider` both use it; new
+  `FoundationModelsProvider(toolTimeout:onToolInvocation:)` and
+  `AgentConfig.onToolInvocation`. New G1 eval hypothesis and
+  `ToolSafeguardsDeviceTests` device probe.
+
 - **A long turn keeps the results it fetched (S12c).**
   `HistoryWindowMiddleware`'s message cap cut call-and-result pieces from
   the middle of a turn with more steps than the cap, so the answer missed

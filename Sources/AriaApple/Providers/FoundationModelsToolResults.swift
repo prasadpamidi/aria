@@ -3,16 +3,17 @@
     import Foundation
     import FoundationModels
 
-    // MARK: - boundingResults
+    // MARK: - throughPipeline
 
-    /// `tool`, with its output passed through `policy` before the
-    /// session hands it to the model.
+    /// `tool`, with every call it gets going through `pipeline` (G1).
     ///
     /// Applied by `FoundationModelsProvider` to every tool it gives a
     /// session, whoever built it: Aria's typed bridge, an app's MCP
-    /// bridge, a workflow tool. That is the only place a bound can
-    /// reach a FoundationModels-run tool, since the session feeds the
-    /// output back into generation itself.
+    /// bridge, a workflow tool. The session calls tools and feeds their
+    /// output back into generation itself, so this is the only place
+    /// Aria's per-call safeguards can reach those calls: the timeout, a
+    /// thrown error turned into a failed result the model reads, the
+    /// result bound (S9/S13), and the runaway guard's call count.
     ///
     /// `description`, when given and shorter than the tool's own,
     /// replaces it: `ContextAssembler` sends a `ToolCard` when the full
@@ -30,43 +31,39 @@
     /// share, so a turn that fetches several large results stays within
     /// one share (S13c). Give every tool of one attempt the same one.
     @available(iOS 26.0, macOS 26.0, *)
-    func boundingResults(
-        of tool: any FoundationModels.Tool,
-        policy: ToolResultPolicy,
-        readerAvailable: Bool,
+    func throughPipeline(
+        _ tool: any FoundationModels.Tool,
+        pipeline: ToolInvocationPipeline,
         description: String? = nil,
         progress: RunawayGuard.Progress? = nil,
         allowance: ToolResultAllowance? = nil
     ) -> any FoundationModels.Tool {
         let shorter = description.flatMap { $0.count < tool.description.count ? $0 : nil }
-        let bounds = policy.maxTokens < .max && tool.name != ReadToolResultTool.name
-        guard bounds || shorter != nil || progress != nil else {
-            return tool
-        }
         func wrap(_ base: some FoundationModels.Tool) -> any FoundationModels.Tool {
-            ResultBoundingTool(
+            PipelinedTool(
                 base: base,
-                policy: bounds ? policy : .unbounded,
-                readerAvailable: readerAvailable,
+                pipeline: pipeline,
                 descriptionOverride: shorter,
                 progress: progress,
-                allowance: bounds ? allowance : nil
+                allowance: allowance
             )
         }
         return wrap(tool)
     }
 
-    // MARK: - ResultBoundingTool
+    // MARK: - PipelinedTool
 
-    /// Forwards everything to `base` and bounds what it returns.
+    /// Forwards everything to `base` and runs each call through the
+    /// pipeline.
     @available(iOS 26.0, macOS 26.0, *)
-    struct ResultBoundingTool<Base: FoundationModels.Tool>: FoundationModels.Tool {
+    struct PipelinedTool<Base: FoundationModels.Tool>: FoundationModels.Tool {
+        // MARK: Internal
+
         typealias Arguments = Base.Arguments
         typealias Output = String
 
         let base: Base
-        let policy: ToolResultPolicy
-        let readerAvailable: Bool
+        let pipeline: ToolInvocationPipeline
         var descriptionOverride: String?
         var progress: RunawayGuard.Progress?
         var allowance: ToolResultAllowance?
@@ -87,26 +84,38 @@
             return String(describing: output.promptRepresentation)
         }
 
+        /// The arguments as JSON, for the call record. FoundationModels
+        /// hands typed arguments; dynamic tools get `GeneratedContent`.
+        static func json(of arguments: Base.Arguments) -> JSONValue {
+            if let content = arguments as? GeneratedContent,
+               let data = content.jsonString.data(using: .utf8),
+               let value = try? JSONDecoder().decode(JSONValue.self, from: data) {
+                return value
+            }
+            if let encodable = arguments as? any Encodable, let value = try? encodeOpened(encodable) {
+                return value
+            }
+            return .object([:])
+        }
+
         func call(arguments: Base.Arguments) async throws -> String {
-            if let progress = self.progress {
-                guard progress.mark() else {
-                    return RunawayGuard.toolCallLimitMessage
-                }
+            let call = ToolCall(id: UUID().uuidString, name: self.name, arguments: Self.json(of: arguments))
+            nonisolated(unsafe) let arguments = arguments
+            let base = self.base
+            let invocation = await self.pipeline.invoke(
+                call,
+                allowance: self.allowance,
+                progress: self.progress
+            ) {
+                try await .text(Self.text(of: base.call(arguments: arguments)))
             }
-            defer { self.progress?.markFinished() }
-            let output = try await self.base.call(arguments: arguments)
-            if let allowance = self.allowance {
-                return await allowance.bound(
-                    Self.text(of: output),
-                    toolName: self.name,
-                    readerAvailable: self.readerAvailable
-                )
-            }
-            return await self.policy.bound(
-                Self.text(of: output),
-                toolName: self.name,
-                readerAvailable: self.readerAvailable
-            )
+            return invocation.text
+        }
+
+        // MARK: Private
+
+        private static func encodeOpened(_ value: some Encodable) throws -> JSONValue {
+            try JSONValue.encode(value)
         }
     }
 

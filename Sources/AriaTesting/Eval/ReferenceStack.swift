@@ -29,6 +29,7 @@ public struct ReferenceStackConfiguration: Sendable {
         unrankedFillLimit: Int? = nil,
         systemPrompt: String = "You are a helpful assistant.",
         runawayGuard: RunawayGuard? = nil,
+        providerToolPath: ProviderToolPath = .direct,
         candidates: Set<CandidateFix> = []
     ) {
         self.historyEnabled = historyEnabled
@@ -46,6 +47,7 @@ public struct ReferenceStackConfiguration: Sendable {
         self.unrankedFillLimit = unrankedFillLimit
         self.systemPrompt = systemPrompt
         self.runawayGuard = runawayGuard
+        self.providerToolPath = providerToolPath
         self.candidates = candidates
     }
 
@@ -92,7 +94,10 @@ public struct ReferenceStackConfiguration: Sendable {
         unrankedFillLimit: 0,
         // FoundationModelsProvider's own default (S15b). On device the
         // provider applies it, so `agent(...)` leaves it out.
-        runawayGuard: RunawayGuard()
+        runawayGuard: RunawayGuard(),
+        // FoundationModelsProvider runs every session tool through
+        // `ToolInvocationPipeline` (G1).
+        providerToolPath: .pipeline
     )
 
     /// History persistence and nothing else: the control arm. If a
@@ -120,6 +125,9 @@ public struct ReferenceStackConfiguration: Sendable {
     /// then sent with no tools. Applied by `system(...)` only; the
     /// device runner's provider guards itself.
     public var runawayGuard: RunawayGuard?
+    /// How the scripted model runs its own tools in scripts with
+    /// `providerRunsTools`. Applied by `system(...)` only.
+    public var providerToolPath: ProviderToolPath
     public var candidates: Set<CandidateFix>
 
     /// A copy with some fields changed, for building variant arms.
@@ -141,6 +149,9 @@ public enum ReferenceStack {
 
     /// About 300 tokens.
     public static let summaryCharacterLimit = 1200
+
+    /// `AgentConfig`'s default per-call tool timeout.
+    public static let defaultToolTimeout: Duration = .seconds(60)
 
     /// An arm for `HarnessEval`.
     public static func arm(
@@ -166,10 +177,18 @@ public enum ReferenceStack {
             store: InMemoryVectorStore(dimensions: embedder.dimensions)
         )
         return ConversationSystem(history: history, memory: memory, memoryNamespace: namespace) { environment in
-            Self.agent(
+            let model: any LLMProvider = environment.script.providerRunsTools
+                ? ProviderRunsToolsModel(
+                    environment.model,
+                    tools: environment.tools,
+                    path: configuration.providerToolPath,
+                    toolTimeout: environment.script.toolTimeout ?? Self.defaultToolTimeout,
+                    onInvocation: { environment.probe.recordToolInvocation($0) }
+                )
+                : environment.model
+            return Self.agent(
                 configuration,
-                provider: configuration.runawayGuard.map { RunawayGuardedProvider(environment.model, guard: $0) }
-                    ?? environment.model,
+                provider: configuration.runawayGuard.map { RunawayGuardedProvider(model, guard: $0) } ?? model,
                 tools: environment.tools,
                 threadId: environment.threadId,
                 history: history,
@@ -177,6 +196,7 @@ public enum ReferenceStack {
                 summaryCache: configuration.candidates.contains(.sharedSummaryCache)
                     ? summaryCache
                     : HistorySummaryCache(),
+                toolTimeout: environment.script.toolTimeout ?? Self.defaultToolTimeout,
                 probe: environment.probe
             )
         }
@@ -196,6 +216,7 @@ public enum ReferenceStack {
         history: any ChatHistory,
         memory: any MemoryStore,
         summaryCache: HistorySummaryCache = HistorySummaryCache(),
+        toolTimeout: Duration = Self.defaultToolTimeout,
         probe: ConversationProbe
     ) -> Agent {
         let namespace = ["user"]
@@ -222,9 +243,11 @@ public enum ReferenceStack {
             systemPrompt: configuration.systemPrompt,
             threadId: threadId,
             middleware: middleware,
+            toolTimeout: toolTimeout,
             contextAssembler: assembler,
             contextBudget: configuration.contextBudget,
-            toolResultPolicy: configuration.toolResultPolicy
+            toolResultPolicy: configuration.toolResultPolicy,
+            onToolInvocation: { probe.recordToolInvocation($0) }
         ))
     }
 

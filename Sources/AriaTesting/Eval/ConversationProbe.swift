@@ -24,6 +24,9 @@ public struct ProbeSnapshot: Sendable {
     /// Auxiliary model calls by kind (`summarize`, `extract`,
     /// `normalize`, …) — work the user never sees but pays for.
     public let auxiliaryCalls: [String: Int]
+    /// Tool calls that went through a `ToolInvocationPipeline`, by
+    /// tool name, whoever ran them (G1).
+    public var pipelineCalls: [String] = []
 }
 
 // MARK: - ConversationProbe
@@ -53,6 +56,12 @@ public final class ConversationProbe: @unchecked Sendable {
         self.locked { self.allocations.append(allocation) }
     }
 
+    /// Pass as `AgentConfig(onToolInvocation:)` or
+    /// `ToolInvocationPipeline(onInvocation:)`.
+    public func recordToolInvocation(_ invocation: ToolInvocation) {
+        self.locked { self.pipelineCalls.append(invocation.call.name) }
+    }
+
     /// Count one auxiliary model call of `kind`.
     public func recordAuxiliaryCall(_ kind: String) {
         self.locked { self.auxiliaryCalls[kind, default: 0] += 1 }
@@ -78,12 +87,14 @@ public final class ConversationProbe: @unchecked Sendable {
     /// Return and clear what was recorded since the last drain.
     public func drain() -> ProbeSnapshot {
         self.locked {
-            let snapshot = ProbeSnapshot(
+            var snapshot = ProbeSnapshot(
                 recalled: self.recalled,
                 allocations: self.allocations,
                 proposals: self.proposals,
                 auxiliaryCalls: self.auxiliaryCalls
             )
+            snapshot.pipelineCalls = self.pipelineCalls
+            self.pipelineCalls = []
             self.recalled = []
             self.allocations = []
             self.proposals = []
@@ -105,6 +116,7 @@ public final class ConversationProbe: @unchecked Sendable {
     private var allocations: [ContextAllocation] = []
     private var proposals: [ProposalRecord] = []
     private var auxiliaryCalls: [String: Int] = [:]
+    private var pipelineCalls: [String] = []
 
     private func locked<T>(_ body: () -> T) -> T {
         self.lock.lock()

@@ -224,10 +224,14 @@ private func executeTools(
 }
 ```
 
-Each tool execution:
+Each tool execution goes through `ToolInvocationPipeline`, the one path every tool call takes whether the agent loop runs it or a provider runs it inside its own session (G1). In order, it:
 
-- Wrapped in `withTimeout(config.toolTimeout)`.
-- Errors caught and converted to a `ToolExecutionResult(isError: true, ...)`. The agent does not propagate the error up — failed tools become `tool` messages with error content, and the model can react.
+- Counts the call against the runaway guard's limit when one watches the attempt, and refuses it past the limit with `RunawayGuard.toolCallLimitMessage`.
+- Runs it under `config.toolTimeout` (60 s by default). The tool runs in its own task: on timeout it is cancelled and left behind, so a tool that ignores cancellation (a blocking call, a server that never answers) cannot hold the turn.
+- Turns errors and timeouts into a `ToolExecutionResult(isError: true, ...)` rendered with `ToolFailure.guidance`. The agent does not propagate the error up — failed tools become `tool` messages with error content, and the model can react.
+- Bounds the text (below), and reports the call to `config.onToolInvocation`.
+
+`FoundationModelsProvider` wraps every tool it hands its session in the same pipeline, with its own `toolTimeout` and `onToolInvocation`, so a typed tool that hangs or throws on device ends as a failed result the model reads, not a stuck or failed turn. Later per-call work (a ledger written before the call, an approval gate) belongs in the pipeline, so it applies on both paths.
 - Cancellation honored: if the agent's `RunOptions.cancellation` is cancelled, in-flight tools are cancelled too.
 - Large results are digested before they join the conversation (`ToolResultPolicy`). A result over the policy's `maxTokens` becomes a header (tool, size, JSON shape or line count), the opening of the result, and a footer; the whole result is saved in a `ToolResultStore` under a content-derived reference (`result-<hash>`). With `ReadToolResultTool` (`read_tool_result`) registered, the footer tells the model how to read on by offset or search by text. Results a provider ran itself (`toolCallExecuted`) take the same path, and `FoundationModelsProvider` applies its own policy to every tool it hands its session, since the session feeds a tool's output straight back to the model. Both default to the budget's `toolResultTokenLimit` and the shared in-memory store, so the digest the model reads in-turn is the one history saves.
 - A turn's results share one result allowance (S13c). `DefaultContextAssembler` fits the results between two user messages into `toolResultTokenLimit` together: each keeps what it costs up to an equal part, what smaller results leave goes to larger ones, and none is cut below `minimumResultShare` (160 tokens); when a turn fetched more results than that allows, the oldest become notes that name the tool and, for a digest, the saved reference to read it back. A digest is shrunk with its header and footer kept and its read-on offset moved to where the shorter opening stops; other results are cut with a visible marker. `FoundationModelsProvider` gives the tools of one model attempt a shared `ToolResultAllowance`: the first result may use the whole share, each later one what the earlier ones left, down to the same floor, so a turn that fetches several large results stays within about one share while the session is still running.
