@@ -152,3 +152,53 @@ extension ProviderEvent {
         return false
     }
 }
+
+// MARK: - WindowedModel
+
+/// `base` reporting a window of `window` tokens and the identity
+/// `identifier`: the on-device model or a server model, both playing the
+/// script, for a routing stack (A3).
+struct WindowedModel: LLMProvider {
+    // MARK: Lifecycle
+
+    init(_ base: any LLMProvider, window: Int, identifier: String) {
+        self.base = base
+        let capabilities = base.capabilities
+        self.capabilities = ProviderCapabilities(
+            modelIdentifier: identifier,
+            supportsStreaming: capabilities.supportsStreaming,
+            supportsToolUse: capabilities.supportsToolUse,
+            supportsParallelToolCalls: capabilities.supportsParallelToolCalls,
+            supportsVision: capabilities.supportsVision,
+            supportsAudio: capabilities.supportsAudio,
+            supportsStructuredOutput: capabilities.supportsStructuredOutput,
+            supportsSystemPrompt: capabilities.supportsSystemPrompt,
+            maxContextTokens: window,
+            usableContextTokens: window
+        )
+    }
+
+    // MARK: Internal
+
+    let capabilities: ProviderCapabilities
+
+    func stream(
+        messages: [Message],
+        tools: [ToolDefinition],
+        options: GenerationOptions
+    ) -> AsyncThrowingStream<ProviderEvent, any Error> {
+        self.base.stream(messages: messages, tools: tools, options: options)
+    }
+
+    func stream(
+        messages: [Message],
+        executableTools: [AnyTool],
+        options: GenerationOptions
+    ) -> AsyncThrowingStream<ProviderEvent, any Error> {
+        self.base.stream(messages: messages, executableTools: executableTools, options: options)
+    }
+
+    // MARK: Private
+
+    private let base: any LLMProvider
+}

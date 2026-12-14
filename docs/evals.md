@@ -52,6 +52,7 @@ exercised even when extraction is broken, and a turn can end in a model error
 | A1b | context | After its first three requests, the assembler's estimate of every request is within 15% of the model's own count, and no request needs more than the window less the reply reserve. |
 | D5 | tools | An offline turn offers no tool that needs the network and its request says why, local tools stay offered, and online turns offer the network tool again. |
 | A2 | loop | A turn whose server model is out of quota, rate limited, offline or down is answered by the on-device model, with history intact and no tool call run twice. |
+| A3 | context | With Private Cloud Compute available, hot, Low Power, critical and too-large turns run there and offline and small cool turns on device; no request exceeds its model's window, and a turn routed for size sends every earlier user message verbatim. |
 | F1 | memory | Automatic fact extraction runs once per user turn. |
 | F1b | memory | Facts the user states are proposed for memory on that turn. |
 | F1c | memory | Each proposed fact carries the words of the turn that stated it, even after the window trims them. |
@@ -81,7 +82,7 @@ Ids match the harness roadmap (R = reliability, F = facts/memory,
 T = tools, M = mobile, A = assembly, G = governance: what every tool call
 passes through, D = device: budgets and conditions on a phone).
 
-## Baseline (2026-12-14, after A2 Private Cloud Compute fallback, D3b cut-off replies, D5 MCP sessions and offline turns, A1 real token counts, D3 overflow recovery, D2 device conditions, D1 turn limits and G7 guardrails on top of G6, G5, G4, G3, G2, G1, R1, R1d, F1, R2, R6, S12 and T1)
+## Baseline (2026-12-14, after A3 routing, A2 Private Cloud Compute fallback, D3b cut-off replies, D5 MCP sessions and offline turns, A1 real token counts, D3 overflow recovery, D2 device conditions, D1 turn limits and G7 guardrails on top of G6, G5, G4, G3, G2, G1, R1, R1d, F1, R2, R6, S12 and T1)
 
 Arms: `control` is history only, `avyra-today` is `.avyraDefaults`,
 `avyra+fixes` adds the remaining candidates (extraction metadata read from
@@ -93,7 +94,9 @@ a `ToolCallLedger` passed to the agent and to history, G2; a `ToolGate` in
 `TurnLimits.device`, D1; scripted device conditions, D2; one
 `TokenCalibration` for the conversation with a `CalibratedTokenCounter` in
 the assembler, A1; the model behind `TieredLLMProvider.withFallback`, as a
-server model with the on-device model behind it, A2) and a RAG
+server model with the on-device model behind it, A2; a `ModelRouter` over
+the on-device and server windows where the script has a server model, A3)
+and a RAG
 minimum score of 0.3.
 
 | Id | Layer | Claim | control | avyra-today | avyra+fixes |
@@ -134,6 +137,7 @@ minimum score of 0.3.
 | A1b | context | After its first three requests, the assembler's estimate of every request is within 15% of the model's own count, and no request needs more than the window less the reply reserve. | fails | fails | holds |
 | D5 | tools | An offline turn offers no tool that needs the network and its request says why, local tools stay offered, and online turns offer the network tool again. | fails | fails | holds |
 | A2 | loop | A turn whose server model is out of quota, rate limited, offline or down is answered by the on-device model, with history intact and no tool call run twice. | fails | fails | holds |
+| A3 | context | With Private Cloud Compute available, hot, Low Power, critical and too-large turns run there and offline and small cool turns on device; no request exceeds its model's window, and a turn routed for size sends every earlier user message verbatim. | fails | fails | holds |
 
 Reading it: R6 is fixed in Aria. `HistorySummarizationMiddleware` keeps
 each thread's summary in a `HistorySummaryCache` together with the messages
@@ -158,7 +162,36 @@ The open problems after it:
 - **M5**: still up to 2 hidden model calls in a turn with the fixes (mean
   1.39), 3 on avyra-today (mean 1.82).
 
-### What changed since the previous baseline (A2 Private Cloud Compute)
+### What changed since the previous baseline (A3 routing)
+
+`ModelRouter` picks each turn's model before its request is built: Private
+Cloud Compute when the phone is at `.serious` heat or above, in Low Power
+Mode, or when the whole conversation plus the reply won't fit the
+on-device window; the device when offline or when a cool turn fits. A paid
+third-party model takes turns only when `RoutingPolicy.usesPaidCloud`
+says so. The route's provider puts the chosen model first and the others
+behind it with the A2 fallback rules, and a `ProviderCooldown` held across
+turns passes over a model that ran out of quota or was unavailable. The
+app builds the turn with `route.budget(from:)` (the chosen model's window)
+and `route.adaptation(_:)` (off device, no heat refusal or reply cap).
+
+Deciding before assembly matters for the size rule: once a request is
+built for 4K, the history that didn't fit is gone. A fallback with a
+smaller window now gets the request cut to fit it, by whole turns
+(`TieredLLMProvider(fittingEachTier:)`).
+
+The `routed-turns` script (ten long turns, a 32K server model; cool, hot,
+offline, Low Power, critical, then cool turns that outgrow 4K and one
+offline among them) gives A3. Control and avyra-today run every turn on
+device: 3 of 9 turns on the expected model, and either requests over 4K
+(control, 4) or 16 earlier user messages cut from the turns that outgrew
+4K (avyra-today). avyra+fixes: 9 of 9, no request over its model's
+window, nothing cut. No other verdict or stress number moves.
+
+For the D2 gate, Low Power turns now leave the device when Private Cloud
+Compute is reachable, so the device runs no model for them.
+
+### Previous change (A2 Private Cloud Compute)
 
 Apple's Private Cloud Compute model (`PrivateCloudComputeLanguageModel`,
 iOS / macOS 27) is a `LanguageModel`, so it runs through
@@ -796,6 +829,16 @@ reshaping the list passed.
 Ideas the R1, F1, R2, R6, G1, G2, G3, G4, G5, G6, G7 and A2 fixes exposed that are not fixed yet. Each should become a probe
 before it becomes a fix.
 
+- **A3b** (device, blocked on signing): the plan's pass also asks that
+  recall (F3b, S5) improve on turns routed to Private Cloud Compute. The
+  eval shows the history arrives whole; whether the server model uses it
+  better needs a signed host (A2e).
+- **A3c** (not probed): the router counts the conversation with the
+  heuristic; with `TokenCalibration` it should count with the calibrated
+  counter, or a turn near the edge stays on device and is cut.
+- **A3d** (not probed): hidden calls (summary, extraction) still run on
+  the device model when a hot turn goes to the server; they could follow
+  the route.
 - **A2b** (not probed): the fallback answers from the tools the server
   model ran, with no tools offered for more. A turn that needed one more
   call after the server failed gets an answer from part of the work. Probe:

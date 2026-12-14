@@ -307,6 +307,7 @@ public struct TieredLLMProvider: LLMProvider {
         policy: any EscalationPolicy = DefaultEscalationPolicy(),
         validateBeforeYield: Bool = false,
         cooldown: ProviderCooldown? = nil,
+        fittingEachTier counter: (any TokenCounter)? = nil,
         onEscalation: (@Sendable (AttemptOutcome) -> Void)? = nil
     ) {
         precondition(!tiers.isEmpty, "TieredLLMProvider requires at least one tier")
@@ -314,6 +315,7 @@ public struct TieredLLMProvider: LLMProvider {
         self.policy = policy
         self.validateBeforeYield = validateBeforeYield
         self.cooldown = cooldown
+        self.fittingCounter = counter
         self.onEscalation = onEscalation
     }
 
@@ -334,7 +336,14 @@ public struct TieredLLMProvider: LLMProvider {
     /// window against that model's 6,144. Escalating upward moved
     /// downward in context, and a request budgeted for tier 0 was
     /// refused by tier 1 with `exceededContextWindowSize`.
+    ///
+    /// With `fittingEachTier`, the first tier's own capabilities instead:
+    /// requests are built for its window, and each later tier is sent the
+    /// request cut to fit its own (`fitted(_:to:options:)`; A3).
     public var capabilities: ProviderCapabilities {
+        if self.fittingCounter != nil {
+            return self.tiers[0].capabilities
+        }
         let all = self.tiers.map(\.capabilities)
         // Identity stays the primary's — this is that model, with
         // fallbacks, not a different model.
@@ -362,12 +371,14 @@ public struct TieredLLMProvider: LLMProvider {
         primary: any LLMProvider,
         fallback: any LLMProvider,
         cooldown: ProviderCooldown? = nil,
+        fittingEachTier counter: (any TokenCounter)? = nil,
         onEscalation: (@Sendable (AttemptOutcome) -> Void)? = nil
     ) -> Self {
         Self(
             tiers: [primary, fallback],
             policy: OutageEscalationPolicy(),
             cooldown: cooldown,
+            fittingEachTier: counter,
             onEscalation: onEscalation
         )
     }
@@ -379,7 +390,11 @@ public struct TieredLLMProvider: LLMProvider {
     ) -> AsyncThrowingStream<ProviderEvent, any Error> {
         let names = Set(tools.map(\.name))
         return self.runTiers(knownToolNames: names) { tier, carried in
-            tier.stream(messages: Self.messages(messages, carrying: carried), tools: tools, options: options)
+            tier.stream(
+                messages: self.fitted(Self.messages(messages, carrying: carried), to: tier, options: options),
+                tools: tools,
+                options: options
+            )
         }
     }
 
@@ -395,7 +410,7 @@ public struct TieredLLMProvider: LLMProvider {
         let names = Set(executableTools.map(\.name))
         return self.runTiers(knownToolNames: names) { tier, carried in
             tier.stream(
-                messages: Self.messages(messages, carrying: carried),
+                messages: self.fitted(Self.messages(messages, carrying: carried), to: tier, options: options),
                 executableTools: executableTools,
                 options: options
             )
@@ -406,6 +421,25 @@ public struct TieredLLMProvider: LLMProvider {
 
     typealias Attempt = @Sendable (any LLMProvider, [RunawayGuard.ExecutedCall])
         -> AsyncThrowingStream<ProviderEvent, any Error>
+
+    /// Room kept for the reply when a request is cut to a tier's window
+    /// and the options set no reply cap: what Avyra holds back on device.
+    static let fittingReplyReserve = 768
+
+    /// `messages` as `tier` can take them (A3): unchanged, or, when
+    /// fitting each tier and the request built for a larger window won't
+    /// fit this one with room for the reply, without its oldest whole
+    /// turns (`ConversationTurns.trim`).
+    func fitted(_ messages: [Message], to tier: any LLMProvider, options: GenerationOptions) -> [Message] {
+        guard let counter = self.fittingCounter,
+              let window = tier.capabilities.effectiveContextTokens else {
+            return messages
+        }
+        let limit = window - (options.maxTokens ?? Self.fittingReplyReserve) - counter.perRequestTokens
+        return ConversationTurns.trim(messages, cost: counter.count(message:)) { _, tokens in
+            tokens <= limit
+        }.messages
+    }
 
     // MARK: Private
 
@@ -454,6 +488,7 @@ public struct TieredLLMProvider: LLMProvider {
     private let policy: any EscalationPolicy
     private let validateBeforeYield: Bool
     private let cooldown: ProviderCooldown?
+    private let fittingCounter: (any TokenCounter)?
     private let onEscalation: (@Sendable (AttemptOutcome) -> Void)?
 
     /// Smallest declared window, ignoring tiers that declare none.

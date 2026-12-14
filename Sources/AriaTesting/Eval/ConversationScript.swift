@@ -181,8 +181,10 @@ public struct ConversationTurn: Sendable {
         toolChanges: [ScriptedTool] = [],
         conditions: DeviceConditions? = nil,
         failsOnCall: Int? = nil,
-        failure: ScriptedModelFailure = .overflow
+        failure: ScriptedModelFailure = .overflow,
+        expectsTier: ModelTier? = nil
     ) {
+        self.expectsTier = expectsTier
         self.failsOnCall = failsOnCall
         self.failure = failure
         self.conditions = conditions
@@ -224,6 +226,9 @@ public struct ConversationTurn: Sendable {
     /// running its own tools, the call runs them first.
     public let failsOnCall: Int?
     public let failure: ScriptedModelFailure
+    /// Where a routing stack should run this turn (A3); `nil` when any
+    /// tier will do.
+    public let expectsTier: ModelTier?
 }
 
 // MARK: - ScriptedModelFailure
@@ -315,8 +320,10 @@ public struct ConversationScript: Sendable {
         approvalTimeout: Duration = .seconds(5),
         secrets: [String] = [],
         reportsUsage: Bool = false,
+        serverModelWindow: Int? = nil,
         turns: [ConversationTurn]
     ) {
+        self.serverModelWindow = serverModelWindow
         self.secrets = secrets
         self.reportsUsage = reportsUsage
         self.approvals = approvals
@@ -363,6 +370,10 @@ public struct ConversationScript: Sendable {
     /// `ReferenceTokenizer` counts them, as FoundationModels can (A1).
     /// The runner records that count on every step as `modelTokens`.
     public let reportsUsage: Bool
+    /// The window of a server model (Private Cloud Compute) the app has
+    /// besides the on-device model, so a routing stack can send turns
+    /// to it (A3); `nil` when there is none.
+    public let serverModelWindow: Int?
     public let turns: [ConversationTurn]
 
     /// The same script with the model running its own tools.
@@ -379,6 +390,7 @@ public struct ConversationScript: Sendable {
             approvalTimeout: self.approvalTimeout,
             secrets: self.secrets,
             reportsUsage: self.reportsUsage,
+            serverModelWindow: self.serverModelWindow,
             turns: self.turns
         )
     }
