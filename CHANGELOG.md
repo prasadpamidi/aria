@@ -32,8 +32,10 @@ and Aria adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   sessions requests finish on in a `FoundationModelsSessionCache`
   (`sessionCache`, two by default; `nil` to turn off) and continues one
   when the next request's transcript says exactly what it says before the
-  new prompt, with the same model and no tools, instead of building a new
-  session that reads the whole conversation again. On the Mac this cut
+  new prompt, with the same model and the same tools, instead of building
+  a new session that reads the whole conversation again. A kept session's
+  tools send through a binding the continuing request takes over (its
+  stream, tool pipeline, result allowance and progress). On the Mac this cut
   first-token time after turn 1 by about 30%, and 38% by turn 10. New
   eval hypothesis H2 (follow-up requests extend the previous one) and
   device probes `KeptSessionDeviceTests` and

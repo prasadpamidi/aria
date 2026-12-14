@@ -449,41 +449,18 @@
 
         // MARK: Private
 
-        /// `tools` as the session gets them: each call through the
-        /// shared `ToolInvocationPipeline` (timeout, failures as
-        /// results, results bounded by the policy; G1), each
-        /// description the assembler's when it sent a shorter one (a `ToolCard`, S15), and each call marking the
-        /// attempt's progress for the runaway guard (S15b). The tools
-        /// share one result allowance, so the results of one attempt
-        /// fit the result share together (S13c).
-        private func sessionTools(
-            _ tools: [any FoundationModels.Tool],
-            selection: [AnyTool],
-            progress: RunawayGuard.Progress
-        ) -> [any FoundationModels.Tool] {
-            let readerAvailable = tools.contains { $0.name == ReadToolResultTool.name }
-            // The definitions as selected (cards included): their
-            // descriptions, effects (G3) and descriptor hashes (G6).
-            let definitions = Dictionary(
-                selection.map { ($0.name, $0.definition) },
-                uniquingKeysWith: { first, _ in first }
-            )
-            let allowance = ToolResultAllowance(policy: self.toolResultPolicy)
-            let pipeline = ToolInvocationPipeline(
-                timeout: self.toolTimeout,
-                resultPolicy: self.toolResultPolicy,
-                readerAvailable: readerAvailable,
-                onInvocation: self.onToolInvocation
-            )
-            return tools.map { tool in
-                throughPipeline(
-                    tool,
-                    pipeline: pipeline,
-                    definition: definitions[tool.name],
-                    progress: progress,
-                    allowance: allowance
-                )
+        private static func requirements(
+            offersTools: Bool,
+            requiresVision: Bool
+        ) -> FoundationModelsSessionRequirements {
+            var requirements: FoundationModelsSessionRequirements = []
+            if offersTools {
+                requirements.insert(.toolCalling)
             }
+            if requiresVision {
+                requirements.insert(.vision)
+            }
+            return requirements
         }
 
         private func run(
@@ -494,35 +471,15 @@
             progress: RunawayGuard.Progress,
             continuation: AsyncThrowingStream<ProviderEvent, any Error>.Continuation
         ) async throws {
-            // Build the typed FM tools. Each factory is invoked with a
-            // closure that yields events into this stream's
-            // continuation, so per-call `toolCallExecuted` events flow
-            // back through the agent layer. FM's iOS 26 tool router
-            // only resolves compile-time `@Generable` arguments, so the
-            // tools themselves must come from `typedTools` — but which
-            // of them to offer is the caller's decision.
-            //
-            // `executableTools` used to be ignored entirely, so every
-            // tool registered at construction reached the session on
-            // every turn no matter what the caller selected. With a
-            // large tool surface that silently overflows the model's
-            // 4,096-token window: an agent that had narrowed 27 tools
-            // to 8 still sent all 27, and the request was refused at
-            // 6,042 tokens.
-            let builtTools: [any FoundationModels.Tool] = self.typedTools.map { factory in
-                factory { event in continuation.yield(event) }
-            }
-            let allTools = self.sessionTools(builtTools, selection: executableTools, progress: progress)
-            // An empty selection means the caller expressed no
-            // preference — the definition-only entry point supplies
-            // none — so offer everything rather than nothing.
-            let fmTools: [any FoundationModels.Tool]
-            if executableTools.isEmpty {
-                fmTools = honourSelection ? [] : allTools
-            } else {
-                let selected = Set(executableTools.map(\.name))
-                fmTools = allTools.filter { selected.contains($0.name) }
-            }
+            // The tools send through a binding, so a later request that
+            // continues this session rebinds them to itself (H2).
+            let binding = FoundationModelsToolBinding { event in continuation.yield(event) }
+            let fmTools = self.offeredTools(
+                executableTools,
+                honourSelection: honourSelection,
+                progress: progress,
+                binding: binding
+            )
             // Drop tools FoundationModels cannot register, rather than
             // letting one of them take the turn down.
             //
@@ -550,21 +507,18 @@
                 toolDefinitions: toolDefinitions,
                 supportsVision: self.capabilities.supportsVision
             )
-            var requirements: FoundationModelsSessionRequirements = []
-            if !registrableTools.isEmpty {
-                requirements.insert(.toolCalling)
-            }
-            if input.requiresVision {
-                requirements.insert(.vision)
-            }
-            // A session's tools are bound to this request, so only a
-            // request offering none continues a kept one (H2).
-            let keeps = registrableTools.isEmpty && !input.requiresVision ? self.sessionCache : nil
+            let requirements = Self.requirements(
+                offersTools: !registrableTools.isEmpty,
+                requiresVision: input.requiresVision
+            )
+            let keeps = input.requiresVision ? nil : self.sessionCache
             let session = try self.session(
                 continuingFrom: keeps,
                 tools: registrableTools,
+                selection: executableTools,
                 transcript: input.transcript,
-                requirements: requirements
+                requirements: requirements,
+                binding: binding
             )
 
             let messageId = UUID().uuidString
@@ -592,7 +546,14 @@
             if let usage = await self.usage(of: session) {
                 continuation.yield(.usage(usage))
             }
-            self.keep(session, in: keeps, requirements: requirements)
+            self.keep(
+                session,
+                in: keeps,
+                tools: registrableTools,
+                selection: executableTools,
+                requirements: requirements,
+                binding: binding
+            )
             continuation.yield(.messageStop(.endTurn))
             continuation.finish()
         }

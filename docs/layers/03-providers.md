@@ -305,8 +305,11 @@ On the Mac a kept session answered with its first token about 30% sooner
 after turn 1 and 38% sooner by turn 10, and stayed flat where a rebuilt
 one grew with the conversation.
 
-- Only requests that offer no tools are kept: a session's tools are bound
-  to the request that built them.
+- Requests that offer tools are kept too, keyed by each tool's name,
+  description and descriptor hash. The session's tools send through a
+  binding that the continuing request rebinds to its own stream, tool
+  pipeline, result allowance and progress, so a call is run and reported
+  by the request that made it.
 - The cache keeps two sessions by default, so a chat's session survives
   one hidden call in between; `removeAll()` frees them (for example when
   the app goes to the background). Set `sessionCache = nil` to turn it

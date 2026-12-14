@@ -179,8 +179,12 @@ was 1.0–1.5 s with or without it).
 The provider now keeps sessions in a `FoundationModelsSessionCache`
 (`sessionCache`, two by default) after a request finishes cleanly, keyed
 by what the transcript says, and a request whose transcript before its
-new prompt says exactly the same, with the same model and no tools,
-continues that session. Anything else builds a new one as before.
+new prompt says exactly the same, with the same model and the same tools
+(name, description and descriptor hash), continues that session. The
+session's tools send through a `FoundationModelsToolBinding`, which the
+continuing request rebinds to its own stream, tool pipeline, result
+allowance and progress, so a tool call on a continued session is run and
+reported by the request that made it. Anything else builds a new one as before.
 
 New hypothesis H2 measures how often that can happen: a follow-up's
 request starts with the previous request and its answer. On the long
@@ -881,10 +885,11 @@ reshaping the list passed.
 Ideas the R1, F1, R2, R6, G1, G2, G3, G4, G5, G6, G7, A2, H1 and H2 fixes exposed that are not fixed yet. Each should become a probe
 before it becomes a fix.
 
-- **H2b** (not probed): a request that offers tools never continues a
-  kept session, because a session's tools are bound to the request that
-  built them. Tools that read their stream and result allowance from a
-  box rebound per request would lift that.
+- **H2b** (not probed): a turn that called a tool continues only if
+  aria's history says the call and result exactly as the session's
+  transcript does (argument JSON, result text after bounding). Where they
+  differ, the next request rebuilds; the device probe's continued/built
+  counts show how often.
 - **H2c** (not probed): Foundation Models folds every system message
   into one instructions entry, so a recalled-memory block that changes
   from turn to turn, an extended summary, or the untrusted-output line

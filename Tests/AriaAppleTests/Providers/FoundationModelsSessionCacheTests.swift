@@ -57,7 +57,7 @@
             )
 
             XCTAssertNil(cache.take(otherModel))
-            XCTAssertTrue(cache.take(key) === session)
+            XCTAssertTrue(cache.take(key)?.session === session)
             XCTAssertNil(cache.take(key))
             XCTAssertEqual(cache.statistics, .init(continued: 1, built: 2))
         }

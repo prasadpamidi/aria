@@ -27,8 +27,11 @@
     /// slid) builds a new session as before, so a kept session can never
     /// show the model something the request didn't hold.
     ///
-    /// Only requests that offer no tools are kept for now: a session's
-    /// tools are bound to the request that built it.
+    /// A session's tools were built for the request that made it; a
+    /// request continuing it rebinds them to itself (its stream,
+    /// pipeline, progress and allowance), and the key holds each tool's
+    /// name, description and descriptor hash, so the tools are the ones
+    /// the request selected.
     ///
     /// Each kept session holds the model's state for its conversation,
     /// so the cache holds few (`capacity`), drops the oldest first, and
@@ -70,6 +73,15 @@
             let entries: [String]
             let modelIdentifier: String
             let requirements: Int
+            /// Each tool's name, effective description and descriptor
+            /// hash (G6): a tool that changed builds a new session.
+            var tools: [String] = []
+        }
+
+        /// A kept session and the binding its tools answer to.
+        struct Kept {
+            let session: LanguageModelSession
+            let binding: FoundationModelsToolBinding?
         }
 
         /// The content of each entry, in order.
@@ -78,31 +90,38 @@
         }
 
         /// The kept session `key` names, taken out of the cache, or `nil`.
-        func take(_ key: Key) -> LanguageModelSession? {
+        func take(_ key: Key) -> Kept? {
             self.lock.withLock {
                 guard let index = self.kept.firstIndex(where: { $0.key == key }) else {
                     self.built += 1
                     return nil
                 }
                 self.continued += 1
-                return self.kept.remove(at: index).session
+                return self.kept.remove(at: index).value
             }
         }
 
         /// Keep `session`, which a request finished on, under its
         /// transcript as it now stands.
-        func keep(_ session: LanguageModelSession, modelIdentifier: String, requirements: Int) {
+        func keep(
+            _ session: LanguageModelSession,
+            binding: FoundationModelsToolBinding? = nil,
+            modelIdentifier: String,
+            requirements: Int,
+            tools: [String] = []
+        ) {
             guard self.capacity > 0 else {
                 return
             }
             let key = Key(
                 entries: Self.entryKeys(session.transcript),
                 modelIdentifier: modelIdentifier,
-                requirements: requirements
+                requirements: requirements,
+                tools: tools
             )
             self.lock.withLock {
                 self.kept.removeAll { $0.key == key }
-                self.kept.append((key, session))
+                self.kept.append((key, Kept(session: session, binding: binding)))
                 if self.kept.count > self.capacity {
                     self.kept.removeFirst(self.kept.count - self.capacity)
                 }
@@ -112,7 +131,7 @@
         // MARK: Private
 
         private let lock = NSLock()
-        private var kept: [(key: Key, session: LanguageModelSession)] = []
+        private var kept: [(key: Key, value: Kept)] = []
         private var continued = 0
         private var built = 0
 
@@ -152,35 +171,56 @@
 
     @available(iOS 26.0, macOS 26.0, *)
     extension FoundationModelsProvider {
+        /// Each offered tool as the key compares it: name, the
+        /// description the session shows, and the selected definition's
+        /// descriptor hash (G6).
+        static func toolSignature(_ tools: [any FoundationModels.Tool], selection: [AnyTool]) -> [String] {
+            let hashes = Dictionary(
+                selection.map { ($0.name, $0.definition.descriptorHash) },
+                uniquingKeysWith: { first, _ in first }
+            )
+            return tools.map { "\($0.name)|\($0.description)|\(hashes[$0.name] ?? "")" }
+        }
+
         /// Keep the session a request finished on, when it may be kept.
         func keep(
             _ session: LanguageModelSession,
             in cache: FoundationModelsSessionCache?,
-            requirements: FoundationModelsSessionRequirements
+            tools: [any FoundationModels.Tool],
+            selection: [AnyTool],
+            requirements: FoundationModelsSessionRequirements,
+            binding: FoundationModelsToolBinding
         ) {
             cache?.keep(
                 session,
+                binding: binding,
                 modelIdentifier: self.capabilities.modelIdentifier,
-                requirements: Int(requirements.rawValue)
+                requirements: Int(requirements.rawValue),
+                tools: Self.toolSignature(tools, selection: selection)
             )
         }
 
-        /// The kept session this request continues, or a new one (H2).
-        ///
-        /// `cache` is `nil` for a request that offers tools: a session's
-        /// tools are bound to the request that built it.
+        /// The kept session this request continues, its tools rebound to
+        /// this request, or a new session built with `tools` (H2).
         func session(
             continuingFrom cache: FoundationModelsSessionCache?,
             tools: [any FoundationModels.Tool],
+            selection: [AnyTool],
             transcript: Transcript,
-            requirements: FoundationModelsSessionRequirements
+            requirements: FoundationModelsSessionRequirements,
+            binding: FoundationModelsToolBinding
         ) throws -> LanguageModelSession {
             let kept = cache?.take(FoundationModelsSessionCache.Key(
                 entries: FoundationModelsSessionCache.entryKeys(transcript),
                 modelIdentifier: self.capabilities.modelIdentifier,
-                requirements: Int(requirements.rawValue)
+                requirements: Int(requirements.rawValue),
+                tools: Self.toolSignature(tools, selection: selection)
             ))
-            return try kept ?? self.sessionFactory.makeSession(
+            if let kept {
+                kept.binding?.rebind(to: binding)
+                return kept.session
+            }
+            return try self.sessionFactory.makeSession(
                 tools: tools,
                 transcript: transcript,
                 requirements: requirements,
