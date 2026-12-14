@@ -362,6 +362,74 @@ for try await event in agent.stream(.message(.user("What's on my calendar tomorr
 }
 ```
 
+## Sessions (H1)
+
+An `Agent` runs one turn. A chat is many, and what makes a chat hold up
+over hundreds of turns lives between them: the rolling summary, the
+journal of tool calls, "allow always" answers, the audit, what the model
+really counts, which server is out of quota. Building an agent per send
+meant the app had to hand each one the same instances; one it forgot was
+rebuilt every turn without a sound (Avyra's summary cache, R6).
+
+`Session` holds them. It lives in `Aria` itself, not a target of its own:
+it is built only from core types (agent, middleware, ledger, gate,
+router), it imports nothing from Apple, and every app and runtime, the
+on-device model, MLX and the cloud, should reach the same gate, ledger and
+audit through it.
+
+```swift
+let parts = SessionParts(
+    threadId: chat.id,
+    history: store.history,
+    toolCallLedger: store.toolCallLedger,
+    grants: store.grants,
+    approvals: approvalCenter,
+    audit: store.audit,
+    calibration: calibration
+)
+let session = Session(
+    parts: parts,
+    provider: onDevice,
+    tools: tools,
+    deviceConditions: conditionsReader,
+    router: ModelRouter(onDevice: onDevice, privateCloud: pcc, cooldown: parts.cooldown),
+    blueprint: .standard(StandardSessionOptions(
+        systemPrompt: prompt,
+        contextBudget: ContextBudget(total: 4096, reservedForOutput: 768),
+        summarization: .init(triggerAfterTurns: 8, keepRecentTurns: 4, summarizer: summarize),
+        windowMaxTurns: 16,
+        gateMode: .auto
+    ))
+)
+for try await event in session.send(.user(text)) { ... }
+```
+
+- **One turn at a time.** A send made while a turn runs waits for it, so
+  two quick sends can't both load the history before either saves.
+  Ending a send's stream cancels its turn, or its wait.
+- **Each turn** reads the device's conditions once, routes by them and by
+  the whole conversation's size when there is a router (A3), and hands the
+  blueprint a `SessionTurn`: the parts, the tools set with
+  `setTools(_:)`, the conditions, the route and its model. A blueprint
+  must run the turn on `parts.threadId`; the session refuses one that
+  doesn't.
+- **`state()`** says what the conversation waits on: a running or queued
+  turn, approval cards open on the thread (G4), calls an earlier run left
+  open (G2), the last route and conditions. **`resume()`** writes those
+  open calls back now, rather than at the next send, so a relaunched app
+  shows what was running when it was killed.
+- **`Harness`** hands out one session per thread, so the chat screen, a
+  notification action and a background task share one queue and one set
+  of parts. `SessionReference` (`Codable`) finds it again.
+
+`SessionBlueprint.standard(_:)` is the wiring most apps want: history with
+the ledger, the summary over the session's cache, the history window, a
+gate over the session's grants and approval cards, the audit, an assembler
+counting with the session's calibration, and the route's budget and
+adaptation. A turn routed to a larger model gets the window and summary
+trigger scaled with the model's window. Anything else (recall, fact
+extraction with `turn.parts.extractionBacklog`) goes in `middleware`.
+
 ## What this layer does NOT include
 
 - Branching/multi-node graphs (Layer 6).
