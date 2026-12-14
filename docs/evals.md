@@ -583,6 +583,24 @@ characters), and a long answered turn left later requests over the window
 below the first token) answered 6 of 6 through both resends and the
 no-tools attempt.
 
+### On device after the turn result allowance (Mac, 2026-12-13, S13c)
+
+`package_tests` and `package_tests_ios` pass with the three known issues of
+the time (R1d, R2b, S12c). Device runs on FoundationModels:
+
+- **Many tools**: 0 errors in 26 turns; 12 s first turn, then 1.7–2.0 s.
+- **200-turn chat**: 0 errors, 1.7 → 2.0 s per turn, no retries.
+- **Large results**: run 1 had 0 errors in 48 turns. Run 2 had 1 in 48:
+  the 500 KB digest stack, turn 7. That turn was a follow-up with no tools
+  offered, and its request reached 4,099 tokens against 4,096. Main had 0
+  in 96.
+- **Why that one isn't S13c's**: the turn holds one result, already within
+  the share, and runs no tools in the session, so the request is the same
+  as before. The runaway guard only watches attempts that offer tools. A
+  request with no tools that overflows before any progress therefore isn't
+  resent without earlier results. Open item for the overflow retry (D3),
+  together with real token counts (S15c).
+
 ### Open hypotheses from the stress tier
 
 - **T1b** (not probed on device): the working set offers a task's tools on
