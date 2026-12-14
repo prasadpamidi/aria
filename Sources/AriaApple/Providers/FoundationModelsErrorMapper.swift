@@ -50,6 +50,17 @@
             }
         }
 
+        /// The model service refused to open a session for this process
+        /// (A2). On the Mac a test host without Private Cloud Compute's
+        /// entitlement saw `availability == .available`, then every
+        /// request failed as `LanguageModelError` -1 wrapping
+        /// `ModelManagerError` 1046, "Operation not permitted". The model
+        /// can't serve this app, so another one should answer.
+        static func isRefusedSession(_ lowered: String) -> Bool {
+            lowered.contains("operation not permitted")
+                || (lowered.contains("modelmanagererror") && lowered.contains("1046"))
+        }
+
         // MARK: Private
 
         private static func mapLegacy(
@@ -179,9 +190,14 @@
             // … exceeds the maximum allowed context size"; classify both
             // as an overflow when the framework's case didn't (S15b).
             let lowered = underlying.message.lowercased()
-            let kind = kind == .unknown && lowered.contains("tokens") && lowered.contains("maximum allowed")
-                ? .contextWindowExceeded
-                : kind
+            let kind: ProviderFailureKind =
+                if kind == .unknown, lowered.contains("tokens"), lowered.contains("maximum allowed") {
+                    .contextWindowExceeded
+                } else if kind == .unknown, Self.isRefusedSession(lowered) {
+                    .providerUnavailable
+                } else {
+                    kind
+                }
             return .providerRejected(.init(
                 kind: kind,
                 message: underlying.message,

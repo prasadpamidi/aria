@@ -372,10 +372,14 @@ requests are refused, so failures, not a check beforehand, drive fallback:
 
 Put the on-device model behind it with
 `TieredLLMProvider.withFallback(primary:fallback:cooldown:)`. Its
-`OutageEscalationPolicy` moves on only for `ProviderFailureKind.isOutage`
-failures with nothing shown yet; an overflow or a refusal stays the server
-model's. A `ProviderCooldown` held across sends passes the server over until
-the reset after a quota or rate limit (60 s when none was given). Tools the
+`OutageEscalationPolicy` moves on for `ProviderFailureKind.isOutage`
+failures and, by default, unclassified ones, with nothing shown yet; an
+overflow or a safety refusal stays the server model's. Availability is not
+proof: on the Mac a test host without the entitlement read `.available`,
+then every session was refused ("Operation not permitted",
+`ModelManagerError` 1046), which now maps to `providerUnavailable`. A `ProviderCooldown` held across sends passes the server over until
+the reset after a quota or rate limit, or for 60 s after it was unavailable
+(also when no reset was given). Tools the
 server ran before it failed are not run again: the fallback answers from
 their results. Never call `QuotaUsage.LimitIncreaseSuggestion.show()` from a
 turn; it presents system UI and belongs to a user action.

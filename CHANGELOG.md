@@ -17,9 +17,11 @@ and Aria adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `quotaExceeded`, `networkUnavailable` and `serviceUnavailable`, and
   `ProviderFailure.retryAfter` carries the reset date of a quota or rate
   limit. `TieredLLMProvider.withFallback(primary:fallback:cooldown:)` with
-  the new `OutageEscalationPolicy` (`ProviderFailureKind.isOutage`) hands
-  a turn the server can't serve to the fallback, and `ProviderCooldown`
-  passes it over until its reset. New `GenerationOptions.reasoningLevel`
+  the new `OutageEscalationPolicy` (`ProviderFailureKind.isOutage`, and
+  unclassified failures by default) hands a turn the server can't serve
+  to the fallback, and `ProviderCooldown` passes it over until its reset
+  or, when it is unavailable, for a minute. A session the system refuses
+  ("Operation not permitted") maps to `providerUnavailable`. New `GenerationOptions.reasoningLevel`
   (`ReasoningLevel`), sent as the request's reasoning level where the
   model reasons. New `AgentError.providerFailure`. New A2 eval hypothesis
   and `cloud-outages` scripts.

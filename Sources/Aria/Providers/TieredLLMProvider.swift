@@ -143,7 +143,15 @@ public struct DefaultEscalationPolicy: EscalationPolicy {
 public struct OutageEscalationPolicy: EscalationPolicy {
     // MARK: Lifecycle
 
-    public init() { }
+    /// - Parameter escalatesOnUnclassified: Also move on when the failure
+    ///   has no category (`ProviderFailureKind.unknown`, or not an
+    ///   `AgentError` at all). Nothing was shown, so asking the fallback
+    ///   costs only time; on the Mac, a refusal the mapper didn't know
+    ///   (Private Cloud Compute without its entitlement) failed 28 of 30
+    ///   turns that the on-device model could have answered.
+    public init(escalatesOnUnclassified: Bool = true) {
+        self.escalatesOnUnclassified = escalatesOnUnclassified
+    }
 
     // MARK: Public
 
@@ -151,8 +159,15 @@ public struct OutageEscalationPolicy: EscalationPolicy {
         guard !outcome.emittedVisibleOutput, let error = outcome.error else {
             return false
         }
-        return (error as? AgentError)?.providerFailure?.kind.isOutage ?? false
+        guard let kind = (error as? AgentError)?.providerFailure?.kind else {
+            return self.escalatesOnUnclassified && !(error is CancellationError) && (error as? AgentError) != .cancelled
+        }
+        return kind.isOutage || (self.escalatesOnUnclassified && kind == .unknown)
     }
+
+    // MARK: Private
+
+    private let escalatesOnUnclassified: Bool
 }
 
 // MARK: - ProviderCooldown
@@ -178,9 +193,11 @@ public final class ProviderCooldown: @unchecked Sendable {
 
     // MARK: Public
 
-    /// Failures that start a cooldown. A network failure or an outage
+    /// Failures that start a cooldown: out of quota, rate limited, or the
+    /// model unavailable to this app (not eligible, not ready, or the
+    /// service refusing its sessions). A network failure or an outage
     /// doesn't: the next request may well go through.
-    public static let coolingKinds: Set<ProviderFailureKind> = [.quotaExceeded, .rateLimited]
+    public static let coolingKinds: Set<ProviderFailureKind> = [.quotaExceeded, .rateLimited, .providerUnavailable]
 
     /// Whether `tier` is being passed over now.
     public func isCoolingDown(_ tier: Int) -> Bool {

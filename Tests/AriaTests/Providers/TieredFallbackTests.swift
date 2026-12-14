@@ -87,6 +87,38 @@ struct TieredFallbackTests {
         #expect(fallback.invocations.count == 3)
     }
 
+    @Test("an unclassified failure falls back unless told not to", arguments: [true, false])
+    func unclassifiedFallsBack(escalates: Bool) async throws {
+        let primary = FailingModel(failure: Self.failure(.unknown))
+        let fallback = MockLLMProvider(scenes: [.text("from the phone")])
+        let tiered = TieredLLMProvider(
+            tiers: [primary, fallback],
+            policy: OutageEscalationPolicy(escalatesOnUnclassified: escalates)
+        )
+
+        let (events, error) = await Self.collect(tiered.stream(messages: [.user("hi")], tools: [], options: .init()))
+
+        #expect((error == nil) == escalates)
+        #expect(Self.text(in: events) == (escalates ? "from the phone" : ""))
+    }
+
+    @Test("a cancelled attempt doesn't fall back")
+    func cancellationStays() {
+        let policy = OutageEscalationPolicy()
+        for error in [AgentError.cancelled as any Error, CancellationError()] {
+            let outcome = AttemptOutcome(
+                text: "",
+                toolCalls: [],
+                knownToolNames: [],
+                finishReason: nil,
+                error: error,
+                emittedVisibleOutput: false,
+                tierIndex: 0
+            )
+            #expect(!policy.shouldEscalate(outcome))
+        }
+    }
+
     @Test("a network failure doesn't pass the server model over")
     func networkFailureDoesNotCool() async throws {
         let cooldown = ProviderCooldown()
@@ -94,6 +126,9 @@ struct TieredFallbackTests {
         #expect(!cooldown.isCoolingDown(0))
         cooldown.record(AgentError.providerRejected(Self.failure(.rateLimited)), tier: 0)
         #expect(cooldown.isCoolingDown(0))
+        // A refused session (no entitlement) cools down too.
+        cooldown.record(AgentError.providerRejected(Self.failure(.providerUnavailable)), tier: 1)
+        #expect(cooldown.isCoolingDown(1))
     }
 
     @Test("outage kinds")

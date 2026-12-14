@@ -805,6 +805,14 @@ before it becomes a fix.
   request built for the on-device fallback never uses the server's larger
   window. Routing by size is A3's job; until then the server model gets
   4,096-token requests.
+- **A2e** (device, blocked on signing): the first Mac run (PR 78) never
+  reached the real service. The unsigned test host read `.available`,
+  `belowLimit`, a 32,768-token window and reasoning, then every session was
+  refused ("Operation not permitted", `ModelManagerError` 1046). That
+  mapped to `.unknown`, which the fallback ignored, so 28 of 30 turns
+  failed; refused sessions are now `providerUnavailable` and unclassified
+  failures fall back. A real PCC chat needs a signed host with Apple's
+  Private Cloud Compute entitlement.
 - **A2d** (device): Private Cloud Compute reports usage only for requests
   that ran no tool (a session that ran tools sent several requests), so
   calibration learns from fewer samples on tool turns.

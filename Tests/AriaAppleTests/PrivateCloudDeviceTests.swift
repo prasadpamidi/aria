@@ -54,7 +54,7 @@
             let chat = await Self.chat(cloud: cloud, toolRuns: toolRuns)
             lines += [
                 "",
-                "| Turns | Errors | Answered on device | Injected outages answered | Tools run twice | ms/turn |",
+                "| Turns | Errors | Answered on device | Injected outages answered | Tool runs beyond the script | ms/turn |",
                 "| --- | --- | --- | --- | --- | --- |",
                 chat.row,
                 "",
@@ -164,7 +164,10 @@
                     }
                 }
             } catch {
-                return (answer, String(describing: error).prefix(80).description)
+                guard let failure = (error as? AgentError)?.providerFailure else {
+                    return (answer, String(describing: error).prefix(160).description)
+                }
+                return (answer, "\(failure.kind): " + failure.message.prefix(160))
             }
             return (answer, nil)
         }

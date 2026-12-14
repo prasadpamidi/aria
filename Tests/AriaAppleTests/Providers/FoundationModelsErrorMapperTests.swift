@@ -37,6 +37,17 @@
             XCTAssertTrue(failure.underlying?.message.contains("failure") == true)
         }
 
+        /// A2: Private Cloud Compute refusing the process's session (no
+        /// entitlement) is the model being unavailable, an outage.
+        func testRefusedSessionIsUnavailable() {
+            let refused = NSError(
+                domain: "ModelManagerServices.ModelManagerError",
+                code: 1046,
+                userInfo: [NSLocalizedDescriptionKey: "Operation not permitted"]
+            )
+            XCTAssertEqual(FoundationModelsErrorMapper.map(refused).failureKind, .providerUnavailable)
+        }
+
         func testUnavailableReasonsMapToActionableKinds() {
             XCTAssertEqual(
                 FoundationModelsErrorMapper.mapUnavailable(.deviceNotEligible).failureKind,
