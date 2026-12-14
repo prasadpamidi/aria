@@ -26,7 +26,8 @@ public struct AgentConfig: Sendable {
         toolCallLedger: (any ToolCallLedger)? = nil,
         toolGate: ToolGate? = nil,
         toolAudit: (any ToolAuditLog)? = nil,
-        guardrails: Guardrails? = nil
+        guardrails: Guardrails? = nil,
+        turnLimits: TurnLimits = .standard
     ) {
         self.provider = provider
         self.tools = tools
@@ -45,6 +46,7 @@ public struct AgentConfig: Sendable {
         self.toolGate = toolGate
         self.toolAudit = toolAudit
         self.guardrails = guardrails
+        self.turnLimits = turnLimits
     }
 
     // MARK: Public
@@ -69,9 +71,15 @@ public struct AgentConfig: Sendable {
     /// agent applies them sequentially, threading `AgentState` through.
     public let middleware: [any AgentMiddleware]
 
-    /// Maximum number of provider invocations per run before the agent
-    /// gives up with `FinishReason.maxStepsReached`.
+    /// Maximum number of provider invocations per run. The last one is
+    /// a wrap-up with no tools offered, and the run then finishes with
+    /// `FinishReason.maxStepsReached` and an answer (D1).
     public let maxSteps: Int
+
+    /// What one turn may spend before it must answer: model calls,
+    /// output tokens, wall clock, repeated failing calls (D1). See
+    /// `TurnLimits`.
+    public let turnLimits: TurnLimits
 
     /// When `true` and the provider supports it, multiple tool calls
     /// from a single step run concurrently via `TaskGroup`.

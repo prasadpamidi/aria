@@ -110,6 +110,7 @@ extension Agent {
         }
         let result = invocation.result
         continuation.yield(.toolExecutionEnd(callId: call.id, result: result))
+        TurnBudget.current?.recordToolCalls([(call.name, result.isError)])
 
         AriaMetrics.toolExecutionsTotal(name: call.name, isError: result.isError).increment()
         AriaMetrics.toolDuration(name: call.name)
@@ -150,6 +151,7 @@ extension Agent {
         )
         continuation.yield(.toolExecutionStart(callId: call.id))
         continuation.yield(.toolExecutionEnd(callId: call.id, result: result))
+        TurnBudget.current?.recordToolCalls([(call.name, true)])
         span.setStatus(SpanStatus(code: .error))
         return Message.tool(
             callId: call.id,

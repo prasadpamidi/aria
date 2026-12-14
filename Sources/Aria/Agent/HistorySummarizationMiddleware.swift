@@ -186,7 +186,8 @@ public struct HistorySummarizationMiddleware: AgentMiddleware {
             }
             // Fail-open: keep the summary we have and send the rest
             // verbatim, which is still shorter than the full history.
-            guard let text = try? await self.summarizer([entry.summary] + uncovered) else {
+            guard TurnBudget.current?.admitHidden("summarize") ?? true,
+                  let text = try? await self.summarizer([entry.summary] + uncovered) else {
                 return compacted(entry.summary, verbatim: uncovered)
             }
             let coveredKeys = entry.coveredKeys + keys[covered..<pivot]
@@ -195,7 +196,8 @@ public struct HistorySummarizationMiddleware: AgentMiddleware {
 
         // First summary of this thread, or the history changed under it.
         // Fail-open: any error leaves state untouched.
-        guard let text = try? await self.summarizer(older) else {
+        guard TurnBudget.current?.admitHidden("summarize") ?? true,
+              let text = try? await self.summarizer(older) else {
             return state
         }
         return compacted(self.store(text, coveredKeys: Array(keys[..<pivot]), threadId: state.threadId))

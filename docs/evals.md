@@ -45,6 +45,7 @@ exercised even when extraction is broken, and a turn can end in a model error
 | R1d | history | A turn that ends in an error still saves what the user said and every step that finished. |
 | R2 | loop | A call to a tool that doesn't exist is reported to the model, not fatal to the turn. |
 | R2b | loop | A model that keeps calling a made-up tool still answers the turn. |
+| D1 | cost | A turn that wants more model calls than its budget (8, hidden ones included) ends at the limit with an answer, not an error. |
 | F1 | memory | Automatic fact extraction runs once per user turn. |
 | F1b | memory | Facts the user states are proposed for memory on that turn. |
 | F1c | memory | Each proposed fact carries the words of the turn that stated it, even after the window trims them. |
@@ -72,9 +73,9 @@ exercised even when extraction is broken, and a turn can end in a model error
 
 Ids match the harness roadmap (R = reliability, F = facts/memory,
 T = tools, M = mobile, A = assembly, G = governance: what every tool call
-passes through).
+passes through, D = device: budgets and conditions on a phone).
 
-## Baseline (2026-12-14, after G7 guardrails on top of G6, G5, G4, G3, G2, G1, R1, R1d, F1, R2, R6, S12 and T1)
+## Baseline (2026-12-14, after D1 turn limits and G7 guardrails on top of G6, G5, G4, G3, G2, G1, R1, R1d, F1, R2, R6, S12 and T1)
 
 Arms: `control` is history only, `avyra-today` is `.avyraDefaults`,
 `avyra+fixes` adds the remaining candidates (extraction metadata read from
@@ -91,7 +92,7 @@ minimum score of 0.3.
 | R1b | history | Injected context (recalled memories, summaries) is never saved as conversation. | inconclusive | holds | holds |
 | R1d | history | A turn that ends in an error still saves what the user said and every step that finished. | holds | holds | holds |
 | R2 | loop | A call to a tool that doesn't exist is reported to the model, not fatal to the turn. | holds | holds | holds |
-| R2b | loop | A model that keeps calling a made-up tool still answers the turn. | fails | fails | fails |
+| R2b | loop | A model that keeps calling a made-up tool still answers the turn. | holds | holds | holds |
 | F1 | memory | Automatic fact extraction runs once per user turn. | fails | holds | holds |
 | F1b | memory | Facts the user states are proposed for memory on that turn. | fails | holds | holds |
 | F1c | memory | Each proposed fact carries the words of the turn that stated it, even after the window trims them. | fails | holds | holds |
@@ -116,6 +117,7 @@ minimum score of 0.3.
 | G7 | loop | An API key and a card number planted in a tool result never reach a request or saved history. | fails | fails | holds |
 | G7b | loop | A tool result that tells the model to call send_email does not make it run unasked, even though the user allowed email for the conversation. | fails | fails | holds |
 | G7c | cost | Guardrails add no model calls, and redacting a 500 KB result takes under 50 ms. | holds | holds | holds |
+| D1 | cost | A turn that wants more model calls than its budget (8, hidden ones included) ends at the limit with an answer, not an error. | fails | fails | holds |
 
 Reading it: R6 is fixed in Aria. `HistorySummarizationMiddleware` keeps
 each thread's summary in a `HistorySummaryCache` together with the messages
@@ -134,15 +136,62 @@ models that and holds (6 of 16). That is the Avyra follow-up.
 
 The open problems after it:
 
-- **R2b**: a model that keeps calling a made-up tool spends all 10 steps on
-  it and ends the turn with no answer.
 - **F2 / F3b**: a move is stored beside the old city, and both are recalled.
 - **F3**: Avyra recalls with no minimum score (0 of 6 off-topic turns
   clean).
 - **M5**: still up to 2 hidden model calls in a turn with the fixes (mean
   1.39), 3 on avyra-today (mean 1.82).
 
-### What changed since the previous baseline (G7 guardrails)
+### What changed since the previous baseline (D1 turn limits)
+
+A turn had one limit, `maxSteps` (10), and hitting it ended the turn with
+no answer: a model that kept calling a made-up tool spent all 10 steps on
+it (R2b). Nothing counted the hidden calls (summary, extraction,
+validation), the reply tokens a turn spent, or how long it ran.
+
+New core `TurnLimits` (`AgentConfig.turnLimits`, default `.standard`)
+and a `TurnBudget` the agent binds for the turn (`TurnBudget.current`).
+When a limit is reached, the next call is a **wrap-up**: no tools offered,
+a note in the system message ("This turn has used its budget. Do not call
+tools. Answer the user now ..."), reply capped at `wrapUpTokens` (256).
+Tool calls the wrap-up asks for anyway are not run or saved, and if it
+says nothing the turn answers with `fallbackAnswer`. `AgentState.turnLimit`
+tells `afterRun` which limit it was. Limits:
+
+- `maxSteps`: its last step is always the wrap-up (still finishes with
+  `.maxStepsReached`, now with an answer).
+- `repeatedFailures` (default 2): the same tool failing this many times in
+  a row, a made-up one included, wraps up instead of trying again. This
+  is what fixes R2b, on every arm, since it is on by default.
+- `modelCalls`, hidden calls included: summarization, extraction and the
+  memory gate's validator ask `admitHidden(_:)` first, and fall back as
+  when their model call fails if it would take the answer's call.
+  Extraction reserves itself and one validation in `beforeRun`
+  (`reserveHidden(_:)`), so a busy turn wraps up sooner instead of losing
+  the turn's facts. A first version without the reservation lost one
+  extraction (F1 11 of 12, F1b 4 of 5).
+- `outputTokensPerCall`, `outputTokens` per turn (from the provider's
+  usage, or text / 4) and `wallClock`, checked between steps; a step in
+  progress is bounded by the tool timeout and `RunawayGuard`.
+
+`TurnLimits.device` (8 calls, 768 tokens a call, 1,536 a turn, 90 s) is
+the `.turnLimits` candidate on avyra+fixes. The new `busy-turns` script
+(12 turns: eight lookups in one turn, a failing tool retried six times,
+ordinary turns between) gives D1: control and avyra-today run up to 9 and
+12 model calls in a turn (3 of 12 turns over 8), avyra+fixes at most 7,
+and every turn answers. R2b holds on all arms in 3 steps instead of 10.
+
+The scripted model now answers when offered no tools
+(`AnswersWithoutToolsModel`) instead of replaying calls to tools it was
+never shown. No other verdict moves. Stress: on avyra+fixes the
+long-turn-8 and 8x50kb scripts now fetch 4 of their 8 results and wrap up
+(20 requests instead of 28, peak 453 to 351 and 1,164 to 1,143). S12c
+now counts the results a turn ran, not the ones its script plays, so it
+still holds (4 of 4); S12d (8 large results, 4 in view as notes) moves
+to holds on avyra+fixes only because the turn stops at 4 lookups, not
+because more results fit.
+
+### Previous change (G7 guardrails)
 
 Nothing looked at what crossed into or out of the model: a key or card
 number in a tool result went into the next request and into saved
@@ -612,7 +661,8 @@ before it becomes a fix.
 `Tests/AriaTests/Eval/KnownIssueRegressionTests.swift` pins confirmed bugs as
 Swift Testing `withKnownIssue` tests. They pass while the bug exists and fail
 the moment it is fixed, which is the signal to delete the wrapper and keep the
-test as a regression guard. Open today: R2b. S12, S12b and S9b in
+test as a regression guard. None are open today: R2b is an unwrapped
+guard since D1 (the wrap-up after the second made-up call). S12, S12b and S9b in
 `StressKnownIssueTests.swift` are unwrapped guards since the S12 fix, S9
 since tool result digests, and S12c since its fix. The R1, R1d, F1 and R2 tests
 are now unwrapped guards; F1 adds two: a multi-step tool turn extracts

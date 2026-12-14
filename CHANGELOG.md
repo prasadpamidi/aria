@@ -9,6 +9,18 @@ and Aria adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- **Turn limits: a turn ends at its budget with an answer (D1).** New
+  `TurnLimits` (`AgentConfig.turnLimits`): model calls per turn with the
+  hidden ones (summary, extraction, validation) counted, output tokens
+  per call and per turn, wall clock between steps, and repeated failures
+  of the same tool. At a limit the next call is a wrap-up with no tools
+  and a note, so the turn answers; a silent wrap-up answers with
+  `fallbackAnswer`. `TurnBudget.current` (`admitHidden`, `reserveHidden`)
+  lets middleware and apps account for hidden calls; `AgentState.turnLimit`
+  says which limit ended the turn. `TurnLimits.device` for phones. Fixes
+  R2b: a model that keeps calling a made-up tool now answers after its
+  second try. New D1 eval hypothesis and `busy-turns` script.
+
 - **Guardrails on calls, results and requests (G7).** New `Guardrail`
   hooks `beforeToolCall`, `afterToolResult` and `beforeModel`
   (`AgentConfig.guardrails`), run in the pipeline and the agent loop, so
@@ -117,6 +129,14 @@ and Aria adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   Stress probe S15 (a verbose, MCP-style server), and a device probe
   (`testToolCostOnDevice`) that measures tool cost with FoundationModels'
   own tokenizer. `harness_stress` takes `test:` and `deterministic:false`.
+
+### Changed
+
+- **The last step of a turn offers no tools (D1).** With the default
+  `TurnLimits.standard`, the `maxSteps`-th call is a wrap-up and the run
+  still finishes with `.maxStepsReached`, now with an answer; a tool that
+  fails twice in a row wraps the turn up. `ValidatingMemoryGate` rejects
+  with `outOfBudgetReason` when the turn has no model call left.
 
 ### Fixed
 

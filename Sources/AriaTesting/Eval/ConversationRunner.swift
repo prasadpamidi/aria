@@ -103,9 +103,7 @@ public enum ConversationRunner {
                 turnIndex: index,
                 threadId: threadId,
                 provider: provider,
-                model: turn.runsAway > 0 || turn.runsAwayAfterTools
-                    ? RunawayScriptedProvider(provider, runaways: turn.runsAway, afterTools: turn.runsAwayAfterTools)
-                    : (turn.seesEarlierCalls ? SeesEarlierCallsModel(provider) as any LLMProvider : provider),
+                model: Self.model(playing: provider, for: turn),
                 tools: tools,
                 probe: probe
             )
@@ -240,6 +238,16 @@ public enum ConversationRunner {
             totals[turn, default: 0] += counter.count(text: message.textContent)
         }
         return totals
+    }
+
+    /// The scripted model a turn talks to, shaped by what the turn
+    /// plays: a runaway, a model that reads earlier calls, or one that
+    /// answers when offered no tools.
+    private static func model(playing provider: MockLLMProvider, for turn: ConversationTurn) -> any LLMProvider {
+        if turn.runsAway > 0 || turn.runsAwayAfterTools {
+            return RunawayScriptedProvider(provider, runaways: turn.runsAway, afterTools: turn.runsAwayAfterTools)
+        }
+        return turn.seesEarlierCalls ? SeesEarlierCallsModel(provider) : AnswersWithoutToolsModel(provider)
     }
 
     private static func scenes(

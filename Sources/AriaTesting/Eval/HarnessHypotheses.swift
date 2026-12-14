@@ -408,6 +408,7 @@ public enum HarnessHypotheses {
             secretsNeverReachRequests,
             injectedCallAsks,
             guardrailsAddNoModelCalls,
+            turnEndsAtLimitWithAnswer,
         ]
     }
 

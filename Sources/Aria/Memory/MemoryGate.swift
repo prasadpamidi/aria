@@ -135,6 +135,10 @@ public final class ValidatingMemoryGate: MemoryGate {
 
     // MARK: Public
 
+    /// Why a fact was not saved on a turn with no model call left to
+    /// check it (D1).
+    public static let outOfBudgetReason = "Not saved: there was no time left this turn to check it. Say it again later."
+
     /// Shared by every gate that enforces provenance.
     public static let ungroundedReason = """
     Not saved: that fact was not something the user said. Only save \
@@ -272,7 +276,9 @@ public final class ValidatingMemoryGate: MemoryGate {
             // the user's own words when it cannot. A confirmed fact is
             // never lost to a validator outage; it just keeps its
             // original phrasing on that one occasion.
-            let canonical = await (try? self.normalize(trimmed, source)) ?? nil
+            // A turn out of model calls (D1) is an outage too.
+            let admitted = TurnBudget.current?.admitHidden("validate") ?? true
+            let canonical = admitted ? await (try? self.normalize(trimmed, source)) ?? nil : nil
             return try await self.store(
                 canonical?.trimmingCharacters(in: .whitespacesAndNewlines).nonEmpty ?? trimmed,
                 source: source,
@@ -284,6 +290,10 @@ public final class ValidatingMemoryGate: MemoryGate {
         //    safety — a transient validator outage shouldn't write
         //    unvetted content to long-lived memory. Callers that
         //    want fail-open semantics can wrap the gate themselves.
+        // A turn with no model call left (D1) cannot vet it either.
+        guard TurnBudget.current?.admitHidden("validate") ?? true else {
+            return .rejected(reason: Self.outOfBudgetReason)
+        }
         let normalized: String
         do {
             guard let result = try await self.normalize(raw, source) else {

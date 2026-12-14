@@ -63,12 +63,15 @@ public struct Agent: Sendable {
                             audit: self.config.toolAudit,
                             guardrails: self.config.guardrails
                         )
+                    let budget = TurnBudget(limits: self.config.turnLimits, maxSteps: self.config.maxSteps)
                     await ToolCallScope.$current.withValue(scope) {
-                        await self.runLoopHandlingErrors(
-                            input: input,
-                            options: options,
-                            continuation: continuation
-                        )
+                        await TurnBudget.$current.withValue(budget) {
+                            await self.runLoopHandlingErrors(
+                                input: input,
+                                options: options,
+                                continuation: continuation
+                            )
+                        }
                     }
                 }
             }
@@ -134,12 +137,16 @@ public struct Agent: Sendable {
             try await middleware.beforeRun(current)
         }
 
+        // The last step of a turn is always a wrap-up (D1), so the loop
+        // ends on a terminal step at the latest on step `maxSteps`.
         for stepIndex in 0..<self.config.maxSteps {
             try options.checkpoint()
+            let wrapUp = TurnBudget.current?.wrapUpReason(stepIndex: stepIndex)
             continuation.yield(.stepStart(stepIndex))
             let (newState, outcome) = try await self.runOneStep(
                 stepIndex: stepIndex,
                 state: state,
+                wrapUp: wrapUp,
                 continuation: continuation
             )
             state = newState
@@ -148,11 +155,16 @@ public struct Agent: Sendable {
             state.stepCount += 1
 
             if outcome.isTerminal {
-                try await self.finalize(
-                    state: &state,
-                    finishReason: outcome.finishReason,
-                    continuation: continuation
-                )
+                state.turnLimit = wrapUp
+                // A turn stopped by its step ceiling still says so,
+                // though it now ends with an answer.
+                let reason: FinishReason =
+                    if case .steps = wrapUp {
+                        .maxStepsReached
+                    } else {
+                        outcome.finishReason
+                    }
+                try await self.finalize(state: &state, finishReason: reason, continuation: continuation)
                 return
             }
         }
@@ -170,6 +182,7 @@ public struct Agent: Sendable {
     private func runOneStep(
         stepIndex: Int,
         state: AgentState,
+        wrapUp: TurnLimitReason?,
         continuation: AsyncThrowingStream<AgentEvent, any Error>.Continuation
     ) async throws -> (AgentState, StepOutcome) {
         try await withSpan(AriaSemConv.Span.agentStep, ofKind: .internal) { span in
@@ -179,6 +192,7 @@ public struct Agent: Sendable {
             }
             let outcome = try await self.runStep(
                 state: localState,
+                wrapUp: wrapUp,
                 continuation: continuation
             )
             localState = outcome.state
@@ -203,6 +217,7 @@ public struct Agent: Sendable {
         continuation: AsyncThrowingStream<AgentEvent, any Error>.Continuation
     ) async throws {
         let finalEvent = AgentEvent.finish(finishReason)
+        TurnBudget.current?.markAnswered()
         state = try await self.applyMiddleware(state) { mw, current in
             try await mw.afterRun(current, finalEvent: finalEvent)
         }

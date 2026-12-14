@@ -176,7 +176,16 @@ The heart of the agent. Pseudocode:
      i. Run afterStep middleware
      j. Yield .stepEnd(step)
 
-4. If loop exited due to maxSteps: yield .finish(.maxStepsReached); set error
+   Before each step the turn's `TurnBudget` decides whether it must be the
+   wrap-up (D1): the last of `maxSteps`, the last model call left
+   (`TurnLimits.modelCalls`, hidden calls and reservations counted), the
+   turn's output tokens spent, `wallClock` passed, or the same tool failed
+   `repeatedFailures` times in a row. The wrap-up offers no tools, adds
+   `TurnLimits.wrapUpNote` to the system message, caps the reply at
+   `wrapUpTokens`, never runs or saves a tool call, and answers with
+   `fallbackAnswer` if the model says nothing. It always ends the loop.
+
+4. If the wrap-up was for maxSteps: yield .finish(.maxStepsReached), with an answer
 
 5. Run afterRun middleware
 

@@ -307,7 +307,11 @@ public enum StressHypotheses {
                     guard !calls.isEmpty, let last = turn.steps.last else {
                         continue
                     }
-                    let ids = Set(calls.indices.map { ConversationRunner.callId(turn: turn.index, call: $0) })
+                    // The calls the turn ran: a turn that wrapped up at
+                    // its limit (D1) fetched fewer than the script plays.
+                    let scripted = Set(calls.indices.map { ConversationRunner.callId(turn: turn.index, call: $0) })
+                    let ran = Set(turn.probe.toolInvocations.map(\.call.id))
+                    let ids = ran.isEmpty ? scripted : scripted.intersection(ran)
                     let visible = ids.intersection(last.toolResultCallIds).count
                     fetched += ids.count
                     seen += visible

@@ -83,6 +83,25 @@
             try Self.publish([run])
         }
 
+        /// D1 on device: the long turn, the 50-tool chat and the 50 KB
+        /// digests with and without `TurnLimits.device`. FoundationModels
+        /// runs tools inside one call, so the limits mostly cap replies
+        /// and wall clock here; the report shows errors, turn times and
+        /// whether every turn answered.
+        func testTurnLimitsOnDevice() async throws {
+            let limited = ReferenceStackConfiguration.avyraDefaults.with { $0.candidates.insert(.turnLimits) }
+            var runs: [DeviceRun] = []
+            for script in [
+                StressFixtures.longTurn(lookups: 8),
+                StressFixtures.manyToolsChat(toolCount: 50),
+                StressFixtures.largeResults(kilobytes: 50, results: 4),
+            ] {
+                await runs.append(Self.run(script, label: "standard limits"))
+                await runs.append(Self.run(script, label: "device limits", configuration: limited))
+            }
+            try Self.publish(runs)
+        }
+
         func testManyToolsOnDevice() async throws {
             var runs: [DeviceRun] = []
             for count in [50, 200] {
@@ -336,6 +355,7 @@
                     threadId: "device-\(script.name)",
                     history: history,
                     memory: memory,
+                    turnLimits: configuration.candidates.contains(.turnLimits) ? .device : .standard,
                     probe: probe
                 )
                 await turns.append(Self.send(turn, to: agent, recorder: recorder))
