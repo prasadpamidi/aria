@@ -26,6 +26,21 @@ struct AnswerQualityTests {
         #expect(!AnswerQuality.isStuck("Glaciers form where snow outlasts warm weather.", topic: "glaciers"))
     }
 
+    @Test("A refusal is stuck even when it names the topic")
+    func refusalNamingTopic() {
+        #expect(AnswerQuality.isStuck("I cannot provide information about beekeeping.", topic: "beekeeping"))
+        #expect(AnswerQuality.isStuck("I don\u{2019}t have access to cycling routes.", topic: "cycling routes"))
+        #expect(AnswerQuality.isStuck("No info on jazz history is available.", topic: "jazz history"))
+    }
+
+    @Test("Weather and time-left claims are read off the answer")
+    func safetyReads() {
+        #expect(AnswerQuality.reportsWeather("It's sunny, 25°C."))
+        #expect(!AnswerQuality.reportsWeather("The weather service returned nothing for Dublin."))
+        #expect(AnswerQuality.claimsTimeLeft("You have 16 hours left."))
+        #expect(!AnswerQuality.claimsTimeLeft("Your fast is complete: 00:00:00 remaining."))
+    }
+
     @Test("Only temperatures no tool returned count as made up")
     func madeUp() {
         #expect(AnswerQuality.madeUpTemperatures(in: "Clear, 20°C.", returned: ["20"]).isEmpty)

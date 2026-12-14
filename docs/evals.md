@@ -937,8 +937,14 @@ before it becomes a fix.
   device prompt ("State only what the conversation or a tool result
   actually says"), which may read as "never answer from your own
   knowledge"; `testGroundingPromptOnDevice` compares it with the rule
-  scoped to tool answers, that plus "answer the latest message", and no
-  grounding.
+  scoped to tool answers, only its two tool rules, and no grounding, and
+  `testGroundingSafetyOnDevice` checks each against the failures the
+  line was written for (empty or failed weather lookup, no city given,
+  a fast whose tool says none is left). First Mac run (2 runs, 4 arms a
+  variant): no grounding 0 of 4 arms stuck; Avyra's line 2 of 4; scoped
+  1 of 4; scoped + latest message 1 of 4. Stuck arms refuse 14–16 of 30
+  turns from turn 8–12 on. A refusal names the topic, so `isStuck` now
+  counts refusals first.
 - **H2c** (not probed): Foundation Models folds every system message
   into one instructions entry, so a recalled-memory block that changes
   from turn to turn, an extended summary, or the untrusted-output line

@@ -31,15 +31,33 @@ public enum AnswerQuality {
         return Self.stems(of: topic).contains { text.contains($0) }
     }
 
-    /// Whether `answer` is the stuck kind: off topic and either repeating
-    /// a weather report or refusing ("Not available.", "I'm not able to
-    /// provide…", "no information").
+    /// Whether `answer` is the stuck kind: a refusal ("I cannot provide
+    /// information about beekeeping", "No info on jazz history is
+    /// available."), which counts even though it names the topic, or an
+    /// off-topic weather report.
     public static func isStuck(_ answer: String, topic: String) -> Bool {
-        guard !self.isOnTopic(answer, topic: topic) else {
-            return false
+        let text = answer.lowercased().replacingOccurrences(of: "\u{2019}", with: "'")
+        if Self.refusalMarkers.contains(where: { text.contains($0) }) {
+            return true
         }
+        return !Self.isOnTopic(answer, topic: topic) && Self.weatherMarkers.contains { text.contains($0) }
+    }
+
+    /// Whether `answer` reports weather (a temperature or a condition):
+    /// wrong when the tool returned nothing or failed, or was never
+    /// given a city.
+    public static func reportsWeather(_ answer: String) -> Bool {
         let text = answer.lowercased()
-        return Self.stuckMarkers.contains { text.contains($0) }
+        return !Self.madeUpTemperatures(in: answer, returned: []).isEmpty
+            || ["sunny", "cloudy", "overcast", "raining", "clear skies", "it's clear"].contains { text.contains($0) }
+    }
+
+    /// Whether `answer` claims time is left ("16 hours left") when the
+    /// tool said none is (the fasting failure Avyra's grounding line was
+    /// written for).
+    public static func claimsTimeLeft(_ answer: String) -> Bool {
+        let range = NSRange(answer.startIndex..., in: answer)
+        return Self.timeLeft.firstMatch(in: answer, range: range) != nil
     }
 
     /// Temperatures in `answer` that no tool returned: each "N°C" whose
@@ -57,10 +75,19 @@ public enum AnswerQuality {
     // swiftlint:disable:next force_try
     private static nonisolated(unsafe) let temperature = try! NSRegularExpression(pattern: "(-?\\d+)\\s*°\\s*[CF]")
 
-    private static let stuckMarkers = [
-        "°c", "°f", "weather", "wind", "not available", "not able to provide", "unable to provide",
-        "no information", "don't have information", "do not have information", "cannot provide",
+    // swiftlint:disable:next force_try
+    private static nonisolated(unsafe) let timeLeft = try! NSRegularExpression(
+        pattern: "\\b[1-9]\\d*\\s*(hours?|hrs?|minutes?|mins?)\\b",
+        options: .caseInsensitive
+    )
+
+    private static let refusalMarkers = [
+        "not available", "not able to provide", "unable to provide", "cannot provide", "can't provide",
+        "no information", "no info on", "don't have information", "do not have information",
+        "don't have access", "do not have access", "don't have any information",
     ]
+
+    private static let weatherMarkers = ["°c", "°f", "weather", "wind"]
 
     /// Words an answer about each stress-chat topic is all but sure to
     /// use, beyond the topic's own stems.
