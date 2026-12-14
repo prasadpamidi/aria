@@ -288,6 +288,42 @@ as failed results with guidance, the attempt's shared result allowance,
 and `onToolInvocation` for every call. Before it, a hung tool held the
 turn for as long as it hung and a tool that threw failed the turn.
 
+### Kept model sessions (H2)
+
+`FoundationModelsProvider` turns each request into a transcript and a
+prompt. It used to build a new `LanguageModelSession` from that transcript
+every time, so the model read the whole conversation again each turn, and
+prefill is most of a phone's time and energy per turn. Now a session a
+request finished on cleanly is kept in the provider's
+`FoundationModelsSessionCache`, keyed by what its transcript says, and the
+next request whose transcript before its new prompt says exactly that
+(same instructions, tool definitions, prompts, replies, calls and results,
+same model) continues it. Anything else builds a new session, so a kept
+session never shows the model something the request didn't hold.
+
+On the Mac a kept session answered with its first token about 30% sooner
+after turn 1 and 38% sooner by turn 10, and stayed flat where a rebuilt
+one grew with the conversation.
+
+It is **off by default** (`sessionCache` is `nil`). In a 30-turn device
+chat with a tool, continuing 27–28 of 30 turns was no faster, and
+Avyra's stack never continues because its
+instructions change every turn. Turn it on only where a device run shows
+it helps; `statistics.misses` says why requests built a session.
+
+- Requests that offer tools are kept too, keyed by each tool's name,
+  description and descriptor hash. The session's tools send through a
+  binding that the continuing request rebinds to its own stream, tool
+  pipeline, result allowance and progress, so a call is run and reported
+  by the request that made it.
+- The cache keeps two sessions by default, so a chat's session survives
+  one hidden call in between; `removeAll()` frees them (for example when
+  the app goes to the background). Share one cache between providers
+  built for the same chat.
+- Anything that changes the instructions starts a new session: the
+  provider folds every system message (summary, recalled memories) into
+  them.
+
 ### Foundation Models multimodal prompts
 
 With the iOS 27 SDK and an iOS 27-family runtime,

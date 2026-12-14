@@ -38,7 +38,8 @@
         pipeline: ToolInvocationPipeline,
         definition: ToolDefinition? = nil,
         progress: RunawayGuard.Progress? = nil,
-        allowance: ToolResultAllowance? = nil
+        allowance: ToolResultAllowance? = nil,
+        binding: FoundationModelsToolBinding? = nil
     ) -> any FoundationModels.Tool {
         let shorter = definition.map(\.description).flatMap { $0.count < tool.description.count ? $0 : nil }
         func wrap(_ base: some FoundationModels.Tool) -> any FoundationModels.Tool {
@@ -49,10 +50,66 @@
                 progress: progress,
                 allowance: allowance,
                 effect: definition?.effect,
-                descriptorHash: definition?.descriptorHash
+                descriptorHash: definition?.descriptorHash,
+                binding: binding
             )
         }
         return wrap(tool)
+    }
+
+    // MARK: - FoundationModelsToolBinding
+
+    /// The request a session's tools serve (H2).
+    ///
+    /// A session's tools are built for one request: they send its events
+    /// to its stream, run calls through its pipeline (bound to its run's
+    /// ledger, gate and audit), and mark its progress and allowance. A
+    /// kept session continued by a later request still holds those
+    /// tools, so they read all of that from a binding the later request
+    /// rebinds to itself.
+    @available(iOS 26.0, macOS 26.0, *)
+    final class FoundationModelsToolBinding: @unchecked Sendable {
+        // MARK: Lifecycle
+
+        init(send: @escaping @Sendable (ProviderEvent) -> Void) {
+            self.state = Bound(send: send, pipeline: nil, progress: nil, allowance: nil)
+        }
+
+        // MARK: Internal
+
+        struct Bound {
+            var send: @Sendable (ProviderEvent) -> Void
+            var pipeline: ToolInvocationPipeline?
+            var progress: RunawayGuard.Progress?
+            var allowance: ToolResultAllowance?
+        }
+
+        var current: Bound {
+            self.lock.withLock { self.state }
+        }
+
+        func send(_ event: ProviderEvent) {
+            self.current.send(event)
+        }
+
+        func bind(pipeline: ToolInvocationPipeline, progress: RunawayGuard.Progress, allowance: ToolResultAllowance) {
+            self.lock.withLock {
+                self.state.pipeline = pipeline
+                self.state.progress = progress
+                self.state.allowance = allowance
+            }
+        }
+
+        /// Serve the request `other` was made for from now on.
+        func rebind(to other: FoundationModelsToolBinding) {
+            let bound = other.current
+            self.lock.withLock { self.state = bound }
+        }
+
+        // MARK: Private
+
+        private let lock = NSLock()
+        private var state: Bound
     }
 
     // MARK: - PipelinedTool
@@ -77,6 +134,10 @@
         /// The definition's descriptor hash, which grants are bound to
         /// (G6).
         var descriptorHash: String?
+        /// When set, the request the session is serving now: its
+        /// pipeline, progress and allowance replace the ones above, so a
+        /// kept session's tools answer to the request continuing it (H2).
+        var binding: FoundationModelsToolBinding?
 
         var name: String { self.base.name }
         var description: String { self.descriptionOverride ?? self.base.description }
@@ -112,10 +173,11 @@
             let call = ToolCall(id: UUID().uuidString, name: self.name, arguments: Self.json(of: arguments))
             nonisolated(unsafe) let arguments = arguments
             let base = self.base
-            let invocation = await self.pipeline.invoke(
+            let bound = self.binding?.current
+            let invocation = await (bound?.pipeline ?? self.pipeline).invoke(
                 call,
-                allowance: self.allowance,
-                progress: self.progress,
+                allowance: bound?.allowance ?? self.allowance,
+                progress: bound?.progress ?? self.progress,
                 effect: self.effect,
                 descriptorHash: self.descriptorHash
             ) {
@@ -191,6 +253,93 @@
 
         private let store: any ToolResultStore
         private let pageTokens: Int
+    }
+
+    // MARK: - FoundationModelsProvider + session tools
+
+    @available(iOS 26.0, macOS 26.0, *)
+    extension FoundationModelsProvider {
+        /// The tools this request offers the session, built from
+        /// `typedTools` and sending through `binding`.
+        func offeredTools(
+            _ executableTools: [AnyTool],
+            honourSelection: Bool,
+            progress: RunawayGuard.Progress,
+            binding: FoundationModelsToolBinding
+        ) -> [any FoundationModels.Tool] {
+            // Build the typed FM tools. Each factory is invoked with a
+            // closure that yields events into this stream's
+            // continuation, so per-call `toolCallExecuted` events flow
+            // back through the agent layer. FM's iOS 26 tool router
+            // only resolves compile-time `@Generable` arguments, so the
+            // tools themselves must come from `typedTools` — but which
+            // of them to offer is the caller's decision.
+            //
+            // `executableTools` used to be ignored entirely, so every
+            // tool registered at construction reached the session on
+            // every turn no matter what the caller selected. With a
+            // large tool surface that silently overflows the model's
+            // 4,096-token window: an agent that had narrowed 27 tools
+            // to 8 still sent all 27, and the request was refused at
+            // 6,042 tokens.
+            let builtTools: [any FoundationModels.Tool] = self.typedTools.map { factory in
+                factory { event in binding.send(event) }
+            }
+            let allTools = self.sessionTools(
+                builtTools,
+                selection: executableTools,
+                progress: progress,
+                binding: binding
+            )
+            // An empty selection means the caller expressed no
+            // preference — the definition-only entry point supplies
+            // none — so offer everything rather than nothing.
+            if executableTools.isEmpty {
+                return honourSelection ? [] : allTools
+            }
+            let selected = Set(executableTools.map(\.name))
+            return allTools.filter { selected.contains($0.name) }
+        }
+
+        /// `tools` as the session gets them: each call through the
+        /// shared `ToolInvocationPipeline` (timeout, failures as
+        /// results, results bounded by the policy; G1), each
+        /// description the assembler's when it sent a shorter one (a `ToolCard`, S15), and each call marking the
+        /// attempt's progress for the runaway guard (S15b). The tools
+        /// share one result allowance, so the results of one attempt
+        /// fit the result share together (S13c).
+        func sessionTools(
+            _ tools: [any FoundationModels.Tool],
+            selection: [AnyTool],
+            progress: RunawayGuard.Progress,
+            binding: FoundationModelsToolBinding
+        ) -> [any FoundationModels.Tool] {
+            let readerAvailable = tools.contains { $0.name == ReadToolResultTool.name }
+            // The definitions as selected (cards included): their
+            // descriptions, effects (G3) and descriptor hashes (G6).
+            let definitions = Dictionary(
+                selection.map { ($0.name, $0.definition) },
+                uniquingKeysWith: { first, _ in first }
+            )
+            let allowance = ToolResultAllowance(policy: self.toolResultPolicy)
+            let pipeline = ToolInvocationPipeline(
+                timeout: self.toolTimeout,
+                resultPolicy: self.toolResultPolicy,
+                readerAvailable: readerAvailable,
+                onInvocation: self.onToolInvocation
+            )
+            binding.bind(pipeline: pipeline, progress: progress, allowance: allowance)
+            return tools.map { tool in
+                throughPipeline(
+                    tool,
+                    pipeline: pipeline,
+                    definition: definitions[tool.name],
+                    progress: progress,
+                    allowance: allowance,
+                    binding: binding
+                )
+            }
+        }
     }
 
 #endif

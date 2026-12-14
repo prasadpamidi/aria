@@ -46,6 +46,42 @@
             try Self.publish([run])
         }
 
+        /// H2: one session cache held for the whole chat, so a turn that
+        /// only adds to the last request continues the model's session,
+        /// against a fresh cache per turn as Avyra's per-send provider
+        /// has today. Interleaved (fresh, kept, kept, fresh); the
+        /// report's last lines give each kept run's continued/built
+        /// counts.
+        func testKeptSessionChatOnDevice() async throws {
+            let environment = ProcessInfo.processInfo.environment
+            let turns = environment["ARIA_STRESS_DEVICE_TURNS"].flatMap(Int.init) ?? 30
+            var runs: [DeviceRun] = []
+            var counts: [String] = []
+            // Control first (the eval's H2 holds 19 of 19 there), per
+            // turn and kept interleaved; then kept on both Avyra stacks.
+            let arms: [(String, ReferenceStackConfiguration, Bool)] = [
+                ("control", .bare, false), ("control", .bare, true),
+                ("control", .bare, true), ("control", .bare, false),
+                ("avyra defaults", .avyraDefaults, true), ("avyra+fixes", .avyraWithFixes, true),
+            ]
+            for (name, configuration, keeps) in arms {
+                let cache = keeps ? FoundationModelsSessionCache() : nil
+                let label = "\(name), " + (keeps ? "kept sessions" : "session per turn")
+                runs.append(await Self.run(
+                    StressFixtures.longChat(turns: turns),
+                    label: label,
+                    configuration: configuration,
+                    sessionCache: cache
+                ))
+                if let stats = cache?.statistics {
+                    let misses = stats.misses.sorted { $0.value > $1.value }.map { "\($0.key) \($0.value)" }
+                    counts.append("- \(label): continued \(stats.continued), built \(stats.built); misses: \(misses.joined(separator: ", "))")
+                    counts += stats.missSamples.map { "  - \($0)" }
+                }
+            }
+            try Self.publish(runs, notes: ["", "Kept sessions (H2):", ""] + counts)
+        }
+
         /// Which middleware makes FoundationModels refuse the prompt?
         ///
         /// The first Mac run failed every turn from turn 5 with "Unable
@@ -285,7 +321,8 @@
             _ script: ConversationScript,
             label: String = "avyra defaults",
             configuration base: ReferenceStackConfiguration = .avyraDefaults,
-            results: ToolResults = .digest
+            results: ToolResults = .digest,
+            sessionCache: FoundationModelsSessionCache? = nil
         ) async -> DeviceRun {
             let history = InMemoryChatHistory()
             let embedder = BagOfWordsEmbedder()
@@ -316,15 +353,18 @@
             var turns: [DeviceTurn] = []
             for turn in script.turns {
                 let recorder = RequestRecorder()
-                let provider = RecordingProvider(
-                    inner: FoundationModelsProvider(
-                        defaultInstructions: Self.systemPrompt,
-                        typedTools: factories,
-                        toolResultPolicy: results == .whole ? .unbounded : nil,
-                        runawayGuard: RunawayGuard(report: { recorder.recordAttempt($0) })
-                    ),
-                    recorder: recorder
+                var model = FoundationModelsProvider(
+                    defaultInstructions: Self.systemPrompt,
+                    typedTools: factories,
+                    toolResultPolicy: results == .whole ? .unbounded : nil,
+                    runawayGuard: RunawayGuard(report: { recorder.recordAttempt($0) })
                 )
+                // A provider per turn, as Avyra builds one per send: its
+                // own session cache unless the run shares one (H2).
+                if let sessionCache {
+                    model.sessionCache = sessionCache
+                }
+                let provider = RecordingProvider(inner: model, recorder: recorder)
                 let agent = ReferenceStack.agent(
                     configuration.with { configuration in
                         if results == .whole {
@@ -390,7 +430,7 @@
             )
         }
 
-        private static func publish(_ runs: [DeviceRun]) throws {
+        private static func publish(_ runs: [DeviceRun], notes: [String] = []) throws {
             var lines = ["## Stress tier on device (FoundationModels)", ""]
             lines.append(
                 "| Script | Stack | Turns | Errors | First error turn | ms/turn, 1st → last tenth | p95 ms | First token p50 ms "
@@ -424,6 +464,7 @@
                 }
             }
             lines += Self.attemptLines(runs)
+            lines += notes
             let markdown = lines.joined(separator: "\n")
             print("\n" + markdown + "\n")
             if let path = ProcessInfo.processInfo.environment["ARIA_STRESS_DEVICE_REPORT"] {

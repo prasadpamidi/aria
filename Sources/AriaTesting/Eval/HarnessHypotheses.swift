@@ -416,6 +416,7 @@ public enum HarnessHypotheses {
             offlineWithholdsNetworkTools,
             cloudOutageFallsBack,
             turnsRouteByConditionsAndSize,
+            requestsExtendPrevious,
         ]
     }
 
