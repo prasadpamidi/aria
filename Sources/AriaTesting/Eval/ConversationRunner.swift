@@ -397,7 +397,8 @@ public enum ConversationRunner {
             toolResultCallIds: Self.resultsInView(invocation.messages),
             toolResultTokensByTurn: Self.resultTokensByTurn(invocation.messages, counter: counter),
             lastToolResult: invocation.messages.last { $0.role == .tool }?.textContent,
-            requestText: invocation.messages.map(\.textContent).joined(separator: "\n")
+            requestText: invocation.messages.map(\.textContent).joined(separator: "\n"),
+            replyCap: invocation.options.maxTokens
         )
     }
 

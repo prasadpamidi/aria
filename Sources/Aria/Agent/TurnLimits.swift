@@ -17,6 +17,8 @@ import Foundation
 ///   (summaries, fact extraction, validation; see
 ///   `TurnBudget.admitHidden(_:)`) included. The last one is kept for
 ///   the answer. `nil` leaves only `AgentConfig.maxSteps`.
+/// - `hiddenCalls`: of those, the hidden ones; `nil` leaves them to
+///   `modelCalls`.
 /// - `outputTokensPerCall`: caps `GenerationOptions.maxTokens` on
 ///   every call.
 /// - `outputTokens`: output tokens across the turn. Once spent, the
@@ -36,6 +38,7 @@ public struct TurnLimits: Sendable, Equatable {
 
     public init(
         modelCalls: Int? = nil,
+        hiddenCalls: Int? = nil,
         outputTokensPerCall: Int? = nil,
         outputTokens: Int? = nil,
         wallClock: Duration? = nil,
@@ -44,6 +47,7 @@ public struct TurnLimits: Sendable, Equatable {
         fallbackAnswer: String = TurnLimits.defaultFallbackAnswer
     ) {
         self.modelCalls = modelCalls.map { max(1, $0) }
+        self.hiddenCalls = hiddenCalls.map { max(0, $0) }
         self.outputTokensPerCall = outputTokensPerCall.map { max(1, $0) }
         self.outputTokens = outputTokens.map { max(1, $0) }
         self.wallClock = wallClock
@@ -80,6 +84,9 @@ public struct TurnLimits: Sendable, Equatable {
     )
 
     public let modelCalls: Int?
+    /// Of those, the hidden ones (summary, extraction, validation). `0`
+    /// skips them all, as a hot or Low Power phone does (D2).
+    public let hiddenCalls: Int?
     public let outputTokensPerCall: Int?
     public let outputTokens: Int?
     public let wallClock: Duration?
@@ -118,9 +125,11 @@ public final class TurnBudget: @unchecked Sendable {
     public init(
         limits: TurnLimits,
         maxSteps: Int,
+        conditions: DeviceConditions? = nil,
         clock: @escaping @Sendable () -> ContinuousClock.Instant = { ContinuousClock.now }
     ) {
         self.limits = limits
+        self.conditions = conditions
         self.maxSteps = maxSteps
         self.clock = clock
         self.started = clock()
@@ -132,6 +141,10 @@ public final class TurnBudget: @unchecked Sendable {
     @TaskLocal public static var current: TurnBudget?
 
     public let limits: TurnLimits
+
+    /// The device's conditions when the turn started (D2), when the
+    /// agent reads them.
+    public let conditions: DeviceConditions?
 
     /// Model calls so far, hidden ones included.
     public var modelCalls: Int {
@@ -167,6 +180,12 @@ public final class TurnBudget: @unchecked Sendable {
     /// back the way it does when its model call fails.
     public func admitHidden(_ kind: String) -> Bool {
         self.locked {
+            // Reserved calls keep their place under the hidden cap too.
+            let holds = (self.reserved[kind] ?? 0) > 0
+            if let cap = self.limits.hiddenCalls, self.hiddenTotal + (holds ? 0 : self.reservedTotal) >= cap {
+                self.refused[kind, default: 0] += 1
+                return false
+            }
             if let held = self.reserved[kind], held > 0 {
                 self.reserved[kind] = held - 1
                 self.hidden[kind, default: 0] += 1
@@ -189,7 +208,13 @@ public final class TurnBudget: @unchecked Sendable {
     /// wrap-up comes that much sooner instead of the call being
     /// refused.
     public func reserveHidden(_ kind: String) {
-        self.locked { self.reserved[kind, default: 0] += 1 }
+        self.locked {
+            // Nothing to keep room for when hidden calls are off.
+            if let cap = self.limits.hiddenCalls, self.hiddenTotal + self.reservedTotal >= cap {
+                return
+            }
+            self.reserved[kind, default: 0] += 1
+        }
     }
 
     // MARK: Internal

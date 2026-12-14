@@ -63,7 +63,7 @@ public struct Agent: Sendable {
                             audit: self.config.toolAudit,
                             guardrails: self.config.guardrails
                         )
-                    let budget = TurnBudget(limits: self.config.turnLimits, maxSteps: self.config.maxSteps)
+                    let budget = await self.makeTurnBudget()
                     await ToolCallScope.$current.withValue(scope) {
                         await TurnBudget.$current.withValue(budget) {
                             await self.runLoopHandlingErrors(
@@ -82,6 +82,19 @@ public struct Agent: Sendable {
     // MARK: Private
 
     private static let logger = Logger(label: "com.aria.agent")
+
+    /// The turn's budget: the configured limits, as the device's
+    /// conditions allow when the agent reads them (D2), read once a
+    /// turn.
+    private func makeTurnBudget() async -> TurnBudget {
+        let conditions = await self.config.deviceConditions?.read()
+        return TurnBudget(
+            limits: conditions.map { self.config.deviceAdaptation.limits(self.config.turnLimits, under: $0) }
+                ?? self.config.turnLimits,
+            maxSteps: self.config.maxSteps,
+            conditions: conditions
+        )
+    }
 
     private static func validateConfig(_ config: AgentConfig) throws {
         if !config.tools.isEmpty, !config.provider.capabilities.supportsToolUse {
@@ -131,6 +144,15 @@ public struct Agent: Sendable {
         continuation: AsyncThrowingStream<AgentEvent, any Error>.Continuation
     ) async throws {
         try Self.validateConfig(self.config)
+        // Too hot to generate on device (D2): refuse before anything
+        // runs or is saved, so the app can send the same message to a
+        // cloud model.
+        if let conditions = TurnBudget.current?.conditions, self.config.deviceAdaptation.refuses(conditions) {
+            throw AgentError.providerRejected(ProviderFailure(
+                kind: .providerUnavailable,
+                message: DeviceAdaptation.refusalMessage
+            ))
+        }
 
         var state = self.makeInitialState(input: input, continuation: continuation)
         state = try await self.applyMiddleware(state) { middleware, current in

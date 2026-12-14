@@ -1,0 +1,174 @@
+import Foundation
+
+// MARK: - DeviceConditions
+
+/// What the phone is like at the start of a turn (D2): how hot it is,
+/// whether Low Power Mode is on, how much memory the app may still use,
+/// the network, and whether the app is in front.
+///
+/// Read once a turn through a `DeviceConditionsReading` and turned
+/// into the turn's limits by `DeviceAdaptation`. Core only describes
+/// the conditions; `AriaApple` reads the real ones.
+public struct DeviceConditions: Sendable, Equatable, Codable {
+    // MARK: Lifecycle
+
+    public init(
+        thermal: Thermal = .nominal,
+        lowPower: Bool = false,
+        availableMemoryBytes: Int? = nil,
+        network: Network = .online,
+        foreground: Bool = true
+    ) {
+        self.thermal = thermal
+        self.lowPower = lowPower
+        self.availableMemoryBytes = availableMemoryBytes
+        self.network = network
+        self.foreground = foreground
+    }
+
+    // MARK: Public
+
+    /// The four levels the OS reports.
+    public enum Thermal: Int, Sendable, Comparable, Codable {
+        case nominal
+        case fair
+        case serious
+        case critical
+
+        // MARK: Public
+
+        public static func < (lhs: Thermal, rhs: Thermal) -> Bool {
+            lhs.rawValue < rhs.rawValue
+        }
+    }
+
+    public enum Network: String, Sendable, Codable {
+        case online
+        /// Low Data Mode or an expensive path such as cellular.
+        case constrained
+        case offline
+    }
+
+    /// Cool, plugged in or not, plenty of memory, online, in front.
+    public static let normal = DeviceConditions()
+
+    public let thermal: Thermal
+    public let lowPower: Bool
+    /// What the app may still allocate before the OS stops it, when
+    /// known (`os_proc_available_memory` on iOS).
+    public let availableMemoryBytes: Int?
+    public let network: Network
+    public let foreground: Bool
+}
+
+// MARK: - DeviceConditionsReading
+
+/// Where the agent reads the conditions at the start of each turn.
+public protocol DeviceConditionsReading: Sendable {
+    func read() async -> DeviceConditions
+}
+
+// MARK: - FixedDeviceConditions
+
+/// Always the same conditions: for tests, the eval, and apps that
+/// decide the conditions themselves.
+public struct FixedDeviceConditions: DeviceConditionsReading {
+    // MARK: Lifecycle
+
+    public init(_ conditions: DeviceConditions) {
+        self.conditions = conditions
+    }
+
+    // MARK: Public
+
+    public let conditions: DeviceConditions
+
+    public func read() async -> DeviceConditions {
+        self.conditions
+    }
+}
+
+// MARK: - DeviceAdaptation
+
+/// How a turn changes with the device's conditions (D2).
+///
+/// - `.serious` heat or Low Power Mode: no hidden model calls (the
+///   summary and fact extraction wait for a cooler turn; the window
+///   still bounds the request), replies capped at
+///   `constrainedReplyTokens`, and at most `constrainedModelCalls`.
+/// - `.critical` heat: no new on-device generation. The turn is refused
+///   before anything runs or is saved, with
+///   `ProviderFailureKind.providerUnavailable`, so the app can send
+///   the same message to a cloud model instead.
+/// - Little memory left (under `lowMemoryBytes`): the context budget
+///   shrinks by `lowMemoryContextScale`, since a longer prompt needs a
+///   bigger cache.
+///
+/// The network and foreground state are read and reported but change
+/// nothing yet: offline tools are D5 and backgrounding is H3.
+public struct DeviceAdaptation: Sendable, Equatable {
+    // MARK: Lifecycle
+
+    public init(
+        constrainedReplyTokens: Int = 384,
+        constrainedModelCalls: Int = 4,
+        refusesWhenCritical: Bool = true,
+        lowMemoryBytes: Int = 512 * 1024 * 1024,
+        lowMemoryContextScale: Double = 0.75
+    ) {
+        self.constrainedReplyTokens = max(1, constrainedReplyTokens)
+        self.constrainedModelCalls = max(1, constrainedModelCalls)
+        self.refusesWhenCritical = refusesWhenCritical
+        self.lowMemoryBytes = lowMemoryBytes
+        self.lowMemoryContextScale = min(1, max(0.1, lowMemoryContextScale))
+    }
+
+    // MARK: Public
+
+    /// What a refused turn's error says.
+    public static let refusalMessage =
+        "The device is too hot to run the on-device model. Try again once it cools down, or use a cloud model."
+
+    public static let standard = DeviceAdaptation()
+
+    public let constrainedReplyTokens: Int
+    public let constrainedModelCalls: Int
+    public let refusesWhenCritical: Bool
+    public let lowMemoryBytes: Int
+    public let lowMemoryContextScale: Double
+
+    /// Whether these conditions call for the constrained turn.
+    public func isConstrained(_ conditions: DeviceConditions) -> Bool {
+        conditions.thermal >= .serious || conditions.lowPower
+    }
+
+    /// Whether the turn may run on this device at all.
+    public func refuses(_ conditions: DeviceConditions) -> Bool {
+        self.refusesWhenCritical && conditions.thermal == .critical
+    }
+
+    /// `limits` as these conditions allow.
+    public func limits(_ limits: TurnLimits, under conditions: DeviceConditions) -> TurnLimits {
+        guard self.isConstrained(conditions) else {
+            return limits
+        }
+        return TurnLimits(
+            modelCalls: min(limits.modelCalls ?? .max, self.constrainedModelCalls),
+            hiddenCalls: 0,
+            outputTokensPerCall: min(limits.outputTokensPerCall ?? .max, self.constrainedReplyTokens),
+            outputTokens: limits.outputTokens,
+            wallClock: limits.wallClock,
+            repeatedFailures: limits.repeatedFailures,
+            wrapUpTokens: min(limits.wrapUpTokens, self.constrainedReplyTokens),
+            fallbackAnswer: limits.fallbackAnswer
+        )
+    }
+
+    /// `budget` as these conditions allow.
+    public func budget(_ budget: ContextBudget, under conditions: DeviceConditions) -> ContextBudget {
+        guard let available = conditions.availableMemoryBytes, available < self.lowMemoryBytes else {
+            return budget
+        }
+        return budget.scaled(by: self.lowMemoryContextScale)
+    }
+}

@@ -162,9 +162,12 @@ extension Agent {
             )
         }
 
-        let budget = self.config.contextBudget ?? Self.derivedBudget(
+        let configured = self.config.contextBudget ?? Self.derivedBudget(
             from: self.config.provider.capabilities
         )
+        // Short of memory, a shorter prompt (D2).
+        let budget = TurnBudget.current?.conditions
+            .map { self.config.deviceAdaptation.budget(configured, under: $0) } ?? configured
         return await assembler.assemble(
             systemPrompt: self.config.systemPrompt,
             tools: self.config.tools,

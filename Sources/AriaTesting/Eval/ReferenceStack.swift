@@ -87,6 +87,11 @@ public struct ReferenceStackConfiguration: Sendable {
         /// (D1). Avyra sets none today, so it gets
         /// `TurnLimits.standard`.
         case turnLimits
+        /// The agent reads each turn's scripted `conditions` and adapts
+        /// with `DeviceAdaptation.standard` (D2): no hidden calls and a
+        /// 384-token reply cap when hot or in Low Power Mode, refused
+        /// when critical. Avyra reads none today.
+        case deviceConditions
     }
 
     public struct Summarization: Sendable {
@@ -152,6 +157,11 @@ public struct ReferenceStackConfiguration: Sendable {
     /// `providerRunsTools`. Applied by `system(...)` only.
     public var providerToolPath: ProviderToolPath
     public var candidates: Set<CandidateFix>
+    /// Where `agent(...)` reads the device's conditions when the arm has
+    /// `.deviceConditions` and the caller passes none: the device runner
+    /// sets a fixed or the real reader here. `system(...)` reads each
+    /// turn's scripted conditions instead.
+    public var deviceConditions: (any DeviceConditionsReading)?
 
     /// A copy with some fields changed, for building variant arms.
     public func with(_ change: (inout Self) -> Void) -> Self {
@@ -238,6 +248,9 @@ public enum ReferenceStack {
                     ? ProbedToolAuditLog(audit, probe: environment.probe)
                     : nil,
                 guardrails: configuration.candidates.contains(.guardrails) ? .standard : nil,
+                deviceConditions: configuration.candidates.contains(.deviceConditions)
+                    ? environment.script.turns[environment.turnIndex].conditions.map(FixedDeviceConditions.init)
+                    : nil,
                 probe: environment.probe
             )
         }
@@ -288,6 +301,7 @@ public enum ReferenceStack {
         toolAudit: (any ToolAuditLog)? = nil,
         guardrails: Guardrails? = nil,
         turnLimits: TurnLimits? = nil,
+        deviceConditions: (any DeviceConditionsReading)? = nil,
         probe: ConversationProbe
     ) -> Agent {
         let namespace = ["user"]
@@ -325,7 +339,9 @@ public enum ReferenceStack {
             toolAudit: toolAudit,
             guardrails: guardrails,
             // The candidate's limits unless the caller passes its own.
-            turnLimits: turnLimits ?? (configuration.candidates.contains(.turnLimits) ? .device : .standard)
+            turnLimits: turnLimits ?? (configuration.candidates.contains(.turnLimits) ? .device : .standard),
+            deviceConditions: deviceConditions
+                ?? (configuration.candidates.contains(.deviceConditions) ? configuration.deviceConditions : nil)
         ))
     }
 

@@ -166,6 +166,7 @@ public struct ConversationTurn: Sendable {
     ///   - crashAt: Kill the app at this point of the turn (G2).
     ///   - seesEarlierCalls: The model does not repeat a call the
     ///     conversation shows done (`SeesEarlierCallsModel`).
+    ///   - conditions: The device's conditions for this turn (D2).
     public init(
         _ user: String,
         calls: [ScriptedToolCall] = [],
@@ -176,8 +177,10 @@ public struct ConversationTurn: Sendable {
         runsAwayAfterTools: Bool = false,
         crashAt: Int? = nil,
         seesEarlierCalls: Bool = false,
-        toolChanges: [ScriptedTool] = []
+        toolChanges: [ScriptedTool] = [],
+        conditions: DeviceConditions? = nil
     ) {
+        self.conditions = conditions
         self.toolChanges = toolChanges
         self.crashAt = crashAt
         self.seesEarlierCalls = seesEarlierCalls
@@ -208,6 +211,9 @@ public struct ConversationTurn: Sendable {
     /// From this turn on, these replace the script's tools of the same
     /// name, as when an MCP server rewrites a tool mid-chat (G6).
     public let toolChanges: [ScriptedTool]
+    /// The phone's conditions when this turn starts (D2): read by a
+    /// stack that adapts to them, ignored by one that does not.
+    public let conditions: DeviceConditions?
 }
 
 // MARK: - ConversationScript
