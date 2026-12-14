@@ -53,6 +53,7 @@ exercised even when extraction is broken, and a turn can end in a model error
 | D5 | tools | An offline turn offers no tool that needs the network and its request says why, local tools stay offered, and online turns offer the network tool again. |
 | A2 | loop | A turn whose server model is out of quota, rate limited, offline or down is answered by the on-device model, with history intact and no tool call run twice. |
 | A3 | context | With Private Cloud Compute available, hot, Low Power, critical and too-large turns run there and offline and small cool turns on device; no request exceeds its model's window, and a turn routed for size sends every earlier user message verbatim. |
+| H2 | cost | Most follow-up turns send the previous request and its answer unchanged, then the new message, so a kept model session could continue instead of re-reading. |
 | F1 | memory | Automatic fact extraction runs once per user turn. |
 | F1b | memory | Facts the user states are proposed for memory on that turn. |
 | F1c | memory | Each proposed fact carries the words of the turn that stated it, even after the window trims them. |
@@ -82,7 +83,7 @@ Ids match the harness roadmap (R = reliability, F = facts/memory,
 T = tools, M = mobile, A = assembly, G = governance: what every tool call
 passes through, D = device: budgets and conditions on a phone).
 
-## Baseline (2026-12-14, after H1 sessions, A3 routing, A2 Private Cloud Compute fallback, D3b cut-off replies, D5 MCP sessions and offline turns, A1 real token counts, D3 overflow recovery, D2 device conditions, D1 turn limits and G7 guardrails on top of G6, G5, G4, G3, G2, G1, R1, R1d, F1, R2, R6, S12 and T1)
+## Baseline (2026-12-14, after H2 kept model sessions, H1 sessions, A3 routing, A2 Private Cloud Compute fallback, D3b cut-off replies, D5 MCP sessions and offline turns, A1 real token counts, D3 overflow recovery, D2 device conditions, D1 turn limits and G7 guardrails on top of G6, G5, G4, G3, G2, G1, R1, R1d, F1, R2, R6, S12 and T1)
 
 Arms: `control` is history only, `avyra-today` is `.avyraDefaults`,
 `avyra+fixes` adds the remaining candidates (extraction metadata read from
@@ -162,7 +163,35 @@ The open problems after it:
 - **M5**: still up to 2 hidden model calls in a turn with the fixes (mean
   1.39), 3 on avyra-today (mean 1.82).
 
-### What changed since the previous baseline (H1 sessions)
+### What changed since the previous baseline (H2 kept model sessions)
+
+`FoundationModelsProvider` built a new `LanguageModelSession` from the
+whole transcript for every request, so the model read the conversation
+again each turn. A device probe (`KeptSessionDeviceTests`, plain
+Foundation Models, 12 growing turns, 4 interleaved runs a side, M1 Max)
+measured what keeping the session is worth: first token after turn 1
+about 30% sooner (median ≈1.40 s kept vs ≈1.99 s rebuilt), 38% sooner by
+turns 10–12 (≈1.52 s vs ≈2.46 s), and flat where the rebuilt session
+climbs about 0.1 s a turn; ms/turn about 26% lower. `prewarm()` changed
+nothing measurable once the model was loaded (turn 1 of every warm arm
+was 1.0–1.5 s with or without it).
+
+The provider now keeps sessions in a `FoundationModelsSessionCache`
+(`sessionCache`, two by default) after a request finishes cleanly, keyed
+by what the transcript says, and a request whose transcript before its
+new prompt says exactly the same, with the same model and no tools,
+continues that session. Anything else builds a new one as before.
+
+New hypothesis H2 measures how often that can happen: a follow-up's
+request starts with the previous request and its answer. On the long
+chat: control 19 of 19, avyra-today 5 of 19 (each send rebuilds the
+summary, so the instructions change most turns), avyra+fixes 13 of 19
+(an extended summary or the untrusted-output line coming and going
+breaks the rest). On a session (H1) avyra-today moves to holds with R6,
+since the session keeps its summary cache. No other verdict or stress
+number moves.
+
+### Previous change (H1 sessions)
 
 A `Session` holds one conversation for as long as the app talks in it:
 its `SessionParts` (history, summary cache, ledger, grants, approval
@@ -849,8 +878,24 @@ reshaping the list passed.
 
 ## Open hypotheses
 
-Ideas the R1, F1, R2, R6, G1, G2, G3, G4, G5, G6, G7, A2 and H1 fixes exposed that are not fixed yet. Each should become a probe
+Ideas the R1, F1, R2, R6, G1, G2, G3, G4, G5, G6, G7, A2, H1 and H2 fixes exposed that are not fixed yet. Each should become a probe
 before it becomes a fix.
+
+- **H2b** (not probed): a request that offers tools never continues a
+  kept session, because a session's tools are bound to the request that
+  built them. Tools that read their stream and result allowance from a
+  box rebound per request would lift that.
+- **H2c** (not probed): Foundation Models folds every system message
+  into one instructions entry, so a recalled-memory block that changes
+  from turn to turn, an extended summary, or the untrusted-output line
+  (G7) that appears only when a result is in view, starts a new session.
+  A layout that keeps the instructions fixed and puts per-turn context
+  next to the prompt would keep more turns continuing.
+- **H2d** (not probed): prewarm on a cold model (first launch, after
+  the app was in the background), which the probe could not show.
+- **H2e** (device, Avyra): Avyra builds a provider per send, so each has
+  its own cache and nothing is continued until the chat keeps one
+  provider or one cache per thread (H2 Avyra wiring).
 
 - **H1b** (not probed): the stress tier and the device runner still build
   an agent per send. Long chats on a session should show the same

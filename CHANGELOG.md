@@ -28,6 +28,17 @@ and Aria adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   session, and `ReferenceStack.agentConfig(...)` returns the
   configuration `agent(...)` runs.
 
+- **Kept model sessions (H2).** `FoundationModelsProvider` keeps the
+  sessions requests finish on in a `FoundationModelsSessionCache`
+  (`sessionCache`, two by default; `nil` to turn off) and continues one
+  when the next request's transcript says exactly what it says before the
+  new prompt, with the same model and no tools, instead of building a new
+  session that reads the whole conversation again. On the Mac this cut
+  first-token time after turn 1 by about 30%, and 38% by turn 10. New
+  eval hypothesis H2 (follow-up requests extend the previous one) and
+  device probes `KeptSessionDeviceTests` and
+  `StressDeviceTests.testKeptSessionChatOnDevice`.
+
 - **Agent runs on sessions (H1b).** `Session.send(_:using:)` runs one
   send with its own `SessionBlueprint` on the session's parts and queue.
   AgentKit's `AgentRuntime` now has a `harness` and sends every run

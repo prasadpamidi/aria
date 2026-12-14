@@ -123,6 +123,12 @@
 
         public let capabilities: ProviderCapabilities
 
+        /// Where sessions are kept between requests so a request that
+        /// only adds to the last one continues it (H2). `nil` builds a
+        /// session for every request. Pass one cache to every provider
+        /// built for the same conversation, or keep the provider.
+        public var sessionCache: FoundationModelsSessionCache? = FoundationModelsSessionCache()
+
         public func stream(
             messages: [Message],
             tools _: [ToolDefinition],
@@ -551,12 +557,14 @@
             if input.requiresVision {
                 requirements.insert(.vision)
             }
-            let session = try self.sessionFactory.makeSession(
+            // A session's tools are bound to this request, so only a
+            // request offering none continues a kept one (H2).
+            let keeps = registrableTools.isEmpty && !input.requiresVision ? self.sessionCache : nil
+            let session = try self.session(
+                continuingFrom: keeps,
                 tools: registrableTools,
                 transcript: input.transcript,
-                requirements: requirements,
-                modelIdentifier: self.capabilities.modelIdentifier,
-                profileConfiguration: self.profileConfiguration
+                requirements: requirements
             )
 
             let messageId = UUID().uuidString
@@ -584,6 +592,7 @@
             if let usage = await self.usage(of: session) {
                 continuation.yield(.usage(usage))
             }
+            self.keep(session, in: keeps, requirements: requirements)
             continuation.yield(.messageStop(.endTurn))
             continuation.finish()
         }

@@ -115,7 +115,8 @@ struct HarnessEvalTests {
     /// H1: the whole catalog run on one long-lived `Session` per
     /// script gives the verdict the per-send agent gives, except where a
     /// session is meant to differ: it keeps the summary cache without
-    /// being handed one (R6). Set `ARIA_SESSION_REPORT` to keep the
+    /// being handed one (R6), so its requests also extend the last one
+    /// more often (H2). Set `ARIA_SESSION_REPORT` to keep the
     /// side-by-side Markdown.
     @Test("H1: every verdict is the same on a Session")
     func sessionVerdictsMatch() async throws {
@@ -150,9 +151,10 @@ struct HarnessEvalTests {
         }
         #expect(moved["control"] == nil, "control: \(moved["control"] ?? [])")
         #expect(moved["avyra+fixes"] == nil, "avyra+fixes: \(moved["avyra+fixes"] ?? [])")
-        // avyra-today hands no cache across sends; its session keeps one.
-        #expect(report.result("R6", arm: "avyra-today")?.assessment.verdict == .fails)
-        #expect(report.result("R6", arm: "avyra-today on session")?.assessment.verdict == .holds)
+        // avyra-today hands no cache across sends; its session keeps one,
+        // so summaries are extended (R6) and most requests extend the
+        // last one (H2).
+        #expect(Set(moved["avyra-today"] ?? []) == ["R6: fails -> holds", "H2: fails -> holds"])
     }
 
     // MARK: Internal
