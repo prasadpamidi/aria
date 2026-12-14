@@ -9,6 +9,15 @@ and Aria adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- **Overflow recovery (D3).** When a step's request overflows the window
+  or the provider returns an empty response (`unsupportedTranscript`)
+  before any text was shown, the agent sends it once more, smaller:
+  tool calls the provider already ran are kept, earlier turns' results
+  left out, this turn's cut, and no tools offered once the turn has
+  results. Once a turn (`TurnLimits.overflowRetries`, default 1), for
+  every provider, including requests the runaway guard does not watch.
+  New D3 eval hypothesis and `overflow-recovery` scripts.
+
 - **Device conditions shape each turn (D2).** New `DeviceConditions`
   (thermal, Low Power, available memory, network, foreground) read once a
   turn through `AgentConfig.deviceConditions`, and `DeviceAdaptation`

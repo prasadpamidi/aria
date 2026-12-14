@@ -103,7 +103,7 @@ public enum ConversationRunner {
                 turnIndex: index,
                 threadId: threadId,
                 provider: provider,
-                model: Self.model(playing: provider, for: turn),
+                model: Self.model(playing: provider, for: turn, in: script),
                 tools: tools,
                 probe: probe
             )
@@ -243,11 +243,21 @@ public enum ConversationRunner {
     /// The scripted model a turn talks to, shaped by what the turn
     /// plays: a runaway, a model that reads earlier calls, or one that
     /// answers when offered no tools.
-    private static func model(playing provider: MockLLMProvider, for turn: ConversationTurn) -> any LLMProvider {
+    private static func model(
+        playing provider: MockLLMProvider,
+        for turn: ConversationTurn,
+        in script: ConversationScript
+    ) -> any LLMProvider {
         if turn.runsAway > 0 || turn.runsAwayAfterTools {
             return RunawayScriptedProvider(provider, runaways: turn.runsAway, afterTools: turn.runsAwayAfterTools)
         }
-        return turn.seesEarlierCalls ? SeesEarlierCallsModel(provider) : AnswersWithoutToolsModel(provider)
+        let model: any LLMProvider = turn.seesEarlierCalls
+            ? SeesEarlierCallsModel(provider)
+            : AnswersWithoutToolsModel(provider)
+        guard let call = turn.failsOnCall else {
+            return model
+        }
+        return FailingOnceModel(model, call: call, failure: turn.failure.error, afterTools: script.providerRunsTools)
     }
 
     private static func scenes(

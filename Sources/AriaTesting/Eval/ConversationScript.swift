@@ -167,6 +167,7 @@ public struct ConversationTurn: Sendable {
     ///   - seesEarlierCalls: The model does not repeat a call the
     ///     conversation shows done (`SeesEarlierCallsModel`).
     ///   - conditions: The device's conditions for this turn (D2).
+    ///   - failsOnCall: This model call fails once with `failure` (D3).
     public init(
         _ user: String,
         calls: [ScriptedToolCall] = [],
@@ -178,8 +179,12 @@ public struct ConversationTurn: Sendable {
         crashAt: Int? = nil,
         seesEarlierCalls: Bool = false,
         toolChanges: [ScriptedTool] = [],
-        conditions: DeviceConditions? = nil
+        conditions: DeviceConditions? = nil,
+        failsOnCall: Int? = nil,
+        failure: ScriptedModelFailure = .overflow
     ) {
+        self.failsOnCall = failsOnCall
+        self.failure = failure
         self.conditions = conditions
         self.toolChanges = toolChanges
         self.crashAt = crashAt
@@ -214,6 +219,38 @@ public struct ConversationTurn: Sendable {
     /// The phone's conditions when this turn starts (D2): read by a
     /// stack that adapts to them, ignored by one that does not.
     public let conditions: DeviceConditions?
+    /// This model call of the turn (counted from 1) fails once with
+    /// `failure`; sent again, it plays as scripted (D3). With the model
+    /// running its own tools, the call runs them first.
+    public let failsOnCall: Int?
+    public let failure: ScriptedModelFailure
+}
+
+// MARK: - ScriptedModelFailure
+
+/// How a scripted model call fails (D3).
+public enum ScriptedModelFailure: Sendable {
+    /// "Provided 4,100 tokens, but the maximum allowed is 4,096."
+    case overflow
+    /// FoundationModels' "the model produced an empty response".
+    case emptyResponse
+
+    // MARK: Public
+
+    public var error: AgentError {
+        switch self {
+        case .overflow:
+            .providerRejected(ProviderFailure(
+                kind: .contextWindowExceeded,
+                message: "Provided 4,100 tokens, but the maximum allowed is 4,096."
+            ))
+        case .emptyResponse:
+            .providerRejected(ProviderFailure(
+                kind: .unsupportedTranscript,
+                message: "The model produced an empty response."
+            ))
+        }
+    }
 }
 
 // MARK: - ConversationScript

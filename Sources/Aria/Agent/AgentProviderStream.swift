@@ -26,6 +26,11 @@ extension Agent {
         /// when it reports usage, otherwise an estimate from the text
         /// and tool-call arguments (four characters a token).
         let outputTokens: Int
+
+        /// The error the stream ended with, kept with what it produced
+        /// before it, so the step can decide whether to send it again
+        /// (D3). Cancellation is never kept: it is thrown.
+        var failure: (any Error)?
     }
 
     /// Pull events off the provider stream, translate them into agent
@@ -73,9 +78,18 @@ extension Agent {
             executableTools: executableTools,
             options: options
         )
-        for try await event in stream {
-            try Task.checkCancellation()
-            self.process(event: event, accumulator: &accumulator, continuation: continuation, span: span)
+        var failure: (any Error)?
+        do {
+            for try await event in stream {
+                try Task.checkCancellation()
+                self.process(event: event, accumulator: &accumulator, continuation: continuation, span: span)
+            }
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch let error as AgentError where error == .cancelled {
+            throw error
+        } catch {
+            failure = error
         }
         span.attributes[AriaSemConv.GenAI.finishReasons] = [String(describing: accumulator.finishReason)]
         return ProviderStreamResponse(
@@ -83,7 +97,8 @@ extension Agent {
             toolCalls: accumulator.assembler.collected,
             preExecuted: accumulator.preExecuted,
             finishReason: accumulator.finishReason,
-            outputTokens: accumulator.reportedOutputTokens ?? accumulator.estimatedOutputTokens
+            outputTokens: accumulator.reportedOutputTokens ?? accumulator.estimatedOutputTokens,
+            failure: failure
         )
     }
 

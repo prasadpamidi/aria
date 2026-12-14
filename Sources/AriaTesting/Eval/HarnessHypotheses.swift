@@ -410,6 +410,7 @@ public enum HarnessHypotheses {
             guardrailsAddNoModelCalls,
             turnEndsAtLimitWithAnswer,
             deviceConditionsShapeTurn,
+            overflowRecovered,
         ]
     }
 

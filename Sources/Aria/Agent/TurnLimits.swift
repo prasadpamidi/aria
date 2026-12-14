@@ -44,6 +44,7 @@ public struct TurnLimits: Sendable, Equatable {
         outputTokens: Int? = nil,
         wallClock: Duration? = nil,
         repeatedFailures: Int? = 2,
+        overflowRetries: Int = 1,
         wrapUpTokens: Int = 256,
         fallbackAnswer: String = TurnLimits.defaultFallbackAnswer
     ) {
@@ -54,6 +55,7 @@ public struct TurnLimits: Sendable, Equatable {
         self.outputTokens = outputTokens.map { max(1, $0) }
         self.wallClock = wallClock
         self.repeatedFailures = repeatedFailures.map { max(1, $0) }
+        self.overflowRetries = max(0, overflowRetries)
         self.wrapUpTokens = max(1, wrapUpTokens)
         self.fallbackAnswer = fallbackAnswer
     }
@@ -96,6 +98,10 @@ public struct TurnLimits: Sendable, Equatable {
     public let outputTokens: Int?
     public let wallClock: Duration?
     public let repeatedFailures: Int?
+    /// Requests a turn may send again, smaller, after the model could
+    /// not take one (D3: the window was exceeded, or it returned
+    /// nothing). `0` throws as before.
+    public let overflowRetries: Int
     public let wrapUpTokens: Int
     public let fallbackAnswer: String
 }
@@ -258,6 +264,18 @@ public final class TurnBudget: @unchecked Sendable {
         return options
     }
 
+    /// May the turn send a failed request again (D3)? Counts it when
+    /// it may.
+    func takeOverflowRetry() -> Bool {
+        self.locked {
+            guard self.retriesTaken < self.limits.overflowRetries else {
+                return false
+            }
+            self.retriesTaken += 1
+            return true
+        }
+    }
+
     /// One model call of the turn's own ran and produced this text.
     func recordCall(outputTokens: Int) {
         self.locked {
@@ -301,6 +319,7 @@ public final class TurnBudget: @unchecked Sendable {
     private var failingTool: String?
     private var failingStreak = 0
     private var wrapUp: TurnLimitReason?
+    private var retriesTaken = 0
 
     private var hiddenTotal: Int {
         self.hidden.values.reduce(0, +)

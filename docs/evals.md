@@ -47,6 +47,7 @@ exercised even when extraction is broken, and a turn can end in a model error
 | R2b | loop | A model that keeps calling a made-up tool still answers the turn. |
 | D1 | cost | A turn that wants more model calls than its budget (8, hidden ones included) ends at the limit with an answer, not an error. |
 | D2 | cost | A serious-heat or Low Power turn caps replies at 384 tokens, a serious-heat turn leaves fact extraction to a later turn that catches it up, and a critical turn runs no model and is refused so the app can offer the cloud. |
+| D3 | loop | A turn whose model call overflows the window or comes back empty still answers, with at most one resend, whether Aria or the model runs the tools and with or without tools offered. |
 | F1 | memory | Automatic fact extraction runs once per user turn. |
 | F1b | memory | Facts the user states are proposed for memory on that turn. |
 | F1c | memory | Each proposed fact carries the words of the turn that stated it, even after the window trims them. |
@@ -76,7 +77,7 @@ Ids match the harness roadmap (R = reliability, F = facts/memory,
 T = tools, M = mobile, A = assembly, G = governance: what every tool call
 passes through, D = device: budgets and conditions on a phone).
 
-## Baseline (2026-12-14, after D2 device conditions, D1 turn limits and G7 guardrails on top of G6, G5, G4, G3, G2, G1, R1, R1d, F1, R2, R6, S12 and T1)
+## Baseline (2026-12-14, after D3 overflow recovery, D2 device conditions, D1 turn limits and G7 guardrails on top of G6, G5, G4, G3, G2, G1, R1, R1d, F1, R2, R6, S12 and T1)
 
 Arms: `control` is history only, `avyra-today` is `.avyraDefaults`,
 `avyra+fixes` adds the remaining candidates (extraction metadata read from
@@ -120,6 +121,7 @@ minimum score of 0.3.
 | G7c | cost | Guardrails add no model calls, and redacting a 500 KB result takes under 50 ms. | holds | holds | holds |
 | D1 | cost | A turn that wants more model calls than its budget (8, hidden ones included) ends at the limit with an answer, not an error. | fails | fails | holds |
 | D2 | cost | A serious-heat or Low Power turn caps replies at 384 tokens, a serious-heat turn leaves fact extraction to a later turn that catches it up, and a critical turn runs no model and is refused so the app can offer the cloud. | fails | fails | holds |
+| D3 | loop | A turn whose model call overflows the window or comes back empty still answers, with at most one resend, whether Aria or the model runs the tools and with or without tools offered. | holds | holds | holds |
 
 Reading it: R6 is fixed in Aria. `HistorySummarizationMiddleware` keeps
 each thread's summary in a `HistorySummaryCache` together with the messages
@@ -144,7 +146,36 @@ The open problems after it:
 - **M5**: still up to 2 hidden model calls in a turn with the fixes (mean
   1.39), 3 on avyra-today (mean 1.82).
 
-### What changed since the previous baseline (D2 device conditions)
+### What changed since the previous baseline (D3 overflow recovery)
+
+On a 4K window an overflow is a normal event, but only `RunawayGuard`
+handled it, and only on attempts it was watching. Every device error
+left after Stage 2 got past it: a request with no tools offered (the
+guard does not watch it), the guard's last attempt, and FoundationModels'
+"the model produced an empty response" (`unsupportedTranscript`) after
+its own tool calls, which the guard did not count as an overflow. A
+cloud or MLX model without the guard just threw.
+
+The agent now recovers itself, for every provider. When a step's request
+fails with an overflow or `unsupportedTranscript` and nothing has been
+shown to the user yet, once a turn (`TurnLimits.overflowRetries`,
+default 1) it keeps the tool calls the provider already ran with their
+results, leaves out earlier turns' results, cuts this turn's to a share
+of 2,400 characters, and sends again: with no tools when the turn already
+has results to answer from (ending it like a wrap-up), with its tools
+otherwise. Anything else, or a second failure, is thrown as before.
+
+The `overflow-recovery` scripts (one failing call a turn: overflow and
+empty response, after a tool result and on plain turns; also with the
+model running its own tools, and with no tools offered) give D3. Before,
+with retries off: control answered 0 of 10 failing turns, avyra-today
+and avyra+fixes 4 of 10 (the guard caught the watched overflows only).
+Now all arms answer 10 of 10. No other verdict moves. Stress: the control
+arm, which has no runaway guard, now answers 8 of 10 S15b runaway turns
+instead of 0 (errors 4 to 1 and 6 to 1 in the two shapes; S15b still
+fails there).
+
+### Previous change (D2 device conditions)
 
 A turn ran the same way on a cool phone and on one that was hot, in Low
 Power Mode or short of memory: same summaries and extraction, same reply
@@ -191,7 +222,7 @@ stress tier is unchanged.
 `testDeviceConditionsOnDevice` runs a 40-turn chat cool, as if in Low
 Power Mode, and with the Mac's real conditions, interleaved.
 
-### Previous change (D1 turn limits)
+### Earlier change (D1 turn limits)
 
 A turn had one limit, `maxSteps` (10), and hitting it ended the turn with
 no answer: a model that kept calling a made-up tool spent all 10 steps on

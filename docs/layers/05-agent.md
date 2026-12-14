@@ -176,6 +176,11 @@ The heart of the agent. Pseudocode:
      i. Run afterStep middleware
      j. Yield .stepEnd(step)
 
+   If a step's request fails with a context overflow or an empty
+   response before any text was shown, the step sends it once more,
+   smaller (D3): provider-run tool calls kept, earlier results left out,
+   this turn's results cut, and no tools once the turn has results.
+
    At the start of the turn, when `AgentConfig.deviceConditions` is set,
    the agent reads the device's conditions once and `DeviceAdaptation`
    shapes the turn's limits and context budget (D2); critical heat

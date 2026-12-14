@@ -413,3 +413,95 @@ final class AnswersWithoutToolsModel: LLMProvider, @unchecked Sendable {
 
     private let base: MockLLMProvider
 }
+
+// MARK: - FailingOnceModel
+
+/// `base`, whose `call`-th model call fails once with `failure` (D3).
+///
+/// The failing call consumes nothing, so a resend plays it as
+/// scripted. With `afterTools` (the model runs its own tools) it first
+/// reports the scene's tool calls as executed, then fails instead of
+/// replying, as FoundationModels does when its tool results fill the
+/// window; the next call gets only the held reply.
+final class FailingOnceModel: LLMProvider, @unchecked Sendable {
+    // MARK: Lifecycle
+
+    init(_ base: any LLMProvider, call: Int, failure: AgentError, afterTools: Bool) {
+        self.base = base
+        self.failingCall = call
+        self.failure = failure
+        self.afterTools = afterTools
+    }
+
+    // MARK: Internal
+
+    var capabilities: ProviderCapabilities {
+        self.base.capabilities
+    }
+
+    func stream(
+        messages: [Message],
+        tools: [ToolDefinition],
+        options: GenerationOptions
+    ) -> AsyncThrowingStream<ProviderEvent, any Error> {
+        let (number, held) = self.next()
+        if let held {
+            return AsyncThrowingStream { continuation in
+                continuation.yield(.messageStart(messageId: "resent"))
+                for event in held {
+                    continuation.yield(event)
+                }
+                continuation.finish()
+            }
+        }
+        guard number == self.failingCall else {
+            return self.base.stream(messages: messages, tools: tools, options: options)
+        }
+        let failure = self.failure
+        guard self.afterTools else {
+            return AsyncThrowingStream { $0.finish(throwing: failure) }
+        }
+        let scene = self.base.stream(messages: messages, tools: tools, options: options)
+        return AsyncThrowingStream { continuation in
+            let task = Task {
+                var reply: [ProviderEvent] = []
+                do {
+                    for try await event in scene {
+                        switch event {
+                        case .toolCallExecuted, .messageStart:
+                            continuation.yield(event)
+                        default:
+                            reply.append(event)
+                        }
+                    }
+                } catch { }
+                self.hold(reply)
+                continuation.finish(throwing: failure)
+            }
+            continuation.onTermination = { _ in task.cancel() }
+        }
+    }
+
+    // MARK: Private
+
+    private let base: any LLMProvider
+    private let failingCall: Int
+    private let failure: AgentError
+    private let afterTools: Bool
+    private let lock = NSLock()
+    private var calls = 0
+    private var heldReply: [ProviderEvent]?
+
+    private func next() -> (Int, [ProviderEvent]?) {
+        self.lock.withLock {
+            self.calls += 1
+            let held = self.heldReply
+            self.heldReply = nil
+            return (self.calls, held)
+        }
+    }
+
+    private func hold(_ reply: [ProviderEvent]) {
+        self.lock.withLock { self.heldReply = reply }
+    }
+}
