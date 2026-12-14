@@ -159,10 +159,7 @@ struct HarnessEvalTests {
 
     // MARK: Internal
 
-    static let fixes = ReferenceStackConfiguration.avyraDefaults.with {
-        $0.candidates = [.sourceMessageMetadata, .sharedSummaryCache, .toolCallLedger, .toolGate, .toolAudit, .guardrails, .turnLimits, .deviceConditions, .tokenCalibration, .cloudFallback, .routing]
-        $0.ragMinimumScore = 0.3
-    }
+    static let fixes = ReferenceStackConfiguration.avyraWithFixes
 
     static let arms: [HarnessArm] = [
         ReferenceStack.arm("control", .bare),

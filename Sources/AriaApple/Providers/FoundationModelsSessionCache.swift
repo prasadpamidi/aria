@@ -53,12 +53,27 @@
         public struct Statistics: Sendable, Equatable {
             public let continued: Int
             public let built: Int
+            /// Why requests built a session, counted by reason: "nothing
+            /// kept", "tools", "model", or the first entry that differs
+            /// from the closest kept session, such as "entry 0
+            /// (instructions)".
+            public var misses: [String: Int] = [:]
+            /// The first few misses, each with both sides of the first
+            /// differing entry cut to 120 characters, to see what moved.
+            public var missSamples: [String] = []
         }
 
         public let capacity: Int
 
         public var statistics: Statistics {
-            self.lock.withLock { Statistics(continued: self.continued, built: self.built) }
+            self.lock.withLock {
+                Statistics(
+                    continued: self.continued,
+                    built: self.built,
+                    misses: self.misses,
+                    missSamples: self.missSamples
+                )
+            }
         }
 
         /// Drop every kept session.
@@ -94,6 +109,7 @@
             self.lock.withLock {
                 guard let index = self.kept.firstIndex(where: { $0.key == key }) else {
                     self.built += 1
+                    self.noteMiss(key)
                     return nil
                 }
                 self.continued += 1
@@ -134,6 +150,43 @@
         private var kept: [(key: Key, value: Kept)] = []
         private var continued = 0
         private var built = 0
+        private var misses: [String: Int] = [:]
+        private var missSamples: [String] = []
+
+        private static func sharedPrefix(_ lhs: [String], _ rhs: [String]) -> Int {
+            var count = 0
+            while count < min(lhs.count, rhs.count), lhs[count] == rhs[count] {
+                count += 1
+            }
+            return count
+        }
+
+        /// Both strings from 40 characters before the first one that
+        /// differs, 120 characters each.
+        private static func difference(_ lhs: String, _ rhs: String) -> (String, String) {
+            let lhsCharacters = Array(lhs)
+            let rhsCharacters = Array(rhs)
+            var index = 0
+            while index < min(lhsCharacters.count, rhsCharacters.count), lhsCharacters[index] == rhsCharacters[index] {
+                index += 1
+            }
+            let start = max(0, index - 40)
+            let cut = { (characters: [Character]) in
+                String(characters[min(start, characters.count)..<min(start + 120, characters.count)])
+            }
+            return ("@\(index) " + cut(lhsCharacters), "@\(index) " + cut(rhsCharacters))
+        }
+
+        private static func kind(_ entry: String) -> String {
+            switch entry.prefix(2) {
+            case "I|": "instructions"
+            case "P|": "prompt"
+            case "R|": "response"
+            case "C|": "tool calls"
+            case "O|": "tool output"
+            default: "other"
+            }
+        }
 
         private static func key(of entry: Transcript.Entry) -> String {
             switch entry {
@@ -164,6 +217,42 @@
                 default: UUID().uuidString
                 }
             }.joined()
+        }
+
+        /// Count why `key` matched nothing: compared with the kept
+        /// session that shares the longest run of entries with it.
+        /// Called with the lock held.
+        private func noteMiss(_ key: Key) {
+            let keys = self.kept.map { entry in entry.key }
+            guard let closest = keys.max(by: {
+                Self.sharedPrefix($0.entries, key.entries) < Self.sharedPrefix($1.entries, key.entries)
+            }) else {
+                self.misses["nothing kept", default: 0] += 1
+                return
+            }
+            let shared = Self.sharedPrefix(closest.entries, key.entries)
+            let reason: String
+            var sample: String?
+            if closest.modelIdentifier != key.modelIdentifier || closest.requirements != key.requirements {
+                reason = "model"
+            } else if shared < min(closest.entries.count, key.entries.count) {
+                let ours = key.entries[shared]
+                reason = "entry \(shared) (\(Self.kind(ours)))"
+                let (kept, request) = Self.difference(closest.entries[shared], ours)
+                sample = "\(reason): kept «\(kept)» request «\(request)»"
+            } else if closest.entries.count != key.entries.count {
+                reason = closest.entries.count < key.entries.count
+                    ? "request has more entries"
+                    : "request has fewer entries"
+                sample = "\(reason): kept \(closest.entries.count), request \(key.entries.count)"
+            } else {
+                reason = "tools"
+                sample = "tools: kept \(closest.tools.map { $0.prefix(40) }) request \(key.tools.map { $0.prefix(40) })"
+            }
+            self.misses[reason, default: 0] += 1
+            if let sample, self.missSamples.count < 6 {
+                self.missSamples.append(sample)
+            }
         }
     }
 

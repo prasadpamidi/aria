@@ -57,15 +57,26 @@
             let turns = environment["ARIA_STRESS_DEVICE_TURNS"].flatMap(Int.init) ?? 30
             var runs: [DeviceRun] = []
             var counts: [String] = []
-            for keeps in [false, true, true, false] {
+            // Control first (the eval's H2 holds 19 of 19 there), per
+            // turn and kept interleaved; then kept on both Avyra stacks.
+            let arms: [(String, ReferenceStackConfiguration, Bool)] = [
+                ("control", .bare, false), ("control", .bare, true),
+                ("control", .bare, true), ("control", .bare, false),
+                ("avyra defaults", .avyraDefaults, true), ("avyra+fixes", .avyraWithFixes, true),
+            ]
+            for (name, configuration, keeps) in arms {
                 let cache = keeps ? FoundationModelsSessionCache() : nil
+                let label = "\(name), " + (keeps ? "kept sessions" : "session per turn")
                 runs.append(await Self.run(
                     StressFixtures.longChat(turns: turns),
-                    label: keeps ? "avyra defaults, kept sessions" : "avyra defaults, session per turn",
+                    label: label,
+                    configuration: configuration,
                     sessionCache: cache
                 ))
                 if let stats = cache?.statistics {
-                    counts.append("- kept run \(counts.count + 1): continued \(stats.continued), built \(stats.built)")
+                    let misses = stats.misses.sorted { $0.value > $1.value }.map { "\($0.key) \($0.value)" }
+                    counts.append("- \(label): continued \(stats.continued), built \(stats.built); misses: \(misses.joined(separator: ", "))")
+                    counts += stats.missSamples.map { "  - \($0)" }
                 }
             }
             try Self.publish(runs, notes: ["", "Kept sessions (H2):", ""] + counts)

@@ -890,6 +890,19 @@ before it becomes a fix.
   transcript does (argument JSON, result text after bounding). Where they
   differ, the next request rebuilds; the device probe's continued/built
   counts show how often.
+- **H2f** (probing): on the Mac at 78eab7a the Avyra-shaped stack
+  continued 1 session in 30 per kept arm, so its timing was noise. The
+  cache now counts why each request built a session (first differing
+  entry against the closest kept one), and the device probe runs kept
+  arms on control, avyra defaults and avyra+fixes to show which part of
+  the request moves.
+- **S17** (not probed): about half of 30-turn device arms, with or
+  without kept sessions and at 3134b5b too, get stuck after the weather
+  turn: later topic questions get a weather answer or "Not available.",
+  sometimes with weather the tool never returned. The 200-turn chat
+  shows 1 to 56 such answers per run. No metric flags it: recall scores
+  only the memory turns. Needs an on-topic check in the stress report
+  before a fix.
 - **H2c** (not probed): Foundation Models folds every system message
   into one instructions entry, so a recalled-memory block that changes
   from turn to turn, an extended summary, or the untrusted-output line

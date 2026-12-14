@@ -149,6 +149,25 @@ public struct ReferenceStackConfiguration: Sendable {
         providerToolPath: .pipeline
     )
 
+    /// `avyraDefaults` with every candidate fix the eval measures on:
+    /// the `avyra+fixes` arm.
+    public static let avyraWithFixes = Self.avyraDefaults.with {
+        $0.candidates = [
+            .sourceMessageMetadata,
+            .sharedSummaryCache,
+            .toolCallLedger,
+            .toolGate,
+            .toolAudit,
+            .guardrails,
+            .turnLimits,
+            .deviceConditions,
+            .tokenCalibration,
+            .cloudFallback,
+            .routing
+        ]
+        $0.ragMinimumScore = 0.3
+    }
+
     /// History persistence and nothing else: the control arm. If a
     /// hypothesis fails here, suspect the eval before the harness.
     public static let bare = ReferenceStackConfiguration()
