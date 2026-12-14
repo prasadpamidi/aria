@@ -191,22 +191,22 @@ public struct MCPClient: Sendable {
     private static func mapContent(_ content: MCP.Tool.Content) -> MCPContent {
         switch content {
         case let .text(text, _, _):
-            return .text(text)
+            .text(text)
         case let .image(data, mimeType, _, _):
-            return .image(data: data, mimeType: mimeType)
+            .image(data: data, mimeType: mimeType)
         case let .audio(data, mimeType, _, _):
-            return .audio(data: data, mimeType: mimeType)
+            .audio(data: data, mimeType: mimeType)
         case let .resource(resource, _, _):
-            return .resource(MCPResourceContent(
+            .resource(MCPResourceContent(
                 uri: resource.uri,
                 mimeType: resource.mimeType,
                 text: resource.text,
                 blob: resource.blob
             ))
         case let .resourceLink(uri, name, _, _, mimeType, _):
-            return .resourceLink(uri: uri, name: name, mimeType: mimeType)
+            .resourceLink(uri: uri, name: name, mimeType: mimeType)
         @unknown default:
-            return .unknown(rawType: "unsupported")
+            .unknown(rawType: "unsupported")
         }
     }
 
@@ -214,7 +214,9 @@ public struct MCPClient: Sendable {
         MCPToolDescriptor(
             name: tool.name,
             description: tool.description,
-            inputSchemaJSON: self.schemaJSON(tool.inputSchema)
+            inputSchemaJSON: self.schemaJSON(tool.inputSchema),
+            readOnlyHint: tool.annotations.readOnlyHint,
+            destructiveHint: tool.annotations.destructiveHint
         )
     }
 

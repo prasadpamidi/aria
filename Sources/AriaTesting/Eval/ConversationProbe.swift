@@ -27,6 +27,11 @@ public struct ProbeSnapshot: Sendable {
     /// Tool calls that went through a `ToolInvocationPipeline`, by
     /// tool name, whoever ran them (G1).
     public var pipelineCalls: [String] = []
+    /// Every call that went through the pipeline, with the gate's
+    /// decision when there was a gate (G3).
+    public var toolInvocations: [ToolInvocation] = []
+    /// Tools the gate asked the user about, in order.
+    public var approvalAsks: [String] = []
 }
 
 // MARK: - ConversationProbe
@@ -58,8 +63,16 @@ public final class ConversationProbe: @unchecked Sendable {
 
     /// Pass as `AgentConfig(onToolInvocation:)` or
     /// `ToolInvocationPipeline(onInvocation:)`.
+    /// The gate asked the user about `toolName`.
+    public func recordApprovalAsk(_ toolName: String) {
+        self.locked { self.approvalAsks.append(toolName) }
+    }
+
     public func recordToolInvocation(_ invocation: ToolInvocation) {
-        self.locked { self.pipelineCalls.append(invocation.call.name) }
+        self.locked {
+            self.pipelineCalls.append(invocation.call.name)
+            self.toolInvocations.append(invocation)
+        }
     }
 
     /// Count one auxiliary model call of `kind`.
@@ -95,6 +108,10 @@ public final class ConversationProbe: @unchecked Sendable {
             )
             snapshot.pipelineCalls = self.pipelineCalls
             self.pipelineCalls = []
+            snapshot.toolInvocations = self.toolInvocations
+            self.toolInvocations = []
+            snapshot.approvalAsks = self.approvalAsks
+            self.approvalAsks = []
             self.recalled = []
             self.allocations = []
             self.proposals = []
@@ -117,6 +134,8 @@ public final class ConversationProbe: @unchecked Sendable {
     private var proposals: [ProposalRecord] = []
     private var auxiliaryCalls: [String: Int] = [:]
     private var pipelineCalls: [String] = []
+    private var toolInvocations: [ToolInvocation] = []
+    private var approvalAsks: [String] = []
 
     private func locked<T>(_ body: () -> T) -> T {
         self.lock.lock()

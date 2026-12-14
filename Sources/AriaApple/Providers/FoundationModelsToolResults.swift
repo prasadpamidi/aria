@@ -36,7 +36,8 @@
         pipeline: ToolInvocationPipeline,
         description: String? = nil,
         progress: RunawayGuard.Progress? = nil,
-        allowance: ToolResultAllowance? = nil
+        allowance: ToolResultAllowance? = nil,
+        effect: ToolEffect? = nil
     ) -> any FoundationModels.Tool {
         let shorter = description.flatMap { $0.count < tool.description.count ? $0 : nil }
         func wrap(_ base: some FoundationModels.Tool) -> any FoundationModels.Tool {
@@ -45,7 +46,8 @@
                 pipeline: pipeline,
                 descriptionOverride: shorter,
                 progress: progress,
-                allowance: allowance
+                allowance: allowance,
+                effect: effect
             )
         }
         return wrap(tool)
@@ -67,6 +69,9 @@
         var descriptionOverride: String?
         var progress: RunawayGuard.Progress?
         var allowance: ToolResultAllowance?
+        /// What the tool changes, as the caller's definition declares it,
+        /// for the run's gate (G3).
+        var effect: ToolEffect?
 
         var name: String { self.base.name }
         var description: String { self.descriptionOverride ?? self.base.description }
@@ -105,7 +110,8 @@
             let invocation = await self.pipeline.invoke(
                 call,
                 allowance: self.allowance,
-                progress: self.progress
+                progress: self.progress,
+                effect: self.effect
             ) {
                 try await .text(Self.text(of: base.call(arguments: arguments)))
             }

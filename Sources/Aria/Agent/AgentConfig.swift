@@ -23,7 +23,8 @@ public struct AgentConfig: Sendable {
         contextBudget: ContextBudget? = nil,
         toolResultPolicy: ToolResultPolicy? = nil,
         onToolInvocation: (@Sendable (ToolInvocation) -> Void)? = nil,
-        toolCallLedger: (any ToolCallLedger)? = nil
+        toolCallLedger: (any ToolCallLedger)? = nil,
+        toolGate: ToolGate? = nil
     ) {
         self.provider = provider
         self.tools = tools
@@ -39,6 +40,7 @@ public struct AgentConfig: Sendable {
         self.toolResultPolicy = toolResultPolicy
         self.onToolInvocation = onToolInvocation
         self.toolCallLedger = toolCallLedger
+        self.toolGate = toolGate
     }
 
     // MARK: Public
@@ -84,6 +86,11 @@ public struct AgentConfig: Sendable {
     /// into the conversation, and a repeat of its calls is answered from
     /// the ledger instead of running twice. `nil` keeps no journal.
     public let toolCallLedger: (any ToolCallLedger)?
+
+    /// Decides whether each tool call may run before it does (G3),
+    /// including calls a provider runs in its own session. `nil` runs
+    /// every call.
+    public let toolGate: ToolGate?
 
     /// Decides what fits in each provider call.
     ///

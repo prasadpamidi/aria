@@ -5,12 +5,30 @@ import Foundation
 /// One tool call as the pipeline ran it: what the tool returned, and
 /// the text the model reads for it.
 public struct ToolInvocation: Sendable {
+    // MARK: Lifecycle
+
+    public init(call: ToolCall, result: ToolExecutionResult, text: String, decision: ToolGate.Decision? = nil) {
+        self.call = call
+        self.result = result
+        self.text = text
+        self.decision = decision
+    }
+
+    // MARK: Public
+
     public let call: ToolCall
     /// What the tool returned, or the error it ended in (`isError`).
     public let result: ToolExecutionResult
     /// What the model reads: the result rendered, with failure guidance
     /// when it failed, and bounded to the result share.
     public let text: String
+    /// What the run's `ToolGate` decided, when it has one (G3).
+    public let decision: ToolGate.Decision?
+
+    /// Whether the tool itself ran.
+    public var ran: Bool {
+        self.decision?.allowed ?? true
+    }
 }
 
 // MARK: - ToolInvocationPipeline
@@ -44,8 +62,9 @@ public struct ToolInvocation: Sendable {
 /// the text the model reads. A call whose pending or started record
 /// cannot be written is not run.
 ///
-/// It is the place later per-call work hangs on, such as a gate that
-/// decides whether a call may run.
+/// With a `ToolGate` in the scope (G3), the call is decided after it is
+/// counted and before it starts: a denied call does not run, and the
+/// model reads why as a failed result.
 public struct ToolInvocationPipeline: Sendable {
     // MARK: Lifecycle
 
@@ -56,7 +75,8 @@ public struct ToolInvocationPipeline: Sendable {
     ///   - readerAvailable: Whether the model can call
     ///     `ReadToolResultTool`, so a digest's footer offers it.
     ///   - onInvocation: Told about every call once it has ended.
-    ///   - scope: The ledger and run calls are journaled to (G2). By
+    ///   - scope: The ledger calls are journaled to (G2) and the gate
+    ///     that decides them (G3). By
     ///     default the scope `Agent` binds for the run this pipeline is
     ///     made in, if any.
     public init(
@@ -101,11 +121,13 @@ public struct ToolInvocationPipeline: Sendable {
     ///   - allowance: The attempt's shared result allowance, when its
     ///     results should fit the share together.
     ///   - progress: The runaway guard's record of the attempt.
+    ///   - effect: What the tool changes, for the gate (G3).
     ///   - body: Runs the tool.
     public func invoke(
         _ call: ToolCall,
         allowance: ToolResultAllowance? = nil,
         progress: RunawayGuard.Progress? = nil,
+        effect: ToolEffect? = nil,
         _ body: @escaping @Sendable () async throws -> Output
     ) async -> ToolInvocation {
         if let scope, let earlier = await Self.interrupted(matching: call, in: scope) {
@@ -118,7 +140,9 @@ public struct ToolInvocationPipeline: Sendable {
                 text: earlier.interruptedResult.text
             ))
         }
-        let journal = scope.map { Journal(scope: $0, call: call) }
+        let journal = self.scope.flatMap { scope in
+            scope.ledger.map { Journal(ledger: $0, scope: scope, call: call) }
+        }
         guard await journal?.write(.pending) ?? true else {
             return self.notRecorded(call)
         }
@@ -135,6 +159,19 @@ public struct ToolInvocationPipeline: Sendable {
             return self.report(refused)
         }
         defer { progress?.markFinished() }
+        // Decided after the guard counts the call, so a wait for the
+        // user reads to the guard as a tool running, not a stall.
+        let decision = await self.scope?.gate?.decide(call, effect: effect, threadId: self.scope?.threadId ?? "")
+        if let decision, !decision.allowed {
+            let text = ToolGate.deniedText(toolName: call.name, reason: decision.reason)
+            _ = await journal?.write(.finished, text: text, isError: true)
+            return self.report(ToolInvocation(
+                call: call,
+                result: ToolExecutionResult(output: .string(text), isError: true),
+                text: text,
+                decision: decision
+            ))
+        }
         guard await journal?.write(.started) ?? true else {
             return self.notRecorded(call)
         }
@@ -146,7 +183,7 @@ public struct ToolInvocationPipeline: Sendable {
         if !execution.cancelled {
             _ = await journal?.write(.finished, text: text, isError: execution.result.isError)
         }
-        return self.report(ToolInvocation(call: call, result: execution.result, text: text))
+        return self.report(ToolInvocation(call: call, result: execution.result, text: text, decision: decision))
     }
 
     // MARK: Internal
@@ -155,7 +192,10 @@ public struct ToolInvocationPipeline: Sendable {
     /// call, if one finished or was left running. A pending one never
     /// started, so the call may run.
     static func interrupted(matching call: ToolCall, in scope: ToolCallScope) async -> ToolCallRecord? {
-        let open = await (try? scope.ledger.open(threadId: scope.threadId)) ?? []
+        guard let ledger = scope.ledger else {
+            return nil
+        }
+        let open = await (try? ledger.open(threadId: scope.threadId)) ?? []
         return open.last { record in
             record.runId != scope.runId && record.state != .pending && record.matches(call)
         }
@@ -267,13 +307,14 @@ public struct ToolInvocationPipeline: Sendable {
 
 /// Writes one call's record as it moves through the pipeline.
 private struct Journal {
+    let ledger: any ToolCallLedger
     let scope: ToolCallScope
     let call: ToolCall
 
     /// Whether the write landed.
     func write(_ state: ToolCallState, text: String? = nil, isError: Bool = false) async -> Bool {
         do {
-            try await self.scope.ledger.write(ToolCallRecord(
+            try await self.ledger.write(ToolCallRecord(
                 callId: self.call.id,
                 threadId: self.scope.threadId,
                 runId: self.scope.runId,

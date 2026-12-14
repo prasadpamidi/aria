@@ -223,8 +223,10 @@ public struct ConversationScript: Sendable {
         seedMemories: [String] = [],
         providerRunsTools: Bool = false,
         toolTimeout: Duration? = nil,
+        approvals: [String: ToolApproval] = [:],
         turns: [ConversationTurn]
     ) {
+        self.approvals = approvals
         self.name = name
         self.note = note
         self.tools = tools
@@ -251,6 +253,9 @@ public struct ConversationScript: Sendable {
     /// The per-call tool timeout the system under test should use, when
     /// the script needs one shorter than the default (a slow tool).
     public let toolTimeout: Duration?
+    /// How the scripted user answers a `ToolGate` ask, by tool name
+    /// (G3). A tool not listed is allowed once.
+    public let approvals: [String: ToolApproval]
     public let turns: [ConversationTurn]
 
     /// The same script with the model running its own tools.
@@ -262,6 +267,7 @@ public struct ConversationScript: Sendable {
             seedMemories: self.seedMemories,
             providerRunsTools: true,
             toolTimeout: self.toolTimeout,
+            approvals: self.approvals,
             turns: self.turns
         )
     }

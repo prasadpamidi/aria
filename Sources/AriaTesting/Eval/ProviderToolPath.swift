@@ -95,7 +95,7 @@ final class ProviderRunsToolsModel: LLMProvider, @unchecked Sendable {
             // Made per call, inside the run, so it journals to the run's
             // ledger as `FoundationModelsProvider`'s does (G2).
             let pipeline = ToolInvocationPipeline(timeout: self.toolTimeout, onInvocation: self.onInvocation)
-            return await pipeline.invoke(call) {
+            return await pipeline.invoke(call, effect: tool.definition.effect) {
                 try await .json(tool.invoke(call.arguments, ToolContext(runId: UUID())))
             }.result
         }

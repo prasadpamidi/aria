@@ -36,13 +36,15 @@ public struct ToolDefinition: Sendable, Equatable, Codable {
         description: String,
         inputSchema: JSONSchema,
         outputSchema: JSONSchema? = nil,
-        promptGuidance: String? = nil
+        promptGuidance: String? = nil,
+        effect: ToolEffect? = nil
     ) {
         self.name = name
         self.description = description
         self.inputSchema = inputSchema
         self.outputSchema = outputSchema
         self.promptGuidance = promptGuidance
+        self.effect = effect
     }
 
     // MARK: Public
@@ -69,4 +71,35 @@ public struct ToolDefinition: Sendable, Equatable, Codable {
     /// and long policy blocks are prone to being reproduced as output
     /// rather than obeyed.
     public let promptGuidance: String?
+
+    /// What calling the tool does outside the chat, as its author or
+    /// server declares it (MCP's `readOnlyHint` / `destructiveHint`).
+    /// `nil` is unknown, which a `ToolGate` treats like `destructive`,
+    /// as MCP's own defaults do.
+    public let effect: ToolEffect?
+}
+
+// MARK: - ToolEffect
+
+/// What a tool call changes outside the chat (G3).
+public enum ToolEffect: String, Sendable, Codable {
+    /// Reads only: a search, a lookup, the weather.
+    case readOnly
+    /// Changes something that can be changed back: a draft, an event.
+    case sideEffecting
+    /// Sends, deletes or overwrites: what can't be taken back.
+    case destructive
+
+    // MARK: Public
+
+    /// The effect MCP's tool hints describe, read as MCP defines them: a
+    /// tool is not read-only unless it says so, and one that is not
+    /// read-only is destructive unless it says it isn't. Hints come from
+    /// the server, so they set a default, not a guarantee.
+    public static func fromHints(readOnly: Bool?, destructive: Bool?) -> ToolEffect {
+        if readOnly == true {
+            return .readOnly
+        }
+        return destructive == false ? .sideEffecting : .destructive
+    }
 }

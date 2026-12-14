@@ -9,6 +9,18 @@ and Aria adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- **A tool gate decides every call before it runs (G3).** New
+  `ToolGate` (`AgentConfig.toolGate`) in `ToolInvocationPipeline`, so it
+  also sees calls the FoundationModels session runs. Modes `.always`,
+  `.auto`, `.only(names)`, `.never` by `ToolDefinition.effect`
+  (`readOnly`, `sideEffecting`, `destructive`; unknown counts as
+  destructive); an ask goes to the app's `ToolApprover` (allow once, allow
+  for the thread via `ToolGrantStore`, deny); a denied call does not run
+  and the model reads why. Rules only, no model call.
+  `ToolInvocation.decision` records who decided. `MCPToolDescriptor` keeps
+  `readOnlyHint` / `destructiveHint` (`ToolEffect.fromHints`). New G3,
+  G3b, G3c, G3d eval hypotheses.
+
 - **Harness eval in `AriaTesting`.** Scripted multi-turn conversations run
   against configurable middleware stacks and test one hypothesis per harness
   layer (history, context, memory, recall, tools, cost, loop, device), with a

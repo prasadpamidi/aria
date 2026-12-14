@@ -68,6 +68,11 @@ public struct ReferenceStackConfiguration: Sendable {
         /// and history writes back the calls a killed run left open
         /// (G2). Avyra keeps none today.
         case toolCallLedger
+        /// A `ToolGate` in `.auto` mode with one grant store for the
+        /// whole conversation, asking the scripted user (the script's
+        /// `approvals`) about every call that is not read-only (G3).
+        /// Avyra's chat has no gate today.
+        case toolGate
     }
 
     public struct Summarization: Sendable {
@@ -180,6 +185,9 @@ public enum ReferenceStack {
             ? CrashableToolCallLedger(InMemoryToolCallLedger())
             : nil
         let summaryCache = HistorySummaryCache()
+        // Held for the whole conversation, as an app holds it, so a
+        // grant outlives the agent built for each send (G3c).
+        let grants = InMemoryToolGrantStore()
         let namespace = ["user"]
         let memory = DefaultMemoryStore(
             embedder: embedder,
@@ -208,8 +216,25 @@ public enum ReferenceStack {
                     : HistorySummaryCache(),
                 toolTimeout: environment.script.toolTimeout ?? Self.defaultToolTimeout,
                 toolCallLedger: ledger,
+                toolGate: configuration.candidates.contains(.toolGate)
+                    ? Self.scriptedGate(for: environment.script, grants: grants, probe: environment.probe)
+                    : nil,
                 probe: environment.probe
             )
+        }
+    }
+
+    /// A gate that asks the scripted user, who answers from the script's
+    /// `approvals` and otherwise allows once.
+    public static func scriptedGate(
+        for script: ConversationScript,
+        grants: any ToolGrantStore,
+        probe: ConversationProbe
+    ) -> ToolGate {
+        let approvals = script.approvals
+        return ToolGate(mode: .auto, grants: grants) { request in
+            probe.recordApprovalAsk(request.call.name)
+            return approvals[request.call.name] ?? .allowOnce
         }
     }
 
@@ -229,6 +254,7 @@ public enum ReferenceStack {
         summaryCache: HistorySummaryCache = HistorySummaryCache(),
         toolTimeout: Duration = Self.defaultToolTimeout,
         toolCallLedger: (any ToolCallLedger)? = nil,
+        toolGate: ToolGate? = nil,
         probe: ConversationProbe
     ) -> Agent {
         let namespace = ["user"]
@@ -261,7 +287,8 @@ public enum ReferenceStack {
             contextBudget: configuration.contextBudget,
             toolResultPolicy: configuration.toolResultPolicy,
             onToolInvocation: { probe.recordToolInvocation($0) },
-            toolCallLedger: toolCallLedger
+            toolCallLedger: toolCallLedger,
+            toolGate: toolGate
         ))
     }
 

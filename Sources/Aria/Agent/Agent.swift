@@ -52,13 +52,14 @@ public struct Agent: Sendable {
                     if let threadId = self.config.threadId {
                         span.attributes[AriaSemConv.Aria.threadId] = threadId
                     }
-                    let scope = self.config.toolCallLedger.map { ledger in
-                        ToolCallScope(
-                            ledger: ledger,
+                    let scope = self.config.toolCallLedger == nil && self.config.toolGate == nil
+                        ? nil
+                        : ToolCallScope(
                             threadId: self.config.threadId ?? UUID().uuidString,
-                            runId: UUID().uuidString
+                            runId: UUID().uuidString,
+                            ledger: self.config.toolCallLedger,
+                            gate: self.config.toolGate
                         )
-                    }
                     await ToolCallScope.$current.withValue(scope) {
                         await self.runLoopHandlingErrors(
                             input: input,
@@ -183,8 +184,8 @@ public struct Agent: Sendable {
             }
             // The step, its calls and their results are saved: its
             // calls are no longer open (G2).
-            if let scope = ToolCallScope.current {
-                try await scope.ledger.close(threadId: scope.threadId, runId: scope.runId)
+            if let scope = ToolCallScope.current, let ledger = scope.ledger {
+                try await ledger.close(threadId: scope.threadId, runId: scope.runId)
             }
             return (localState, outcome)
         }
@@ -204,8 +205,8 @@ public struct Agent: Sendable {
         }
         // The run answered with earlier runs' interrupted calls in
         // view, so they stop guarding repeats.
-        if let scope = ToolCallScope.current {
-            try await scope.ledger.close(threadId: scope.threadId, runId: nil)
+        if let scope = ToolCallScope.current, let ledger = scope.ledger {
+            try await ledger.close(threadId: scope.threadId, runId: nil)
         }
         state.lastFinishReason = finishReason
         continuation.yield(finalEvent)
