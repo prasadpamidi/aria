@@ -22,9 +22,11 @@
             XCTAssertEqual(open.first?.resultText, "sent")
 
             try await ledger.close(threadId: "t", runId: "r1")
-            XCTAssertEqual(try await ledger.open(threadId: "t").map(\.callId), ["c3"])
+            let afterRunClosed = try await ledger.open(threadId: "t")
+            XCTAssertEqual(afterRunClosed.map(\.callId), ["c3"])
             try await ledger.close(threadId: "t", runId: nil)
-            XCTAssertTrue(try await ledger.open(threadId: "t").isEmpty)
+            let afterAllClosed = try await ledger.open(threadId: "t")
+            XCTAssertTrue(afterAllClosed.isEmpty)
         }
 
         func testKilledMidCallIsRestoredAfterReopen() async throws {
@@ -51,7 +53,8 @@
             // Relaunch: a new storage on the same file, a model that
             // asks for the email again.
             let storage = try GRDBStorage(url: url)
-            XCTAssertEqual(try await storage.toolCallLedger.open(threadId: "t").map(\.state), [.started])
+            let leftOpen = try await storage.toolCallLedger.open(threadId: "t")
+            XCTAssertEqual(leftOpen.map(\.state), [.started])
             let agent = Self.agent(storage: storage, sent: sent, hangs: false, callId: "c2")
             for try await _ in agent.stream(.message(.user("Email Ana"))) {}
 
@@ -59,7 +62,8 @@
             let unknown = ToolCallRecord.unknownOutcomeText(toolName: "send_email")
             let saved = try await storage.chatHistory.messages(threadId: "t")
             XCTAssertEqual(saved.filter { $0.role == .tool && $0.textContent == unknown }.count, 2)
-            XCTAssertTrue(try await storage.toolCallLedger.open(threadId: "t").isEmpty)
+            let stillOpen = try await storage.toolCallLedger.open(threadId: "t")
+            XCTAssertTrue(stillOpen.isEmpty)
         }
 
         // MARK: Private
