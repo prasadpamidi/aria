@@ -126,10 +126,10 @@
         /// Where sessions are kept between requests so a request that
         /// only adds to the last one continues it (H2). `nil`, the
         /// default, builds a session for every request. Off by default:
-        /// on the Mac a 30-turn chat with tools gained no speed from
-        /// continuing 28 of 30 turns and answered memory questions worse
-        /// (recall 1 and 3 of 6 vs 6 of 6), and Avyra's stack never
-        /// continues because its instructions change every turn (H2c).
+        /// on the Mac a 30-turn chat with a tool gained no measurable
+        /// speed from continuing 27–28 of 30 turns, and Avyra's stack
+        /// never continues because its instructions change every turn
+        /// (H2c).
         /// Pass one cache to every provider built for the same
         /// conversation, or keep the provider.
         public var sessionCache: FoundationModelsSessionCache?

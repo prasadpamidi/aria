@@ -219,6 +219,14 @@ counting why each request built a session:
   the next continuation's tool events went to a finished stream. Fixed:
   `session(continuingFrom:)` returns the binding the session's tools send
   through, and that is what is kept.
+- Rerun with the fix (bfe24f0): every arm saves the weather call and
+  result; control kept continued 28 and 27 of 30; first token p50 kept
+  2,328 / 2,240 ms vs per turn 2,282 / 2,755 ms, within the spread.
+  Getting stuck on the weather now hit one kept and one per-turn arm
+  each (recall 0 of 6 on both stuck arms, 6 of 6 on the others), so the
+  worse recall above was S17, not the kept session. A tool turn still
+  costs one rebuild: Foundation Models keeps the call where aria's
+  history has the final reply.
 
 ### Previous change (H1 sessions)
 
@@ -915,10 +923,10 @@ before it becomes a fix.
   transcript does (argument JSON, result text after bounding). Where they
   differ, the next request rebuilds; the device probe's continued/built
   counts show how often.
-- **H2f** (open): why a continued session with tools is no faster and
-  answers worse than a rebuilt one, where the tool-free probe was 30%
-  faster. Rerun the control arms with the binding fix and with tools
-  off before turning the cache on anywhere.
+- **H2f** (open): why a continued session with a tool is no faster
+  than a rebuilt one, where the tool-free probe was 30% faster. Measure
+  the same chat with tools off, then with H2c, before turning the cache
+  on anywhere.
 - **S17** (not probed): about half of 30-turn device arms, with or
   without kept sessions and at 3134b5b too, get stuck after the weather
   turn: later topic questions get a weather answer or "Not available.",

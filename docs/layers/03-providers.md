@@ -306,8 +306,8 @@ after turn 1 and 38% sooner by turn 10, and stayed flat where a rebuilt
 one grew with the conversation.
 
 It is **off by default** (`sessionCache` is `nil`). In a 30-turn device
-chat with a tool, continuing 28 of 30 turns was no faster and answered
-memory questions worse, and Avyra's stack never continues because its
+chat with a tool, continuing 27–28 of 30 turns was no faster, and
+Avyra's stack never continues because its
 instructions change every turn. Turn it on only where a device run shows
 it helps; `statistics.misses` says why requests built a session.
 

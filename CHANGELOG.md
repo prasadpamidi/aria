@@ -37,8 +37,8 @@ and Aria adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   tools send through a binding the continuing request takes over (its
   stream, tool pipeline, result allowance and progress). On the Mac this cut
   first-token time after turn 1 by about 30%, and 38% by turn 10, in a
-  tool-free chat; a 30-turn chat with tools gained nothing and answered
-  memory questions worse, and Avyra's stack never continues (its
+  tool-free chat; a 30-turn chat with a tool gained nothing measurable,
+  and Avyra's stack never continues (its
   instructions change every turn), so it is off by default. The cache
   counts why requests miss (`Statistics.misses`, `missSamples`). New
   eval hypothesis H2 (follow-up requests extend the previous one) and
