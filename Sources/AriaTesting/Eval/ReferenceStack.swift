@@ -73,6 +73,10 @@ public struct ReferenceStackConfiguration: Sendable {
         /// `approvals`) about every call that is not read-only (G3).
         /// Avyra's chat has no gate today.
         case toolGate
+        /// A `ToolAuditLog` held for the whole conversation, so every
+        /// call is kept with its decision and outcome (G5). Avyra keeps
+        /// none today.
+        case toolAudit
     }
 
     public struct Summarization: Sendable {
@@ -188,6 +192,7 @@ public enum ReferenceStack {
         // Held for the whole conversation, as an app holds it, so a
         // grant outlives the agent built for each send (G3c).
         let grants = InMemoryToolGrantStore()
+        let audit = InMemoryToolAuditLog()
         let namespace = ["user"]
         let memory = DefaultMemoryStore(
             embedder: embedder,
@@ -218,6 +223,9 @@ public enum ReferenceStack {
                 toolCallLedger: ledger,
                 toolGate: configuration.candidates.contains(.toolGate)
                     ? Self.scriptedGate(for: environment.script, grants: grants, probe: environment.probe)
+                    : nil,
+                toolAudit: configuration.candidates.contains(.toolAudit)
+                    ? ProbedToolAuditLog(audit, probe: environment.probe)
                     : nil,
                 probe: environment.probe
             )
@@ -266,6 +274,7 @@ public enum ReferenceStack {
         toolTimeout: Duration = Self.defaultToolTimeout,
         toolCallLedger: (any ToolCallLedger)? = nil,
         toolGate: ToolGate? = nil,
+        toolAudit: (any ToolAuditLog)? = nil,
         probe: ConversationProbe
     ) -> Agent {
         let namespace = ["user"]
@@ -299,7 +308,8 @@ public enum ReferenceStack {
             toolResultPolicy: configuration.toolResultPolicy,
             onToolInvocation: { probe.recordToolInvocation($0) },
             toolCallLedger: toolCallLedger,
-            toolGate: toolGate
+            toolGate: toolGate,
+            toolAudit: toolAudit
         ))
     }
 
@@ -434,4 +444,32 @@ public enum ReferenceStack {
         }
         return middleware
     }
+}
+
+// MARK: - ProbedToolAuditLog
+
+/// An audit log that also shows each row to the turn's probe (G5).
+struct ProbedToolAuditLog: ToolAuditLog {
+    // MARK: Lifecycle
+
+    init(_ inner: any ToolAuditLog, probe: ConversationProbe) {
+        self.inner = inner
+        self.probe = probe
+    }
+
+    // MARK: Internal
+
+    func append(_ record: ToolAuditRecord) async throws {
+        try await self.inner.append(record)
+        self.probe.recordAudit(record)
+    }
+
+    func records(threadId: String) async throws -> [ToolAuditRecord] {
+        try await self.inner.records(threadId: threadId)
+    }
+
+    // MARK: Private
+
+    private let inner: any ToolAuditLog
+    private let probe: ConversationProbe
 }

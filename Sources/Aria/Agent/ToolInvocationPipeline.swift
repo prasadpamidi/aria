@@ -130,21 +130,25 @@ public struct ToolInvocationPipeline: Sendable {
         effect: ToolEffect? = nil,
         _ body: @escaping @Sendable () async throws -> Output
     ) async -> ToolInvocation {
+        let audit = self.scope.flatMap { scope in
+            scope.audit.map { AuditTrail(log: $0, scope: scope, call: call, effect: effect) }
+        }
         if let scope, let earlier = await Self.interrupted(matching: call, in: scope) {
-            return self.report(ToolInvocation(
+            let replayed = ToolInvocation(
                 call: call,
                 result: ToolExecutionResult(
                     output: .string(earlier.interruptedResult.text),
                     isError: earlier.interruptedResult.isError
                 ),
                 text: earlier.interruptedResult.text
-            ))
+            )
+            return await self.end(replayed, .replayed, audit, because: "an earlier, interrupted run made this call")
         }
         let journal = self.scope.flatMap { scope in
             scope.ledger.map { Journal(ledger: $0, scope: scope, call: call) }
         }
         guard await journal?.write(.pending) ?? true else {
-            return self.notRecorded(call)
+            return await self.notRecorded(call, audit)
         }
         if let progress, !progress.mark() {
             let refused = ToolInvocation(
@@ -156,7 +160,7 @@ public struct ToolInvocationPipeline: Sendable {
                 text: RunawayGuard.toolCallLimitMessage
             )
             _ = await journal?.write(.finished, text: refused.text, isError: true)
-            return self.report(refused)
+            return await self.end(refused, .notRun, audit, because: "the runaway guard's call limit")
         }
         defer { progress?.markFinished() }
         // Decided after the guard counts the call, so a wait for the
@@ -165,15 +169,16 @@ public struct ToolInvocationPipeline: Sendable {
         if let decision, !decision.allowed {
             let text = ToolGate.deniedText(toolName: call.name, reason: decision.reason)
             _ = await journal?.write(.finished, text: text, isError: true)
-            return self.report(ToolInvocation(
+            let denied = ToolInvocation(
                 call: call,
                 result: ToolExecutionResult(output: .string(text), isError: true),
                 text: text,
                 decision: decision
-            ))
+            )
+            return await self.end(denied, .denied, audit)
         }
         guard await journal?.write(.started) ?? true else {
-            return self.notRecorded(call)
+            return await self.notRecorded(call, audit)
         }
 
         let execution = await self.execute(body)
@@ -183,7 +188,8 @@ public struct ToolInvocationPipeline: Sendable {
         if !execution.cancelled {
             _ = await journal?.write(.finished, text: text, isError: execution.result.isError)
         }
-        return self.report(ToolInvocation(call: call, result: execution.result, text: text, decision: decision))
+        let invocation = ToolInvocation(call: call, result: execution.result, text: text, decision: decision)
+        return await self.end(invocation, execution.outcome, audit)
     }
 
     // MARK: Internal
@@ -245,14 +251,34 @@ public struct ToolInvocationPipeline: Sendable {
         let result: ToolExecutionResult
         let rendered: String
         let cancelled: Bool
+        var timedOut = false
+
+        var outcome: ToolCallOutcome {
+            if self.cancelled {
+                return .cancelled
+            }
+            if self.timedOut {
+                return .timedOut
+            }
+            return self.result.isError ? .failed : .succeeded
+        }
     }
 
-    private func notRecorded(_ call: ToolCall) -> ToolInvocation {
+    private func notRecorded(_ call: ToolCall, _ audit: AuditTrail?) async -> ToolInvocation {
         let result = ToolExecutionResult(output: .string(Self.notRecordedText), isError: true)
-        return self.report(ToolInvocation(call: call, result: result, text: Self.notRecordedText))
+        let invocation = ToolInvocation(call: call, result: result, text: Self.notRecordedText)
+        return await self.end(invocation, .notRun, audit, because: "the ledger could not record it first")
     }
 
-    private func report(_ invocation: ToolInvocation) -> ToolInvocation {
+    /// Audits the call (G5), then tells `onInvocation`. `reason` is why
+    /// a call that never reached the gate did not run.
+    private func end(
+        _ invocation: ToolInvocation,
+        _ outcome: ToolCallOutcome,
+        _ audit: AuditTrail?,
+        because reason: String? = nil
+    ) async -> ToolInvocation {
+        await audit?.append(invocation, outcome: outcome, notDecidedBecause: reason)
         self.onInvocation?(invocation)
         return invocation
     }
@@ -279,10 +305,15 @@ public struct ToolInvocationPipeline: Sendable {
                 isError: true,
                 duration: ContinuousClock.now - started
             )
+            var timedOut = false
+            if case AgentError.timeout = error {
+                timedOut = true
+            }
             return Execution(
                 result: result,
                 rendered: ToolFailure.render(result),
-                cancelled: error is CancellationError
+                cancelled: error is CancellationError,
+                timedOut: timedOut
             )
         }
     }
@@ -391,4 +422,54 @@ private final class Race<T: Sendable>: @unchecked Sendable {
         defer { self.lock.unlock() }
         return body()
     }
+}
+
+// MARK: - AuditTrail
+
+/// Appends one call's audit row when it ends (G5).
+private struct AuditTrail {
+    // MARK: Lifecycle
+
+    init(log: any ToolAuditLog, scope: ToolCallScope, call: ToolCall, effect: ToolEffect?) {
+        self.log = log
+        self.scope = scope
+        self.call = call
+        self.effect = effect
+    }
+
+    // MARK: Internal
+
+    /// A row that cannot be written is dropped: the audit must never
+    /// stop a call that already ended.
+    func append(_ invocation: ToolInvocation, outcome: ToolCallOutcome, notDecidedBecause reason: String?) async {
+        let decision = invocation.decision ?? reason
+            .map { ToolGate.Decision(allowed: false, decider: .rule, reason: $0) }
+            ?? ToolGate.Decision(allowed: true, decider: .rule, reason: Self.noGateReason)
+        let elapsed = ContinuousClock.now - self.started
+        let record = ToolAuditRecord(
+            callId: self.call.id,
+            threadId: self.scope.threadId,
+            runId: self.scope.runId,
+            toolName: self.call.name,
+            arguments: self.call.arguments,
+            effect: self.effect,
+            decision: decision,
+            outcome: outcome,
+            startedAt: self.startedAt,
+            durationMs: Int(elapsed.components.seconds * 1000 + elapsed.components.attoseconds / 1_000_000_000_000_000),
+            resultCharacters: invocation.text.count
+        )
+        try? await self.log.append(record)
+    }
+
+    // MARK: Private
+
+    private static let noGateReason = "no gate: every call runs"
+
+    private let log: any ToolAuditLog
+    private let scope: ToolCallScope
+    private let call: ToolCall
+    private let effect: ToolEffect?
+    private let startedAt = Date()
+    private let started = ContinuousClock.now
 }

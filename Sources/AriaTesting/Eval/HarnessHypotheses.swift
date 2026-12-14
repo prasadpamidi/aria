@@ -403,6 +403,7 @@ public enum HarnessHypotheses {
             grantOutlivesAgent,
             gateAddsNoModelCalls,
             approvalWaitsButEnds,
+            auditKeepsEveryCall,
         ]
     }
 

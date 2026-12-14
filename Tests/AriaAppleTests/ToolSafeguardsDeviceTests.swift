@@ -39,8 +39,8 @@
                 "Tool timeout \(timeoutSeconds) s; the slow tool blocks for \(Int(Self.hangSeconds)) s and ignores "
                     + "cancellation. \(trials) trials per shape.",
                 "",
-                "| Shape | Trial | Outcome | Calls | Tool ms | Failed results | Text chars | Turn ms |",
-                "| --- | --- | --- | --- | --- | --- | --- | --- |",
+                "| Shape | Trial | Outcome | Calls | Tool ms | Failed results | Text chars | Turn ms | Audit |",
+                "| --- | --- | --- | --- | --- | --- | --- | --- | --- |",
             ]
             var problems: [String] = []
             for shape in ProbeShape.allCases {
@@ -78,27 +78,19 @@
                 onToolInvocation: { invocations.add($0) }
             )
             let anyTool = AnyTool(definition: definition) { _, _ in .object([:]) }
+            // G5: the provider's own session calls are audited too.
+            let audit = InMemoryToolAuditLog()
             let clock = ContinuousClock()
             let started = clock.now
-            var text = ""
-            var outcome = "answered"
-            var failed = false
-            do {
-                let stream = provider.stream(
-                    messages: [.user(shape.prompt)],
-                    executableTools: [anyTool],
-                    options: Aria.GenerationOptions()
-                )
-                for try await event in stream {
-                    if case let .textDelta(delta) = event {
-                        text += delta
-                    }
-                }
-            } catch {
-                failed = true
-                outcome = String(describing: error).prefix(80).replacingOccurrences(of: "|", with: "/")
+            let (text, failure) = await ToolCallScope.$current.withValue(
+                ToolCallScope(threadId: "t", runId: UUID().uuidString, audit: audit)
+            ) {
+                await Self.run(provider, prompt: shape.prompt, tool: anyTool)
             }
+            var outcome = failure ?? "answered"
+            let failed = failure != nil
             let turn = clock.now - started
+            let rows = await audit.records(threadId: "t")
             let calls = invocations.all
             let toolDurations = calls.map(\.result.duration)
             let slowest = toolDurations.max() ?? .zero
@@ -119,8 +111,32 @@
             if calls.isEmpty {
                 outcome += " (model did not call the tool)"
             }
-            let cells = "\(outcome) | \(calls.count) | \(Self.ms(slowest)) | \(failedResults) | \(text.count) | \(Self.ms(turn))"
+            if rows.count != calls.count || rows.contains(where: { $0.outcome != shape.auditOutcome }) {
+                problems.append("audit rows \(rows.map(\.outcome.rawValue)) for \(calls.count) calls")
+            }
+            let auditCell = rows.map(\.outcome.rawValue).joined(separator: ", ")
+            let cells = "\(outcome) | \(calls.count) | \(Self.ms(slowest)) | \(failedResults) | \(text.count) | "
+                + "\(Self.ms(turn)) | \(auditCell.isEmpty ? "-" : auditCell)"
             return (cells, problems)
+        }
+
+        private static func run(_ provider: FoundationModelsProvider, prompt: String, tool: AnyTool) async -> (String, String?) {
+            var text = ""
+            do {
+                let stream = provider.stream(
+                    messages: [.user(prompt)],
+                    executableTools: [tool],
+                    options: Aria.GenerationOptions()
+                )
+                for try await event in stream {
+                    if case let .textDelta(delta) = event {
+                        text += delta
+                    }
+                }
+                return (text, nil)
+            } catch {
+                return (text, String(String(describing: error).prefix(80)).replacingOccurrences(of: "|", with: "/"))
+            }
         }
 
         private static func ms(_ duration: Duration) -> String {
@@ -158,6 +174,14 @@
                     description: "Search the user's mailbox for messages.",
                     inputSchema: .object(properties: [:], required: [])
                 )
+            }
+        }
+
+        /// How the audit should record the call (G5).
+        var auditOutcome: ToolCallOutcome {
+            switch self {
+            case .hangs: .timedOut
+            case .throwsError: .failed
             }
         }
 

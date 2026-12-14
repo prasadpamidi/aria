@@ -53,12 +53,14 @@ public struct Agent: Sendable {
                         span.attributes[AriaSemConv.Aria.threadId] = threadId
                     }
                     let scope = self.config.toolCallLedger == nil && self.config.toolGate == nil
+                        && self.config.toolAudit == nil
                         ? nil
                         : ToolCallScope(
                             threadId: self.config.threadId ?? UUID().uuidString,
                             runId: UUID().uuidString,
                             ledger: self.config.toolCallLedger,
-                            gate: self.config.toolGate
+                            gate: self.config.toolGate,
+                            audit: self.config.toolAudit
                         )
                     await ToolCallScope.$current.withValue(scope) {
                         await self.runLoopHandlingErrors(

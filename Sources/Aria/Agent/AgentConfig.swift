@@ -24,7 +24,8 @@ public struct AgentConfig: Sendable {
         toolResultPolicy: ToolResultPolicy? = nil,
         onToolInvocation: (@Sendable (ToolInvocation) -> Void)? = nil,
         toolCallLedger: (any ToolCallLedger)? = nil,
-        toolGate: ToolGate? = nil
+        toolGate: ToolGate? = nil,
+        toolAudit: (any ToolAuditLog)? = nil
     ) {
         self.provider = provider
         self.tools = tools
@@ -41,6 +42,7 @@ public struct AgentConfig: Sendable {
         self.onToolInvocation = onToolInvocation
         self.toolCallLedger = toolCallLedger
         self.toolGate = toolGate
+        self.toolAudit = toolAudit
     }
 
     // MARK: Public
@@ -91,6 +93,11 @@ public struct AgentConfig: Sendable {
     /// including calls a provider runs in its own session. `nil` runs
     /// every call.
     public let toolGate: ToolGate?
+
+    /// Where every tool call is recorded with its decision and outcome
+    /// (G5), the calls the provider's own session runs included. `nil`
+    /// keeps no audit.
+    public let toolAudit: (any ToolAuditLog)?
 
     /// Decides what fits in each provider call.
     ///
