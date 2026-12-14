@@ -176,8 +176,8 @@ climbs about 0.1 s a turn; ms/turn about 26% lower. `prewarm()` changed
 nothing measurable once the model was loaded (turn 1 of every warm arm
 was 1.0–1.5 s with or without it).
 
-The provider now keeps sessions in a `FoundationModelsSessionCache`
-(`sessionCache`, two by default) after a request finishes cleanly, keyed
+The provider can now keep sessions in a `FoundationModelsSessionCache`
+(`sessionCache`, off by default, see below) after a request finishes cleanly, keyed
 by what the transcript says, and a request whose transcript before its
 new prompt says exactly the same, with the same model and the same tools
 (name, description and descriptor hash), continues that session. The
@@ -194,6 +194,31 @@ summary, so the instructions change most turns), avyra+fixes 13 of 19
 breaks the rest). On a session (H1) avyra-today moves to holds with R6,
 since the session keeps its summary cache. No other verdict or stress
 number moves.
+
+On the device the cache did not deliver, so it ships off. Six-arm run
+on the 30-turn chat (M1 Max, thermal fair, 0 errors), with the cache now
+counting why each request built a session:
+
+| Arm | Continued / built | First token p50 | ms/turn last tenth | Recall |
+| --- | --- | --- | --- | --- |
+| control, per turn | — | 3,088 / 2,671 ms | 4,585 / 3,756 | 6 / 6 of 6 |
+| control, kept | 28 / 2 each | 2,981 / 2,990 ms | 4,952 / 3,829 | 1 / 3 of 6 |
+| avyra defaults, kept | 1 / 29 | 1,276 ms | 1,508 | 6 of 6 |
+| avyra+fixes, kept | 2 / 28 | 1,235 ms | 1,403 | 5 of 6 |
+
+- Avyra's stacks miss at entry 0 every turn: the instructions carry the
+  recalled-memory block and the running summary, which change each turn
+  (H2c).
+- With nothing in the way (control), a kept session continued 28 of 30
+  turns but was no faster, unlike the tool-free probe, and both kept arms
+  answered every turn after the weather call with the weather, memory
+  questions included. Per-turn arms answered every memory question.
+- The one control miss was the tool turn: the kept session held the call
+  and result, aria's history didn't. A continued session was kept again
+  under the continuing request's binding, which its tools never read, so
+  the next continuation's tool events went to a finished stream. Fixed:
+  `session(continuingFrom:)` returns the binding the session's tools send
+  through, and that is what is kept.
 
 ### Previous change (H1 sessions)
 
@@ -890,12 +915,10 @@ before it becomes a fix.
   transcript does (argument JSON, result text after bounding). Where they
   differ, the next request rebuilds; the device probe's continued/built
   counts show how often.
-- **H2f** (probing): on the Mac at 78eab7a the Avyra-shaped stack
-  continued 1 session in 30 per kept arm, so its timing was noise. The
-  cache now counts why each request built a session (first differing
-  entry against the closest kept one), and the device probe runs kept
-  arms on control, avyra defaults and avyra+fixes to show which part of
-  the request moves.
+- **H2f** (open): why a continued session with tools is no faster and
+  answers worse than a rebuilt one, where the tool-free probe was 30%
+  faster. Rerun the control arms with the binding fix and with tools
+  off before turning the cache on anywhere.
 - **S17** (not probed): about half of 30-turn device arms, with or
   without kept sessions and at 3134b5b too, get stuck after the weather
   turn: later topic questions get a weather answer or "Not available.",

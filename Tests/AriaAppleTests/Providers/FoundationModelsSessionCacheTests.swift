@@ -59,7 +59,10 @@
             XCTAssertNil(cache.take(otherModel))
             XCTAssertTrue(cache.take(key)?.session === session)
             XCTAssertNil(cache.take(key))
-            XCTAssertEqual(cache.statistics, .init(continued: 1, built: 2))
+            let statistics = cache.statistics
+            XCTAssertEqual(statistics.continued, 1)
+            XCTAssertEqual(statistics.built, 2)
+            XCTAssertEqual(statistics.misses, ["model": 1, "nothing kept": 1])
         }
 
         func testOldestSessionIsDroppedPastCapacity() {
@@ -78,6 +81,49 @@
             let transcript = Self.transcript([.user("one"), .assistant("1")])
             cache.keep(LanguageModelSession(transcript: transcript), modelIdentifier: "m", requirements: 0)
             XCTAssertNil(cache.take(Self.key(transcript)))
+        }
+
+        /// A continued session is kept again under the binding its tools
+        /// were built with, rebound to the request that continued it.
+        func testContinuedSessionIsKeptUnderTheBindingItsToolsRead() throws {
+            let provider = FoundationModelsProvider()
+            let cache = FoundationModelsSessionCache()
+            let transcript = Self.transcript([.user("Hi"), .assistant("Hello!")])
+            let first = FoundationModelsToolBinding { _ in }
+            let (session, built) = try provider.session(
+                continuingFrom: cache,
+                tools: [],
+                selection: [],
+                transcript: transcript,
+                requirements: [],
+                binding: first
+            )
+            XCTAssertTrue(built === first)
+            provider.keep(session, in: cache, tools: [], selection: [], requirements: [], binding: built)
+
+            let received = LockedEvents()
+            let second = FoundationModelsToolBinding { event in received.append(event) }
+            let (continued, kept) = try provider.session(
+                continuingFrom: cache,
+                tools: [],
+                selection: [],
+                transcript: transcript,
+                requirements: [],
+                binding: second
+            )
+            XCTAssertTrue(continued === session)
+            XCTAssertTrue(kept === first, "keep the binding the session's tools send through")
+            first.send(.messageStop(.endTurn))
+            XCTAssertEqual(received.count, 1, "the tools' binding now sends to the continuing request")
+        }
+
+        private final class LockedEvents: @unchecked Sendable {
+            private let lock = NSLock()
+            private var events: [ProviderEvent] = []
+            var count: Int { self.lock.withLock { self.events.count } }
+            func append(_ event: ProviderEvent) {
+                self.lock.withLock { self.events.append(event) }
+            }
         }
 
         private static func transcript(_ messages: [Message]) -> Transcript {

@@ -305,6 +305,12 @@ On the Mac a kept session answered with its first token about 30% sooner
 after turn 1 and 38% sooner by turn 10, and stayed flat where a rebuilt
 one grew with the conversation.
 
+It is **off by default** (`sessionCache` is `nil`). In a 30-turn device
+chat with a tool, continuing 28 of 30 turns was no faster and answered
+memory questions worse, and Avyra's stack never continues because its
+instructions change every turn. Turn it on only where a device run shows
+it helps; `statistics.misses` says why requests built a session.
+
 - Requests that offer tools are kept too, keyed by each tool's name,
   description and descriptor hash. The session's tools send through a
   binding that the continuing request rebinds to its own stream, tool
@@ -312,8 +318,8 @@ one grew with the conversation.
   by the request that made it.
 - The cache keeps two sessions by default, so a chat's session survives
   one hidden call in between; `removeAll()` frees them (for example when
-  the app goes to the background). Set `sessionCache = nil` to turn it
-  off, or share one cache between providers built for the same chat.
+  the app goes to the background). Share one cache between providers
+  built for the same chat.
 - Anything that changes the instructions starts a new session: the
   provider folds every system message (summary, recalled memories) into
   them.

@@ -124,10 +124,15 @@
         public let capabilities: ProviderCapabilities
 
         /// Where sessions are kept between requests so a request that
-        /// only adds to the last one continues it (H2). `nil` builds a
-        /// session for every request. Pass one cache to every provider
-        /// built for the same conversation, or keep the provider.
-        public var sessionCache: FoundationModelsSessionCache? = FoundationModelsSessionCache()
+        /// only adds to the last one continues it (H2). `nil`, the
+        /// default, builds a session for every request. Off by default:
+        /// on the Mac a 30-turn chat with tools gained no speed from
+        /// continuing 28 of 30 turns and answered memory questions worse
+        /// (recall 1 and 3 of 6 vs 6 of 6), and Avyra's stack never
+        /// continues because its instructions change every turn (H2c).
+        /// Pass one cache to every provider built for the same
+        /// conversation, or keep the provider.
+        public var sessionCache: FoundationModelsSessionCache?
 
         public func stream(
             messages: [Message],
@@ -512,7 +517,7 @@
                 requiresVision: input.requiresVision
             )
             let keeps = input.requiresVision ? nil : self.sessionCache
-            let session = try self.session(
+            let (session, sessionBinding) = try self.session(
                 continuingFrom: keeps,
                 tools: registrableTools,
                 selection: executableTools,
@@ -552,7 +557,7 @@
                 tools: registrableTools,
                 selection: executableTools,
                 requirements: requirements,
-                binding: binding
+                binding: sessionBinding
             )
             continuation.yield(.messageStop(.endTurn))
             continuation.finish()

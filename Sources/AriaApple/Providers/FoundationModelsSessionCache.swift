@@ -290,7 +290,12 @@
         }
 
         /// The kept session this request continues, its tools rebound to
-        /// this request, or a new session built with `tools` (H2).
+        /// this request, or a new session built with `tools` (H2), with
+        /// the binding its tools send through. A continued session's
+        /// tools read the binding they were built with, not this
+        /// request's, so that is the one to keep it under: keeping it
+        /// under `binding` sent the third request's tool events to the
+        /// second request's finished stream.
         func session(
             continuingFrom cache: FoundationModelsSessionCache?,
             tools: [any FoundationModels.Tool],
@@ -298,7 +303,7 @@
             transcript: Transcript,
             requirements: FoundationModelsSessionRequirements,
             binding: FoundationModelsToolBinding
-        ) throws -> LanguageModelSession {
+        ) throws -> (session: LanguageModelSession, binding: FoundationModelsToolBinding) {
             let kept = cache?.take(FoundationModelsSessionCache.Key(
                 entries: FoundationModelsSessionCache.entryKeys(transcript),
                 modelIdentifier: self.capabilities.modelIdentifier,
@@ -306,16 +311,20 @@
                 tools: Self.toolSignature(tools, selection: selection)
             ))
             if let kept {
-                kept.binding?.rebind(to: binding)
-                return kept.session
+                guard let keptBinding = kept.binding else {
+                    return (kept.session, binding)
+                }
+                keptBinding.rebind(to: binding)
+                return (kept.session, keptBinding)
             }
-            return try self.sessionFactory.makeSession(
+            let session = try self.sessionFactory.makeSession(
                 tools: tools,
                 transcript: transcript,
                 requirements: requirements,
                 modelIdentifier: self.capabilities.modelIdentifier,
                 profileConfiguration: self.profileConfiguration
             )
+            return (session, binding)
         }
     }
 
