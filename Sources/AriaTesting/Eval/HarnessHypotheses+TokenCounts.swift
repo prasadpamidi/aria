@@ -27,6 +27,7 @@ extension HarnessHypotheses {
             [
                 Measurement("worst estimate error", worst * 100, unit: "%"),
                 Measurement("median estimate error", sorted[sorted.count / 2] * 100, unit: "%"),
+                Measurement("worst under-count", tally.worstUnderCount * 100, unit: "%"),
                 Measurement("requests over window less reply", Double(tally.overWindow)),
             ],
             evidence: tally.evidence
@@ -39,6 +40,7 @@ extension HarnessHypotheses {
         _ traces: [ConversationTrace]
     ) -> EstimateErrors {
         var errors: [Double] = []
+        var worstUnder = 0.0
         var overWindow = 0
         var evidence: [String] = []
         for trace in traces {
@@ -58,6 +60,9 @@ extension HarnessHypotheses {
                     }
                     let error = abs(Double(estimates[position] - real)) / Double(real)
                     errors.append(error)
+                    if estimates[position] < real {
+                        worstUnder = max(worstUnder, error)
+                    }
                     if error > 0.15, evidence.count < 4 {
                         evidence
                             .append("turn \(turn.index + 1): estimated \(estimates[position]), model counted \(real)")
@@ -65,7 +70,7 @@ extension HarnessHypotheses {
                 }
             }
         }
-        return EstimateErrors(errors: errors, overWindow: overWindow, evidence: evidence)
+        return EstimateErrors(errors: errors, worstUnderCount: worstUnder, overWindow: overWindow, evidence: evidence)
     }
 }
 
@@ -74,6 +79,9 @@ extension HarnessHypotheses {
 /// What A1b measured across a run's requests.
 struct EstimateErrors {
     let errors: [Double]
+    /// The largest miss where the estimate was below the model's count:
+    /// the direction that overflows.
+    let worstUnderCount: Double
     let overWindow: Int
     let evidence: [String]
 }

@@ -21,13 +21,22 @@ struct TokenCalibrationTests {
     @Test("A fixed cost plus a scale is recovered from samples of different sizes")
     func fitsScaleAndOverhead() {
         let calibration = TokenCalibration()
-        for estimate in [400, 900, 1500, 2200, 3000] {
+        for estimate in [400, 700, 900, 1200, 1500, 2200, 2600, 3000] {
             calibration.record(estimate: estimate, actual: Int(Double(estimate) * 1.3) + 40)
         }
         let fit = calibration.fit
         #expect(abs(fit.scale - 1.3) < 0.01)
         #expect(abs(fit.overhead - 40) <= 1)
-        #expect(fit.samples == 5)
+        #expect(fit.samples == 8)
+    }
+
+    @Test("A line from too few samples is not trusted: the ratio is used")
+    func fewSamplesUseRatio() {
+        let calibration = TokenCalibration()
+        for estimate in [400, 900, 1500, 3000] {
+            calibration.record(estimate: estimate, actual: Int(Double(estimate) * 1.3) + 40)
+        }
+        #expect(calibration.fit.overhead == 0)
     }
 
     @Test("Samples of one size give a ratio, held to the allowed range")

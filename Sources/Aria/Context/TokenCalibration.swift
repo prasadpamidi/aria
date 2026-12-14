@@ -93,6 +93,8 @@ public final class TokenCalibration: @unchecked Sendable {
 
     // MARK: Private
 
+    private static let minimumLineSamples = 8
+
     private let capacity: Int
     private let scales: ClosedRange<Double>
     private let maximumOverhead: Int
@@ -100,32 +102,56 @@ public final class TokenCalibration: @unchecked Sendable {
     private var pairs: [(estimate: Double, actual: Double)] = []
     private var current = Fit.identity
 
-    /// A straight line through the samples when they span enough sizes
-    /// to place one, otherwise the median ratio. Either way the scale
-    /// stays in `scales` and the overhead in `0...maximumOverhead`.
+    /// The median ratio of model to estimate, unless a straight line
+    /// through the samples does clearly better.
+    ///
+    /// A line (scale plus a fixed per-request cost) needs at least
+    /// `minimumLineSamples` requests spanning sizes at least 30% of
+    /// their mean apart, must stay in bounds, and must miss the samples
+    /// by at most three quarters of what the ratio misses. On the Mac a
+    /// line fitted from four or five requests of similar size flipped
+    /// between 1.5× + 0 and 0.92× + 396 from one run to the next, and a
+    /// request priced right after a flip missed by up to half (A1b).
     private func refit() -> Fit {
+        let ratios = self.pairs.map { $0.actual / $0.estimate }.sorted()
+        let median = min(max(ratios[ratios.count / 2], self.scales.lowerBound), self.scales.upperBound)
+        let ratioFit = Fit(scale: median, overhead: 0, samples: self.pairs.count)
+        guard let line = self.lineFit(), self.miss(line) <= self.miss(ratioFit) * 0.75 else {
+            return ratioFit
+        }
+        return line
+    }
+
+    /// Least squares through the samples, when they allow one in bounds.
+    private func lineFit() -> Fit? {
         let count = Double(self.pairs.count)
         let estimates = self.pairs.map(\.estimate)
         let meanEstimate = estimates.reduce(0, +) / count
         let meanActual = self.pairs.map(\.actual).reduce(0, +) / count
         let spread = (estimates.max() ?? 0) - (estimates.min() ?? 0)
-        if self.pairs.count >= 4, spread >= meanEstimate * 0.2 {
-            var covariance = 0.0
-            var variance = 0.0
-            for pair in self.pairs {
-                covariance += (pair.estimate - meanEstimate) * (pair.actual - meanActual)
-                variance += (pair.estimate - meanEstimate) * (pair.estimate - meanEstimate)
-            }
-            let slope = covariance / variance
-            let intercept = meanActual - slope * meanEstimate
-            if self.scales.contains(slope), intercept >= 0, intercept <= Double(self.maximumOverhead) {
-                return Fit(scale: slope, overhead: Int(intercept.rounded()), samples: self.pairs.count)
-            }
+        guard self.pairs.count >= Self.minimumLineSamples, spread >= meanEstimate * 0.3 else {
+            return nil
         }
-        let ratios = self.pairs.map { $0.actual / $0.estimate }.sorted()
-        let median = ratios[ratios.count / 2]
-        let scale = min(max(median, self.scales.lowerBound), self.scales.upperBound)
-        return Fit(scale: scale, overhead: 0, samples: self.pairs.count)
+        var covariance = 0.0
+        var variance = 0.0
+        for pair in self.pairs {
+            covariance += (pair.estimate - meanEstimate) * (pair.actual - meanActual)
+            variance += (pair.estimate - meanEstimate) * (pair.estimate - meanEstimate)
+        }
+        let slope = covariance / variance
+        let intercept = meanActual - slope * meanEstimate
+        guard self.scales.contains(slope), intercept >= 0, intercept <= Double(self.maximumOverhead) else {
+            return nil
+        }
+        return Fit(scale: slope, overhead: Int(intercept.rounded()), samples: self.pairs.count)
+    }
+
+    /// Mean of |fit(estimate) − actual| ÷ actual over the samples.
+    private func miss(_ fit: Fit) -> Double {
+        let total = self.pairs.reduce(0.0) { sum, pair in
+            sum + abs(Double(fit.apply(Int(pair.estimate))) - pair.actual) / pair.actual
+        }
+        return total / Double(self.pairs.count)
     }
 }
 

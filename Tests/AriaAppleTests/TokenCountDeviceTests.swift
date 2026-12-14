@@ -39,12 +39,17 @@
                 "Window from `contextSize`: \(window) tokens. Error is |estimate − model| ÷ model, "
                     + "after the first \(HarnessHypotheses.calibrationWarmUp) requests.",
                 "",
-                "| Arm | Requests | Median error | Worst error | Model ÷ estimate (median) | Fit | Errors | ms/turn |",
-                "| --- | --- | --- | --- | --- | --- | --- | --- |",
+                "| Arm | Requests | Median error | Worst error | Worst under-count | Requests under | "
+                    + "Model ÷ estimate (median) | Fit | Errors | ms/turn |",
+                "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
             ]
+            var details: [String] = ["", "Each request as estimate/model, with the fit it was priced under:", ""]
             for calibrated in [false, true, true, false] {
-                await lines.append(Self.run(calibrated: calibrated))
+                let run = await Self.run(calibrated: calibrated)
+                lines.append(run.row)
+                details.append("- \(calibrated ? "calibrated" : "heuristic"): " + run.detail)
             }
+            lines += details
             let markdown = lines.joined(separator: "\n")
             print("\n" + markdown + "\n")
             if let path = ProcessInfo.processInfo.environment["ARIA_STRESS_DEVICE_REPORT"] {
@@ -57,9 +62,9 @@
 
         private static let systemPrompt = "You are a concise, helpful assistant. Use the tools you are given."
 
-        private static func run(calibrated: Bool) async -> String {
+        private static func run(calibrated: Bool) async -> (row: String, detail: String) {
             guard let script = ConversationFixtures.realTokenCounts.first else {
-                return "| no script |"
+                return ("| no script |", "")
             }
             let calibration = calibrated ? TokenCalibration() : nil
             let history = InMemoryChatHistory()
@@ -68,20 +73,16 @@
                 embedder: embedder,
                 store: InMemoryVectorStore(dimensions: embedder.dimensions)
             )
-            let factories: [FoundationModelsToolFactory] = script.tools.map { tool in
-                let anyTool = tool.anyTool
-                let factory: FoundationModelsToolFactory = { @Sendable yield in
-                    StressPassthroughTool(tool: anyTool, yieldEvent: yield)
-                }
-                return factory
-            }
+            let factories = Self.factories(for: script.tools)
             let configuration = ReferenceStackConfiguration.avyraDefaults.with { $0.systemPrompt = Self.systemPrompt }
             let reported = ReportedInput()
             var pairs: [(estimate: Int, real: Int)] = []
+            var detail: [String] = []
             var errors = 0
             var elapsed = Duration.zero
             for turn in script.turns {
                 let probe = ConversationProbe()
+                let fitBefore = calibration?.fit
                 let agent = ReferenceStack.agent(
                     configuration,
                     provider: UsageTap(
@@ -106,9 +107,11 @@
                 let reals = reported.drain()
                 for (estimate, real) in zip(estimates, reals) {
                     pairs.append((estimate, real))
+                    let fitText = fitBefore.map { String(format: "@%.2f+%d", $0.scale, $0.overhead) } ?? ""
+                    detail.append("\(pairs.count): \(estimate)/\(real)\(fitText)")
                 }
             }
-            return Self.row(
+            let row = Self.row(
                 calibrated ? "calibrated" : "heuristic",
                 pairs: pairs,
                 fit: calibration?.fit,
@@ -116,6 +119,17 @@
                 msPerTurn: (Double(elapsed.components.seconds) * 1000 + Double(elapsed.components.attoseconds) / 1e15)
                     / Double(script.turns.count)
             )
+            return (row, detail.joined(separator: ", "))
+        }
+
+        private static func factories(for tools: [ScriptedTool]) -> [FoundationModelsToolFactory] {
+            tools.map { tool in
+                let anyTool = tool.anyTool
+                let factory: FoundationModelsToolFactory = { @Sendable yield in
+                    StressPassthroughTool(tool: anyTool, yieldEvent: yield)
+                }
+                return factory
+            }
         }
 
         private static func row(
@@ -127,6 +141,8 @@
         ) -> String {
             let judged = pairs.dropFirst(HarnessHypotheses.calibrationWarmUp)
             let errorsSorted = judged.map { abs(Double($0.estimate - $0.real)) / Double(max(1, $0.real)) }.sorted()
+            let under = judged.filter { $0.estimate < $0.real }
+            let worstUnder = under.map { Double($0.real - $0.estimate) / Double($0.real) }.max()
             let ratios = judged.map { Double($0.real) / Double(max(1, $0.estimate)) }.sorted()
             func percent(_ value: Double?) -> String {
                 value.map { String(format: "%.1f%%", $0 * 100) } ?? "–"
@@ -135,6 +151,7 @@
             let ratio = ratios.isEmpty ? "–" : String(format: "%.2f", ratios[ratios.count / 2])
             let fitText = fit.map { String(format: "%.2f× + %d", $0.scale, $0.overhead) } ?? "–"
             return "| \(label) | \(pairs.count) | \(percent(median)) | \(percent(errorsSorted.last)) "
+                + "| \(percent(worstUnder)) | \(under.count) of \(judged.count) "
                 + "| \(ratio) | \(fitText) | \(errors) | " + String(format: "%.0f", msPerTurn) + " |"
         }
     }

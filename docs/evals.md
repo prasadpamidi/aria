@@ -167,10 +167,15 @@ Now:
   results the session ran count as neither, so the D1 reply budget is not
   spent by a result). `ProviderCapabilities.foundationModelsDefault`
   reads the window from `contextSize` (iOS / macOS 26.4; 4,096 before).
-- New core `TokenCalibration` learns from reported usage: it fits
-  `actual ≈ scale × estimate + overhead` over the last 16 requests (a
-  median ratio when their sizes are too close to place a line), holding
-  the scale to 0.5–3× and the overhead to 0–400. `CalibratedTokenCounter`
+- New core `TokenCalibration` learns from reported usage over the last 16
+  requests: the median ratio of model to estimate, or a line
+  (`scale × estimate + overhead`) only when at least 8 requests span sizes
+  30% apart and the line misses them by at most three quarters of what the
+  ratio misses. Scale is held to 0.5–3× and overhead to 0–400. The first
+  version fitted a line from 4 requests; on the Mac it flipped between
+  1.50× + 0 and 0.92× + 396 between runs, and the worst request after
+  warm-up missed by 36–54% against the heuristic's 31–34%, though the
+  median fell from 19–25% to 3–5%. `CalibratedTokenCounter`
   applies the fit to every piece, and its fixed cost
   (`TokenCounter.perRequestTokens`, new, default 0) is held back once a
   request by the assembler, inside `systemPromptTokens`. The agent
@@ -184,7 +189,8 @@ that reports usage from `ReferenceTokenizer`, a stand-in shaped like the
 device: prose at three characters a token, schemas at four and a half,
 40 tokens a request. It gives A1b: avyra-today's heuristic is off by 20.3%
 at the median and 21.1% at worst after three requests; with the
-calibration the median is 0.7% and the worst 11.0%. Control has no
+calibration the median is 0.7% and the worst 11.0%, an under-count (A1b
+now also reports the worst under-count, the direction that overflows). Control has no
 assembler, so no estimate, and fails. No request exceeded the window less
 the reply on any arm, since the 10% safety margin absorbed the error
 here; with real counts that margin can shrink later. No other verdict or
