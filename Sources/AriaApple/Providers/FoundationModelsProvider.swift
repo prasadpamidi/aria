@@ -34,7 +34,9 @@
             typedTools: [FoundationModelsToolFactory] = [],
             profileConfiguration: FoundationModelsProfileConfiguration? = nil,
             toolResultPolicy: ToolResultPolicy? = nil,
-            runawayGuard: RunawayGuard = RunawayGuard()
+            runawayGuard: RunawayGuard = RunawayGuard(),
+            toolTimeout: Duration = .seconds(60),
+            onToolInvocation: (@Sendable (ToolInvocation) -> Void)? = nil
         ) {
             self.init(
                 defaultInstructions: defaultInstructions,
@@ -43,6 +45,8 @@
                 profileConfiguration: profileConfiguration,
                 toolResultPolicy: toolResultPolicy,
                 runawayGuard: runawayGuard,
+                toolTimeout: toolTimeout,
+                onToolInvocation: onToolInvocation,
                 sessionFactory: .systemDefault
             )
         }
@@ -57,7 +61,9 @@
                 typedTools: [FoundationModelsToolFactory] = [],
                 profileConfiguration: FoundationModelsProfileConfiguration? = nil,
                 toolResultPolicy: ToolResultPolicy? = nil,
-                runawayGuard: RunawayGuard = RunawayGuard()
+                runawayGuard: RunawayGuard = RunawayGuard(),
+                toolTimeout: Duration = .seconds(60),
+                onToolInvocation: (@Sendable (ToolInvocation) -> Void)? = nil
             ) {
                 self.init(
                     defaultInstructions: defaultInstructions,
@@ -66,6 +72,8 @@
                     profileConfiguration: profileConfiguration,
                     toolResultPolicy: toolResultPolicy,
                     runawayGuard: runawayGuard,
+                    toolTimeout: toolTimeout,
+                    onToolInvocation: onToolInvocation,
                     sessionFactory: .injected(
                         model: model,
                         declaredCapabilities: capabilities
@@ -81,9 +89,13 @@
             profileConfiguration: FoundationModelsProfileConfiguration? = nil,
             toolResultPolicy: ToolResultPolicy? = nil,
             runawayGuard: RunawayGuard = RunawayGuard(),
+            toolTimeout: Duration = .seconds(60),
+            onToolInvocation: (@Sendable (ToolInvocation) -> Void)? = nil,
             sessionFactory: FoundationModelsSessionFactory
         ) {
             self.runawayGuard = runawayGuard
+            self.toolTimeout = toolTimeout
+            self.onToolInvocation = onToolInvocation
             self.defaultInstructions = defaultInstructions
             self.capabilities = capabilities
             self.typedTools = typedTools
@@ -194,6 +206,14 @@
         /// `RunawayGuard` for what happens to each shape. `.off` turns
         /// it off.
         let runawayGuard: RunawayGuard
+
+        /// How long one session tool call may run before it ends as a
+        /// failed result the model reads (G1). The session runs tools
+        /// itself, so without it a hung server held the turn.
+        let toolTimeout: Duration
+
+        /// Told about every tool call the session runs, once it ends.
+        let onToolInvocation: (@Sendable (ToolInvocation) -> Void)?
 
         static func maximumResponseTokens(for options: Aria.GenerationOptions) -> Int {
             max(1, options.maxTokens ?? self.defaultMaximumResponseTokens)
@@ -423,9 +443,10 @@
 
         // MARK: Private
 
-        /// `tools` as the session gets them: results bounded by the
-        /// policy, each description the assembler's when it sent a
-        /// shorter one (a `ToolCard`, S15), and each call marking the
+        /// `tools` as the session gets them: each call through the
+        /// shared `ToolInvocationPipeline` (timeout, failures as
+        /// results, results bounded by the policy; G1), each
+        /// description the assembler's when it sent a shorter one (a `ToolCard`, S15), and each call marking the
         /// attempt's progress for the runaway guard (S15b). The tools
         /// share one result allowance, so the results of one attempt
         /// fit the result share together (S13c).
@@ -440,11 +461,16 @@
                 uniquingKeysWith: { first, _ in first }
             )
             let allowance = ToolResultAllowance(policy: self.toolResultPolicy)
+            let pipeline = ToolInvocationPipeline(
+                timeout: self.toolTimeout,
+                resultPolicy: self.toolResultPolicy,
+                readerAvailable: readerAvailable,
+                onInvocation: self.onToolInvocation
+            )
             return tools.map { tool in
-                boundingResults(
-                    of: tool,
-                    policy: self.toolResultPolicy,
-                    readerAvailable: readerAvailable,
+                throughPipeline(
+                    tool,
+                    pipeline: pipeline,
                     description: descriptions[tool.name],
                     progress: progress,
                     allowance: allowance

@@ -101,7 +101,10 @@ extension Agent {
         }
 
         continuation.yield(.toolExecutionStart(callId: call.id))
-        let result = await self.invokeTool(tool: tool, call: call)
+        let invocation = await self.toolPipeline.invoke(call) {
+            try await .json(tool.invoke(call.arguments, ToolContext(runId: UUID())))
+        }
+        let result = invocation.result
         continuation.yield(.toolExecutionEnd(callId: call.id, result: result))
 
         AriaMetrics.toolExecutionsTotal(name: call.name, isError: result.isError).increment()
@@ -110,8 +113,18 @@ extension Agent {
         if result.isError {
             span.setStatus(SpanStatus(code: .error))
         }
-        let text = await self.boundToolResult(Self.renderToolResult(result), toolName: call.name)
-        return Message.tool(callId: call.id, text: text)
+        return Message.tool(callId: call.id, text: invocation.text)
+    }
+
+    /// The pipeline this agent runs tool calls through: its timeout,
+    /// its result policy and its observer (G1).
+    var toolPipeline: ToolInvocationPipeline {
+        ToolInvocationPipeline(
+            timeout: self.config.toolTimeout,
+            resultPolicy: self.resolvedToolResultPolicy,
+            readerAvailable: self.config.tool(named: ReadToolResultTool.name) != nil,
+            onInvocation: self.config.onToolInvocation
+        )
     }
 
     /// Answer a call to a tool that isn't registered with a failed
@@ -140,64 +153,10 @@ extension Agent {
         )
     }
 
-    /// Invoke `tool.invoke` under the configured timeout and turn any
-    /// thrown error into an `isError: true` `ToolExecutionResult`.
-    private func invokeTool(
-        tool: AnyTool,
-        call: ToolCall
-    ) async -> ToolExecutionResult {
-        let context = ToolContext(runId: UUID())
-        let started = ContinuousClock.now
-        do {
-            let output = try await Self.runWithTimeout(
-                timeout: self.config.toolTimeout,
-                operation: { try await tool.invoke(call.arguments, context) }
-            )
-            return ToolExecutionResult(
-                output: output,
-                isError: false,
-                duration: ContinuousClock.now - started
-            )
-        } catch {
-            return ToolExecutionResult(
-                output: .object(["error": .string(String(describing: error))]),
-                isError: true,
-                duration: ContinuousClock.now - started
-            )
-        }
-    }
-
     /// Convert a `Duration` to a `Double` second count for metrics
     /// recording. `Duration.components` returns `(seconds, attoseconds)`.
     private static func seconds(in duration: Duration) -> Double {
         let components = duration.components
         return Double(components.seconds) + Double(components.attoseconds) * 1e-18
-    }
-
-    /// A failed result carries `ToolFailure.guidance` with it, so the
-    /// model reads what a failure means at the moment it reads the
-    /// failure. See `ToolFailure`.
-    private static func renderToolResult(_ result: ToolExecutionResult) -> String {
-        ToolFailure.render(result)
-    }
-
-    /// Run an operation with a deadline; throws `AgentError.timeout` if
-    /// the deadline passes.
-    private static func runWithTimeout<T: Sendable>(
-        timeout: Duration,
-        operation: @Sendable @escaping () async throws -> T
-    ) async throws -> T {
-        try await withThrowingTaskGroup(of: T.self) { group in
-            group.addTask { try await operation() }
-            group.addTask {
-                try await Task.sleep(for: timeout)
-                throw AgentError.timeout(timeout)
-            }
-            guard let result = try await group.next() else {
-                throw AgentError.timeout(timeout)
-            }
-            group.cancelAll()
-            return result
-        }
     }
 }

@@ -276,6 +276,18 @@ limit), more than `maxToolCalls` calls (8; the tool refuses with
 `.off` to disable) and marks every session tool's start and finish;
 `RunawayGuardedProvider` wraps providers whose tool calls arrive as events.
 
+### Tools the provider runs (`ToolInvocationPipeline`)
+
+FoundationModels calls tools inside its own session and feeds their
+output straight back into generation, so the agent loop never sees those
+calls run. `FoundationModelsProvider` therefore wraps every session tool
+in the core `ToolInvocationPipeline` (G1), the same path the loop uses:
+the runaway guard's call count, a per-call timeout (`toolTimeout`, 60 s)
+that does not wait on a tool ignoring cancellation, errors and timeouts
+as failed results with guidance, the attempt's shared result allowance,
+and `onToolInvocation` for every call. Before it, a hung tool held the
+turn for as long as it hung and a tool that threw failed the turn.
+
 ### Foundation Models multimodal prompts
 
 With the iOS 27 SDK and an iOS 27-family runtime,

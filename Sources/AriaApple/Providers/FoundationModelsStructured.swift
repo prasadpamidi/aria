@@ -72,10 +72,16 @@
                     }
                 }
             }
-            // Same bound as the chat path; see `toolResultPolicy`.
+            // Same pipeline as the chat path (G1); see `sessionTools`.
             let readerAvailable = builtTools.contains { $0.name == ReadToolResultTool.name }
+            let pipeline = ToolInvocationPipeline(
+                timeout: self.toolTimeout,
+                resultPolicy: self.toolResultPolicy,
+                readerAvailable: readerAvailable,
+                onInvocation: self.onToolInvocation
+            )
             let fmTools = builtTools.map { tool in
-                boundingResults(of: tool, policy: self.toolResultPolicy, readerAvailable: readerAvailable)
+                throughPipeline(tool, pipeline: pipeline)
             }
             let toolDefinitions = fmTools.map { Transcript.ToolDefinition(tool: $0) }
             let input = try Self.prepareInput(

@@ -396,6 +396,7 @@ public enum HarnessHypotheses {
             oneHiddenCallPerTurn,
             summariesReused,
             summaryLosesNothing,
+            toolSafeguardsEverywhere,
         ]
     }
 

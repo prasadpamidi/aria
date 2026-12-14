@@ -13,20 +13,50 @@ import Foundation
 public struct ScriptedTool: Sendable {
     // MARK: Lifecycle
 
-    public init(_ definition: ToolDefinition, output: JSONValue) {
+    /// - Parameters:
+    ///   - delay: How long a call takes before it returns (a slow or
+    ///     hung server).
+    ///   - failure: When set, every call throws an error with this
+    ///     message instead of returning `output`.
+    public init(_ definition: ToolDefinition, output: JSONValue, delay: Duration? = nil, failure: String? = nil) {
         self.definition = definition
         self.output = output
+        self.delay = delay
+        self.failure = failure
     }
 
     // MARK: Public
 
     public let definition: ToolDefinition
     public let output: JSONValue
+    public let delay: Duration?
+    public let failure: String?
 
     /// Executable form handed to the system under test.
     public var anyTool: AnyTool {
         let output = self.output
-        return AnyTool(definition: self.definition) { _, _ in output }
+        let delay = self.delay
+        let failure = self.failure
+        return AnyTool(definition: self.definition) { _, _ in
+            if let delay {
+                try await Task.sleep(for: delay)
+            }
+            if let failure {
+                throw ScriptedToolError(message: failure)
+            }
+            return output
+        }
+    }
+}
+
+// MARK: - ScriptedToolError
+
+/// What a scripted tool with a `failure` throws.
+public struct ScriptedToolError: Error, CustomStringConvertible, Sendable {
+    public let message: String
+
+    public var description: String {
+        self.message
     }
 }
 
@@ -160,6 +190,7 @@ public struct ConversationScript: Sendable {
         tools: [ScriptedTool] = [],
         seedMemories: [String] = [],
         providerRunsTools: Bool = false,
+        toolTimeout: Duration? = nil,
         turns: [ConversationTurn]
     ) {
         self.name = name
@@ -167,6 +198,7 @@ public struct ConversationScript: Sendable {
         self.tools = tools
         self.seedMemories = seedMemories
         self.providerRunsTools = providerRunsTools
+        self.toolTimeout = toolTimeout
         self.turns = turns
     }
 
@@ -184,6 +216,9 @@ public struct ConversationScript: Sendable {
     /// assistant message carrying the reply *and* the calls, and the
     /// results after it, which is the history shape the device sees.
     public let providerRunsTools: Bool
+    /// The per-call tool timeout the system under test should use, when
+    /// the script needs one shorter than the default (a slow tool).
+    public let toolTimeout: Duration?
     public let turns: [ConversationTurn]
 
     /// The same script with the model running its own tools.
@@ -194,6 +229,7 @@ public struct ConversationScript: Sendable {
             tools: self.tools,
             seedMemories: self.seedMemories,
             providerRunsTools: true,
+            toolTimeout: self.toolTimeout,
             turns: self.turns
         )
     }

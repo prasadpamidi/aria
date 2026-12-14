@@ -57,11 +57,13 @@ exercised even when extraction is broken, and a turn can end in a model error
 | M5 | cost | A turn makes at most one hidden model call (summary, extraction, validation). |
 | R6 | cost | History summaries are extended and reused, not recomputed on most turns. |
 | R6b | history | Every earlier user message reaches the model, in a summary or verbatim. |
+| G1 | loop | A tool that hangs or fails ends as a failed result within the timeout and the turn still answers, whether Aria or the model runs it. |
 
 Ids match the harness roadmap (R = reliability, F = facts/memory,
-T = tools, M = mobile, A = assembly).
+T = tools, M = mobile, A = assembly, G = governance: what every tool call
+passes through).
 
-## Baseline (2026-12-13, after the R1d fix on top of R1, F1, R2, R6, S12 and T1)
+## Baseline (2026-12-14, after the G1 tool pipeline on top of R1, R1d, F1, R2, R6, S12 and T1)
 
 Arms: `control` is history only, `avyra-today` is `.avyraDefaults`,
 `avyra+fixes` adds the remaining candidates (extraction metadata read from
@@ -87,6 +89,7 @@ and a RAG minimum score of 0.3.
 | M5 | cost | A turn makes at most one hidden model call (summary, extraction, validation). | holds | fails | fails |
 | R6 | cost | History summaries are extended and reused, not recomputed on most turns. | inconclusive | fails | holds |
 | R6b | history | Every earlier user message reaches the model, in a summary or verbatim. | holds | holds | holds |
+| G1 | loop | A tool that hangs or fails ends as a failed result within the timeout and the turn still answers, whether Aria or the model runs it. | fails | holds | holds |
 
 Reading it: R6 is fixed in Aria. `HistorySummarizationMiddleware` keeps
 each thread's summary in a `HistorySummaryCache` together with the messages
@@ -113,7 +116,41 @@ The open problems after it:
 - **M5**: still up to 2 hidden model calls in a turn with the fixes (mean
   1.39), 3 on avyra-today (mean 1.82).
 
-### What changed since the previous baseline (the R1d fix)
+### What changed since the previous baseline (the G1 tool pipeline)
+
+Tool calls took two paths. When Aria's loop ran a tool, it applied a
+per-call timeout, turned a thrown error into a failed result with
+guidance, and bounded the result. When FoundationModels ran the tool
+itself (every typed tool on device, and Avyra's MCP bridge), only the
+result bound applied: a hung server held the turn for as long as it hung,
+and a tool that threw ended the model's response, so the turn failed.
+
+Now both paths hand every call to `ToolInvocationPipeline`, which counts
+it against the runaway guard's limit, runs it under the timeout without
+waiting on a tool that ignores cancellation, turns errors and timeouts
+into failed results with `ToolFailure.guidance`, bounds the text (the
+attempt's `ToolResultAllowance`, else `ToolResultPolicy`) and reports it to
+`onInvocation`. `AgentConfig.onToolInvocation` and
+`FoundationModelsProvider(toolTimeout:onToolInvocation:)` expose it. It is
+also where the ledger (G2) and the gate (G3) will hang.
+
+The new G1 hypothesis runs `slow-and-failing-tools` (a tool that takes 2 s
+under a 250 ms timeout, one that throws "Authentication required", then
+an ordinary turn) in both shapes. `ReferenceStackConfiguration` gains
+`providerToolPath`: `.direct` runs the model's tools as FoundationModels
+did before (control keeps it), `.pipeline` hands them to the pipeline
+(the Avyra arms). Before: fails on all arms, 5 of 6 tool turns answered;
+the device-shape slow turn took 2.0 s and the throwing tool failed the
+turn. After: avyra-today and avyra+fixes hold, 6 of 6 calls through the
+pipeline, 6 of 6 answered, slowest tool turn 0.25 s. Control still fails
+(3 of 6 through the pipeline). No other verdict moved in the eval or the
+stress tier (only timings differ).
+
+`ToolSafeguardsDeviceTests` checks the same on the real model: a typed
+tool that blocks for 60 s and ignores cancellation, under a 5 s timeout,
+and one that throws.
+
+### Previous change (the R1d fix)
 
 `HistoryMiddleware` saved a run's input with the first step that finished.
 A turn whose model failed before that (an overflow, a refusal, a dropped
@@ -218,7 +255,7 @@ reshaping the list passed.
 
 ## Open hypotheses
 
-Ideas the R1, F1, R2 and R6 fixes exposed that are not fixed yet. Each should become a probe
+Ideas the R1, F1, R2, R6 and G1 fixes exposed that are not fixed yet. Each should become a probe
 before it becomes a fix.
 
 - **R1g** (device probe, `ErroredTurnDeviceTests`): since the R1d fix a
@@ -227,6 +264,18 @@ before it becomes a fix.
   probe checks that FoundationModels answers both shapes and uses the
   failed turn. Cloud providers that require alternating roles would need
   the two messages merged.
+- **G1b** (not probed): a timed-out call inside a typed FoundationModels
+  tool that reports its own `toolCallExecuted` (Avyra's MCP bridge does)
+  never reaches that report, so the saved history can lack the call even
+  though the model read the timeout. The pipeline should emit the event
+  itself for calls the tool did not finish.
+- **G1c** (not probed): the abandoned call keeps running after its
+  timeout. A tool that never returns holds its task and any connection it
+  opened; on a phone that is memory and battery. Counting abandoned calls
+  per server would show when to drop a connection (ties to D5).
+- **G1d** (not probed): one timeout for every tool. A search that needs
+  20 s and a lookup that should take 1 s get the same 60 s. Per-tool
+  timeouts belong with the descriptor (G6).
 - **R1e** (not probed): two sends on the same thread at once. The per-run
   ledger is keyed by thread, so the second run's `beforeRun` replaces the
   first's. Avyra serializes sends today, so this needs a script that overlaps
