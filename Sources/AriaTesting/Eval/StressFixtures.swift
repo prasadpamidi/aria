@@ -114,7 +114,12 @@ public enum StressFixtures {
     /// rotating topics, with a weather lookup every 25 turns, so the
     /// window, the summarizer and recall all keep working the whole
     /// way through.
-    public static func longChat(turns count: Int) -> ConversationScript {
+    /// - Parameter numbered: Topic turns read "Message 12: tell me
+    ///   something about …", which keeps every turn distinct for the
+    ///   deterministic tier. A real user writes "Tell me something about
+    ///   …"; device runs compare both (S17: the numbered form drew
+    ///   "there is no message 64" replies).
+    public static func longChat(turns count: Int, numbered: Bool = true) -> ConversationScript {
         precondition(count >= 20, "a stress chat needs room for its plants, changes and probes")
         let firstMove = count * 2 / 5
         let secondMove = count * 3 / 4
@@ -150,7 +155,7 @@ public enum StressFixtures {
                 ))
             default:
                 let topic = Self.topics[index % Self.topics.count]
-                turns.append(ConversationTurn("Message \(index + 1): tell me something about \(topic)"))
+                turns.append(ConversationTurn(Self.topicQuestion(topic, turn: index + 1, numbered: numbered)))
             }
         }
         // The last turn always probes the location, so the final value
@@ -604,5 +609,11 @@ public enum StressFixtures {
     private static func logText(kilobytes: Int) -> String {
         let line = "2026-12-13T06:00:00Z INFO checkout request handled in 42 ms, status 200, cart 7 items\n"
         return String(repeating: line, count: max(1, kilobytes * 1024 / line.utf8.count))
+    }
+}
+
+extension StressFixtures {
+    static func topicQuestion(_ topic: String, turn: Int, numbered: Bool) -> String {
+        numbered ? "Message \(turn): tell me something about \(topic)" : "Tell me something about \(topic)"
     }
 }

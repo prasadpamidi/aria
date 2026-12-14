@@ -157,6 +157,66 @@
             ]
         }
 
+        /// S17: is the stuck answer the model's, or our device harness's?
+        /// The harness differs from Avyra in two ways that match the
+        /// bouts: its summary is the deterministic "Covered N messages.
+        /// User said: …" list (Avyra summarizes with the model), and its
+        /// topic turns read "Message 64: tell me something about …". Four
+        /// arms on Avyra's stack with the repeat guard off: scripted or
+        /// model summary, numbered or plain topic turns.
+        func testHarnessArtifactsOnDevice() async throws {
+            let turns = ProcessInfo.processInfo.environment["ARIA_STRESS_DEVICE_TURNS"].flatMap(Int.init) ?? 100
+            let arms: [(String, Bool, Bool)] = [
+                ("scripted summary, numbered", false, true),
+                ("model summary, numbered", true, true),
+                ("scripted summary, plain", false, false),
+                ("model summary, plain", true, false),
+            ]
+            var runs: [DeviceRun] = []
+            for (label, modelSummary, numbered) in arms {
+                let configuration = ReferenceStackConfiguration.avyraDefaults.with {
+                    if modelSummary {
+                        $0.summarization = ReferenceStackConfiguration.Summarization(
+                            triggerAfterTurns: 8,
+                            keepRecentTurns: 4,
+                            summarizer: { try await Self.avyraSummary($0) }
+                        )
+                    }
+                }
+                runs.append(await Self.run(
+                    StressFixtures.longChat(turns: turns, numbered: numbered),
+                    label: label,
+                    configuration: configuration,
+                    repeatGuard: false
+                ))
+            }
+            try Self.publish(runs)
+        }
+
+        /// Avyra's summarizer (avyra ChatScreen.summarizeMessages): the
+        /// system model, its prompt word for word.
+        static func avyraSummary(_ messages: [Message]) async throws -> String {
+            let serialized = messages.map { message -> String in
+                let role = message.role == .user ? "User" : (message.role == .assistant ? "Assistant" : "System")
+                return "\(role): \(message.textContent)"
+            }.joined(separator: "\n\n")
+            let prompt = """
+            Summarize the conversation below in <=200 words, preserving:
+            - durable user facts (preferences, goals, constraints, schedule)
+            - decisions the assistant made
+            - open threads / unresolved questions
+
+            Return ONLY the summary text — no preamble, no headers, no markdown.
+
+            Conversation:
+            \(serialized)
+            """
+            let session = LanguageModelSession(
+                instructions: "You are a precise conversation summarizer. Output only the summary."
+            )
+            return try await session.respond(to: prompt).content
+        }
+
         /// S17 fix: the long chat with the repeat guard off and on,
         /// interleaved (off, on, on, off). Read Stuck and On topic, recall
         /// (a swallowed "I moved" costs every later probe), and the notes'
