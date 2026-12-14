@@ -17,7 +17,6 @@ struct SessionTests {
         let session = Self.session(provider: SlowProvider(model, delay: .milliseconds(80)))
 
         let first = Task { try await Self.answer(session.send(.user("first"))) }
-        // The second is sent while the first turn is still running.
         for _ in 0..<200 where await !(session.state().isRunning) {
             try await Task.sleep(for: .milliseconds(1))
         }
@@ -116,6 +115,35 @@ struct SessionTests {
         #expect(try await Self.answer(session.send(.user("hi"))) == "server")
         #expect(device.invocations.isEmpty)
         #expect(await session.state().lastRoute == .privateCloud)
+    }
+
+    @Test("A send with its own blueprint runs on the session's parts and queue")
+    func perSendBlueprint() async throws {
+        let chat = MockLLMProvider(scenes: [.text("chat reply")])
+        let run = MockLLMProvider(scenes: [.text("run reply")])
+        let session = Self.session(provider: SlowProvider(chat, delay: .milliseconds(80)))
+        let runBlueprint = SessionBlueprint { turn in
+            AgentConfig(
+                provider: run,
+                systemPrompt: "You are an agent run.",
+                threadId: turn.parts.threadId,
+                middleware: [HistoryMiddleware(history: turn.parts.history)]
+            )
+        }
+
+        let chatAnswer = Task { try await Self.answer(session.send(.user("chat"))) }
+        // The run is sent while the chat turn is still running.
+        for _ in 0..<200 where await !(session.state().isRunning) {
+            try await Task.sleep(for: .milliseconds(1))
+        }
+        let runAnswer = try await Self.answer(session.send(.message(.user("run")), using: runBlueprint))
+        #expect(try await [chatAnswer.value, runAnswer] == ["chat reply", "run reply"])
+
+        let saved = try await session.parts.history.messages(threadId: "t")
+        #expect(saved.map(\.textContent) == ["chat", "chat reply", "run", "run reply"])
+        let runRequest = try #require(run.invocations.first)
+        #expect(runRequest.messages.first?.textContent == "You are an agent run.")
+        #expect(runRequest.messages.map(\.textContent).contains("chat reply"))
     }
 
     @Test("A blueprint that leaves the session's thread is refused")

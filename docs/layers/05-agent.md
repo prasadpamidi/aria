@@ -418,6 +418,14 @@ for try await event in session.send(.user(text)) { ... }
   open (G2), the last route and conditions. **`resume()`** writes those
   open calls back now, rather than at the next send, so a relaunched app
   shows what was running when it was killed.
+- **A send can bring its own blueprint** (`send(_:using:)`) for a turn
+  that needs things only it has, such as an agent run's record and
+  approval mailbox, while still running on the thread's parts and queue.
+  AgentKit's `AgentRuntime` sends every run this way through its
+  `harness`, so an agent run on a chat's thread waits for the chat's turn
+  and journals, audits and counts with the same ledger, audit and
+  calibration (`boot(sessionParts:)`), whichever model the host routes it
+  to.
 - **`Harness`** hands out one session per thread, so the chat screen, a
   notification action and a background task share one queue and one set
   of parts. `SessionReference` (`Codable`) finds it again.

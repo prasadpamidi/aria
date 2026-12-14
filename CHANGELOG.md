@@ -28,6 +28,15 @@ and Aria adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   session, and `ReferenceStack.agentConfig(...)` returns the
   configuration `agent(...)` runs.
 
+- **Agent runs on sessions (H1b).** `Session.send(_:using:)` runs one
+  send with its own `SessionBlueprint` on the session's parts and queue.
+  AgentKit's `AgentRuntime` now has a `harness` and sends every run
+  (`runStreaming`, `resumeStreaming`) through its thread's session, so
+  two runs on one thread queue instead of interleaving their history, and
+  runs use the session's ledger, audit and calibration:
+  `AgentRuntime.boot(sessionParts:)` supplies them (default: the thread's
+  history only). New `AgentKitTests` target.
+
 - **Routing between the device and server models (A3).** New
   `ModelRouter` picks each turn's model from `DeviceConditions` and the
   conversation's size: Private Cloud Compute when hot, in Low Power or

@@ -27,13 +27,13 @@ import WorkflowKit
         private init(
             store: AgentStore,
             runStore: AgentRunStore,
-            chatHistory: any ChatHistory,
-            compiler: AgentCompiler
+            compiler: AgentCompiler,
+            harness: Harness
         ) {
             self.store = store
             self.runStore = runStore
-            self.chatHistory = chatHistory
             self.compiler = compiler
+            self.harness = harness
         }
 
         // MARK: Public
@@ -42,6 +42,13 @@ import WorkflowKit
 
         public let store: AgentStore
         public let runStore: AgentRunStore
+
+        /// One session per thread (H1). Every run on a thread goes
+        /// through its session: runs on the same thread queue instead of
+        /// interleaving their history, and share its ledger, audit and
+        /// calibration. A host that also chats on these threads can ask
+        /// for the same session here.
+        public let harness: Harness
 
         /// Install the runtime. Idempotent. Seeding default agents is
         /// the host's responsibility (call before `boot`).
@@ -56,6 +63,9 @@ import WorkflowKit
         ///     none by default.
         ///   - makeProvider: host LLM routing (or
         ///     `AgentProviders.foundationModelsOnly`).
+        ///   - sessionParts: the long-lived parts of a thread's session
+        ///     (H1): pass the host's persistent ledger, audit, grants and
+        ///     calibration. Default: the thread's history and nothing else.
         public static func boot(
             store: AgentStore,
             runStore: AgentRunStore,
@@ -66,6 +76,7 @@ import WorkflowKit
             extraTools: @escaping AgentExtraToolsProvider,
             extraMiddleware: @escaping AgentExtraMiddlewareProvider = { _ in [] },
             toolGate: @escaping AgentToolGateProvider = { _, _ in nil },
+            sessionParts: (@Sendable (_ threadId: String) -> SessionParts)? = nil,
             makeProvider: @escaping AgentProviderFactory
         ) {
             guard self.shared == nil else {
@@ -89,11 +100,21 @@ import WorkflowKit
                 makeToolGate: toolGate,
                 makeProvider: makeProvider
             )
+            let makeParts = sessionParts ?? { threadId in SessionParts(threadId: threadId, history: chatHistory) }
             self.shared = AgentRuntime(
                 store: store,
                 runStore: runStore,
-                chatHistory: chatHistory,
-                compiler: compiler
+                compiler: compiler,
+                harness: Harness { threadId in
+                    // Each run brings its own blueprint (`send(_:using:)`);
+                    // this one is only for a host that sends on the
+                    // session directly without one.
+                    Session(
+                        parts: makeParts(threadId),
+                        provider: FoundationModelsProvider(),
+                        blueprint: .standard(StandardSessionOptions())
+                    )
+                }
             )
             // Sweep runs the previous process left mid-flight. A run in
             // `.running` after process restart is by definition orphaned
@@ -151,21 +172,22 @@ import WorkflowKit
                         )
                         continuation.yield(.runStarted(runID: record.id))
                         let sink = AgentApprovalSink()
-                        let agent = self.compiler.compile(
-                            definition: definition,
-                            runID: record.id,
-                            threadId: record.threadId,
-                            history: self.chatHistory,
-                            recorder: SessionRecorder(),
-                            attended: attended,
-                            approvalSink: sink,
-                            onCheckpoint: { checkpointID, step in
-                                continuation.yield(.checkpointSaved(checkpointID: checkpointID, step: step))
-                            }
+                        let events = await self.send(
+                            .message(.user(input)),
+                            on: record.threadId,
+                            run: AgentRunSetup(
+                                definition: definition,
+                                runID: record.id,
+                                recorder: SessionRecorder(),
+                                attended: attended,
+                                approvalSink: sink,
+                                onCheckpoint: { checkpointID, step in
+                                    continuation.yield(.checkpointSaved(checkpointID: checkpointID, step: step))
+                                }
+                            )
                         )
                         try await self.drive(
-                            agent: agent,
-                            input: .message(.user(input)),
+                            events: events,
                             runID: record.id,
                             sink: sink,
                             isPostApprove: false,
@@ -213,11 +235,9 @@ import WorkflowKit
                             row.pendingProposal = nil
                         }
                         let sink = AgentApprovalSink()
-                        let agent = self.compiler.compile(
+                        let setup = AgentRunSetup(
                             definition: definition,
                             runID: record.id,
-                            threadId: record.threadId,
-                            history: self.chatHistory,
                             recorder: SessionRecorder(),
                             attended: true,
                             approvalSink: sink,
@@ -238,8 +258,7 @@ import WorkflowKit
                             }
                         } ?? false
                         try await self.drive(
-                            agent: agent,
-                            input: .message(.user(nudge)),
+                            events: self.send(.message(.user(nudge)), on: record.threadId, run: setup),
                             runID: record.id,
                             sink: sink,
                             isPostApprove: isPostApprove,
@@ -269,7 +288,6 @@ import WorkflowKit
         /// static let unless we say so.
         private static nonisolated(unsafe) let logger = Logger(label: "com.aria.agentkit.runtime")
 
-        private let chatHistory: any ChatHistory
         private let compiler: AgentCompiler
 
         /// Friendly error text for `.failed` events + `outputSummary`.
@@ -369,9 +387,22 @@ import WorkflowKit
             }
         }
 
+        /// Send `input` on the thread's session, with the run's own
+        /// blueprint for the turn.
+        private func send(
+            _ input: AgentInput,
+            on threadId: String,
+            run: AgentRunSetup
+        ) async -> AsyncThrowingStream<AgentEvent, any Error> {
+            let compiler = self.compiler
+            let session = await self.harness.session(threadId: threadId)
+            return session.send(input, using: SessionBlueprint { turn in
+                await MainActor.run { compiler.config(run, turn: turn) }
+            })
+        }
+
         private func drive(
-            agent: Agent,
-            input: AgentInput,
+            events: AsyncThrowingStream<AgentEvent, any Error>,
             runID: UUID,
             sink: AgentApprovalSink,
             isPostApprove: Bool,
@@ -381,7 +412,7 @@ import WorkflowKit
             var output = ""
             var finishReason: FinishReason = .endTurn
             do {
-                for try await event in agent.stream(input) {
+                for try await event in events {
                     switch event {
                     case .userMessageReceived:
                         Self.logger.trace("event userMessageReceived")

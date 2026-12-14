@@ -68,9 +68,20 @@ public actor Session {
 
     /// Send `input` and stream the turn's events. See `send(_:)`.
     public nonisolated func send(_ input: AgentInput) -> AsyncThrowingStream<AgentEvent, any Error> {
+        self.send(input, using: nil)
+    }
+
+    /// Send `input` with a blueprint of its own for this turn: a run that
+    /// needs things only it has (its run record, an approval mailbox, a
+    /// different agent definition), on the same thread, parts and queue
+    /// as every other turn.
+    public nonisolated func send(
+        _ input: AgentInput,
+        using blueprint: SessionBlueprint?
+    ) -> AsyncThrowingStream<AgentEvent, any Error> {
         AsyncThrowingStream { continuation in
             let starter = Task {
-                let run = await self.enqueue(input, continuation: continuation)
+                let run = await self.enqueue(input, blueprint: blueprint, continuation: continuation)
                 await withTaskCancellationHandler {
                     await run.value
                 } onCancel: {
@@ -94,7 +105,7 @@ public actor Session {
 
     /// The agent the next turn would run, without running it.
     public func nextTurnAgent() async -> Agent {
-        let turn = await self.makeTurn()
+        let turn = await self.makeTurn(systemPrompt: self.blueprint.systemPrompt)
         return await Agent(config: self.blueprint.configure(turn))
     }
 
@@ -152,13 +163,14 @@ public actor Session {
     /// order of calls is the order of turns.
     private func enqueue(
         _ input: AgentInput,
+        blueprint: SessionBlueprint?,
         continuation: AsyncThrowingStream<AgentEvent, any Error>.Continuation
     ) -> Task<Void, Never> {
         let previous = self.tail
         self.running += 1
         let run = Task {
             await previous?.value
-            await self.run(input, continuation: continuation)
+            await self.run(input, blueprint: blueprint ?? self.blueprint, continuation: continuation)
             self.running -= 1
         }
         self.tail = run
@@ -167,15 +179,16 @@ public actor Session {
 
     private func run(
         _ input: AgentInput,
+        blueprint: SessionBlueprint,
         continuation: AsyncThrowingStream<AgentEvent, any Error>.Continuation
     ) async {
         guard !Task.isCancelled else {
             continuation.finish(throwing: CancellationError())
             return
         }
-        let turn = await self.makeTurn(input: input)
+        let turn = await self.makeTurn(input: input, systemPrompt: blueprint.systemPrompt)
         self.turnsSent += 1
-        let config = await self.blueprint.configure(turn)
+        let config = await blueprint.configure(turn)
         guard config.threadId == self.parts.threadId else {
             let error = AgentError.configurationInvalid(
                 "A session's turn must run on its thread \(self.parts.threadId), not \(config.threadId ?? "nil")"
@@ -195,12 +208,12 @@ public actor Session {
     }
 
     /// Read the conditions once and route the turn.
-    private func makeTurn(input: AgentInput? = nil) async -> SessionTurn {
+    private func makeTurn(input: AgentInput? = nil, systemPrompt: String?) async -> SessionTurn {
         let conditions = await self.deviceConditions?.read()
         var route: ModelRoute?
         if let router = self.router {
             let earlier = await (try? self.parts.history.messages(threadId: self.parts.threadId)) ?? []
-            let prompt = self.blueprint.systemPrompt.map { [Message.system($0)] } ?? []
+            let prompt = systemPrompt.map { [Message.system($0)] } ?? []
             let tokens = router.promptTokens(
                 prompt + earlier + (input?.messages ?? []),
                 tools: self.tools.map(\.definition)

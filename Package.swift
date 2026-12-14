@@ -456,6 +456,11 @@ let package = Package(
         ),
 
         .testTarget(
+            name: "AgentKitTests",
+            dependencies: ["AgentKit", "Aria", "AriaTesting", "WorkflowKit"],
+            path: "Tests/AgentKitTests"
+        ),
+        .testTarget(
             name: "WorkflowKitTests",
             dependencies: ["WorkflowKit", "Aria", "AriaTesting", "WorkflowKitTesting"],
             path: "Tests/WorkflowKitTests"
