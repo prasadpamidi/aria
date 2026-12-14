@@ -37,7 +37,8 @@ extension Agent {
     /// leaves out earlier turns' results, cuts this turn's to a share of
     /// `retryResultCharacters`, and sends again: with no tools when the
     /// turn already has results to answer from, with its tools
-    /// otherwise. Anything else is thrown as before.
+    /// otherwise. An overflow after part of the reply was shown ends the
+    /// reply there instead (D3b). Anything else is thrown as before.
     func recover(
         from failure: any Error,
         _ response: ProviderStreamResponse,
@@ -45,8 +46,19 @@ extension Agent {
         wrapUp: TurnLimitReason?,
         continuation: AsyncThrowingStream<AgentEvent, any Error>.Continuation
     ) async throws -> Recovery {
+        let shownText = !response.assistantText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        if shownText, RunawayGuard.isContextOverflow(failure) {
+            // The reply ran into the window after the user saw part of
+            // it (D3b): end it there, as a reply cap would, and keep the
+            // calls the provider ran.
+            recoveryLogger.notice(
+                "Keeping a reply the window cut off",
+                metadata: ["providerToolCalls": "\(response.preExecuted.count)"]
+            )
+            return Recovery(response: response.cutOff(), state: state, withoutTools: false)
+        }
         guard Self.isRecoverable(failure),
-              response.assistantText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              !shownText,
               TurnBudget.current?.takeOverflowRetry() ?? false else {
             throw failure
         }

@@ -53,9 +53,26 @@ struct OverflowRecoveryTests {
         await #expect(throws: AgentError.self) { try await Self.run(off) }
     }
 
-    @Test("A request that already showed text is not resent")
-    func textShownIsNotResent() async throws {
+    @Test("A reply the window cut off after text was shown ends there, not resent and not an error")
+    func textShownIsKept() async throws {
         let model = TextThenFail(Self.overflow)
+        let history = InMemoryChatHistory()
+        let agent = Agent(config: AgentConfig(
+            provider: model,
+            threadId: "t",
+            middleware: [HistoryMiddleware(history: history)]
+        ))
+        let answer = try await Self.run(agent)
+        #expect(answer == "Partly")
+        #expect(model.calls == 1)
+        let saved = try await history.messages(threadId: "t")
+        #expect(saved.last?.role == .assistant)
+        #expect(saved.last?.textContent == "Partly")
+    }
+
+    @Test("Any other failure after text was shown is still thrown")
+    func otherFailureAfterTextThrows() async throws {
+        let model = TextThenFail(.providerRejected(ProviderFailure(kind: .unsupportedTranscript, message: "empty")))
         let agent = Agent(config: AgentConfig(provider: model))
         await #expect(throws: AgentError.self) { try await Self.run(agent) }
         #expect(model.calls == 1)

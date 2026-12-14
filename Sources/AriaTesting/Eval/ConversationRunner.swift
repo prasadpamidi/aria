@@ -273,7 +273,13 @@ public enum ConversationRunner {
         guard let call = turn.failsOnCall else {
             return script.reportsUsage ? UsageReportingModel(model) : model
         }
-        return FailingOnceModel(model, call: call, failure: turn.failure.error, afterTools: script.providerRunsTools)
+        return FailingOnceModel(
+            model,
+            call: call,
+            failure: turn.failure.error,
+            afterTools: script.providerRunsTools,
+            afterText: turn.failure.showsText
+        )
     }
 
     private static func scenes(

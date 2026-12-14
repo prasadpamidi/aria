@@ -426,11 +426,12 @@ final class AnswersWithoutToolsModel: LLMProvider, @unchecked Sendable {
 final class FailingOnceModel: LLMProvider, @unchecked Sendable {
     // MARK: Lifecycle
 
-    init(_ base: any LLMProvider, call: Int, failure: AgentError, afterTools: Bool) {
+    init(_ base: any LLMProvider, call: Int, failure: AgentError, afterTools: Bool, afterText: Bool = false) {
         self.base = base
         self.failingCall = call
         self.failure = failure
         self.afterTools = afterTools
+        self.afterText = afterText
     }
 
     // MARK: Internal
@@ -458,6 +459,9 @@ final class FailingOnceModel: LLMProvider, @unchecked Sendable {
             return self.base.stream(messages: messages, tools: tools, options: options)
         }
         let failure = self.failure
+        if self.afterText {
+            return Self.failingAfterText(self.base.stream(messages: messages, tools: tools, options: options), failure)
+        }
         guard self.afterTools else {
             return AsyncThrowingStream { $0.finish(throwing: failure) }
         }
@@ -488,9 +492,40 @@ final class FailingOnceModel: LLMProvider, @unchecked Sendable {
     private let failingCall: Int
     private let failure: AgentError
     private let afterTools: Bool
+    private let afterText: Bool
     private let lock = NSLock()
     private var calls = 0
     private var heldReply: [ProviderEvent]?
+
+    /// The scene's tool calls as executed and the first half of its
+    /// reply, then `failure`: a reply the window cut off after the user
+    /// saw part of it (D3b). Nothing is held, since nothing should be
+    /// sent again.
+    private static func failingAfterText(
+        _ scene: AsyncThrowingStream<ProviderEvent, any Error>,
+        _ failure: AgentError
+    ) -> AsyncThrowingStream<ProviderEvent, any Error> {
+        AsyncThrowingStream { continuation in
+            let task = Task {
+                do {
+                    for try await event in scene {
+                        switch event {
+                        case .toolCallExecuted, .messageStart:
+                            continuation.yield(event)
+                        case let .textDelta(chunk):
+                            continuation.yield(.textDelta(String(chunk.prefix(max(1, chunk.count / 2)))))
+                            continuation.finish(throwing: failure)
+                            return
+                        default:
+                            continue
+                        }
+                    }
+                } catch { }
+                continuation.finish(throwing: failure)
+            }
+            continuation.onTermination = { _ in task.cancel() }
+        }
+    }
 
     private func next() -> (Int, [ProviderEvent]?) {
         self.lock.withLock {
