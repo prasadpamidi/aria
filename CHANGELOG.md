@@ -63,6 +63,12 @@ and Aria adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- **A turn that fails still keeps what the user said (R1d).**
+  `HistoryMiddleware` saved a run's input with the first step that finished,
+  so a turn whose model failed before replying lost the user's message. The
+  input is now saved in `beforeRun`. R1d holds on every eval arm; new device
+  probe `ErroredTurnDeviceTests` (R1g) checks FoundationModels answers the
+  histories this leaves.
 - **A turn's tool results fit one result share together (S13c).** Each
   result was bounded to the share (25% of the window) on its own, so a turn
   that fetched four large results cost four shares in its own answer and in
