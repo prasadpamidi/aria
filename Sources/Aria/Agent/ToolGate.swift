@@ -89,6 +89,9 @@ public struct ToolGate: Sendable {
 
     /// Decide `call` to a tool with `effect` on `threadId`.
     ///
+    /// `mustAsk`, from a guardrail (G7), makes the gate ask the user
+    /// even where a grant or rule would allow the call.
+    ///
     /// `descriptorHash` is the tool's `ToolDefinition.descriptorHash` as
     /// offered now (G6). A grant given for a different hash is dropped
     /// and the user is asked again: the tool is no longer the one they
@@ -97,8 +100,23 @@ public struct ToolGate: Sendable {
         _ call: ToolCall,
         effect: ToolEffect?,
         descriptorHash: String? = nil,
+        mustAsk: String? = nil,
         threadId: String
     ) async -> Decision {
+        // A guardrail saw reason to ask (G7): grants and rules that
+        // would allow the call don't count; a rule that denies it does.
+        if let mustAsk {
+            if let denial = self.rule(for: call.name, effect: effect), !denial.allowed {
+                return denial
+            }
+            return await self.ask(ToolApprovalRequest(
+                call: call,
+                effect: effect,
+                threadId: threadId,
+                descriptorHash: descriptorHash,
+                guardrailReason: mustAsk
+            ))
+        }
         var changed = false
         if let grant = await (try? self.grants.grant(for: call.name, threadId: threadId)) ?? nil {
             if grant.binds(descriptorHash) {
@@ -145,9 +163,10 @@ public struct ToolGate: Sendable {
 
     private func ask(_ request: ToolApprovalRequest) async -> Decision {
         guard let approver = self.approver else {
-            let reason = request.changedSinceGrant
-                ? "the tool changed since the user allowed it, and it needs their approval again"
-                : "it needs the user's approval"
+            let reason = request.guardrailReason.map { "\($0), and it needs the user's approval" }
+                ?? (request.changedSinceGrant
+                    ? "the tool changed since the user allowed it, and it needs their approval again"
+                    : "it needs the user's approval")
             return Decision(allowed: false, decider: .unanswered, reason: reason)
         }
         let call = request.call
@@ -187,13 +206,15 @@ public struct ToolApprovalRequest: Sendable {
         effect: ToolEffect?,
         threadId: String,
         descriptorHash: String? = nil,
-        changedSinceGrant: Bool = false
+        changedSinceGrant: Bool = false,
+        guardrailReason: String? = nil
     ) {
         self.call = call
         self.effect = effect
         self.threadId = threadId
         self.descriptorHash = descriptorHash
         self.changedSinceGrant = changedSinceGrant
+        self.guardrailReason = guardrailReason
     }
 
     // MARK: Public
@@ -206,6 +227,9 @@ public struct ToolApprovalRequest: Sendable {
     /// The user allowed this tool on the thread before, but the tool has
     /// changed since: the card should say so (G6).
     public let changedSinceGrant: Bool
+    /// Why a guardrail made this call ask (G7), such as a tool result
+    /// that read like instructions: the card should say so.
+    public let guardrailReason: String?
 }
 
 // MARK: - ToolApproval

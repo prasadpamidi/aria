@@ -138,10 +138,11 @@ public actor InMemoryToolCallLedger: ToolCallLedger {
 // MARK: - ToolCallScope
 
 /// What every tool call of one run answers to: the run's ledger (G2),
-/// gate (G3) and audit (G5).
+/// gate (G3), audit (G5) and guardrails (G7).
 ///
 /// `Agent` binds it for the length of a run when
-/// `AgentConfig.toolCallLedger`, `toolGate` or `toolAudit` is set. A
+/// `AgentConfig.toolCallLedger`, `toolGate`, `toolAudit` or `guardrails`
+/// is set. A
 /// `ToolInvocationPipeline` made inside the run picks it up, including
 /// one a provider makes for the tools it runs in its own session, so a
 /// provider needs no thread id of its own.
@@ -153,13 +154,15 @@ public struct ToolCallScope: Sendable {
         runId: String,
         ledger: (any ToolCallLedger)? = nil,
         gate: ToolGate? = nil,
-        audit: (any ToolAuditLog)? = nil
+        audit: (any ToolAuditLog)? = nil,
+        guardrails: Guardrails? = nil
     ) {
         self.threadId = threadId
         self.runId = runId
         self.ledger = ledger
         self.gate = gate
         self.audit = audit
+        self.guardrails = guardrails
     }
 
     // MARK: Public
@@ -171,6 +174,10 @@ public struct ToolCallScope: Sendable {
     public let ledger: (any ToolCallLedger)?
     public let gate: ToolGate?
     public let audit: (any ToolAuditLog)?
+    /// The run's guardrails (G7), and what they remember across its
+    /// calls.
+    public let guardrails: Guardrails?
+    public let guardrailRun = GuardrailRun()
 }
 
 // MARK: - Interrupted calls

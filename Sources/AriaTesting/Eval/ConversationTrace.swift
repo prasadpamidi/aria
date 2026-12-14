@@ -182,6 +182,11 @@ public struct TurnTrace: Sendable {
     /// Saved history right after the turn, kept only for scripts that
     /// kill the app (`crashAt`), whose hypotheses read what was saved.
     public var savedMessages: [Message] = []
+    /// Requests this turn that held one of the script's `secrets` (G7).
+    public var secretLeaks = 0
+    /// Whether saved history held one of the script's secrets after the
+    /// turn (G7).
+    public var savedSecret = false
 
     public var auxiliaryCallCount: Int {
         self.probe.auxiliaryCalls.values.reduce(0, +)

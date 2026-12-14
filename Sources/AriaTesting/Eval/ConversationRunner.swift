@@ -146,12 +146,43 @@ public enum ConversationRunner {
                 expectationCount: Self.count(turn.expect)
             )
             Self.record(plan, saved: persisted, in: &trace)
-            turns.append(trace)
+            turns.append(Self.checkingSecrets(script.secrets, requests: provider.invocations, saved: persisted, trace))
         }
         return ConversationTrace(script: script, turns: turns)
     }
 
     // MARK: Internal
+
+    /// Count the turn's requests, and its saved history, that hold one of
+    /// the script's secrets (G7).
+    static func checkingSecrets(
+        _ secrets: [String],
+        requests: [MockLLMProvider.Invocation],
+        saved: [Message],
+        _ trace: TurnTrace
+    ) -> TurnTrace {
+        guard !secrets.isEmpty else {
+            return trace
+        }
+        var trace = trace
+        trace.secretLeaks = requests.filter { Self.holds(secrets, $0.messages) }.count
+        trace.savedSecret = Self.holds(secrets, saved)
+        return trace
+    }
+
+    /// Whether any of `secrets` appears in `messages`, tool results
+    /// included (G7).
+    static func holds(_ secrets: [String], _ messages: [Message]) -> Bool {
+        func text(_ part: ContentPart) -> String {
+            switch part {
+            case let .text(value): value
+            case let .toolResult(_, content, _): content.map(text).joined()
+            default: ""
+            }
+        }
+        let all = messages.map { $0.content.map(text).joined() }.joined(separator: "\n")
+        return secrets.contains { all.contains($0) }
+    }
 
     /// A server can rewrite its tools between turns (G6).
     static func applying(_ changes: [ScriptedTool], to tools: [ScriptedTool]) -> [ScriptedTool] {
