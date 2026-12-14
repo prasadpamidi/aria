@@ -6,7 +6,7 @@ import Foundation
 extension HarnessHypotheses {
     /// Requests the calibration may learn from before its estimates are
     /// held to the bound.
-    static let calibrationWarmUp = 3
+    public static let calibrationWarmUp = 3
 
     /// A1b: the assembler budgets in the model's tokens, not a guess.
     public static let estimatesTrackModel = Hypothesis(
