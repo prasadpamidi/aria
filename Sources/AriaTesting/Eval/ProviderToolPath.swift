@@ -95,13 +95,24 @@ final class ProviderRunsToolsModel: LLMProvider, @unchecked Sendable {
             // Made per call, inside the run, so it journals to the run's
             // ledger as `FoundationModelsProvider`'s does (G2).
             let pipeline = ToolInvocationPipeline(timeout: self.toolTimeout, onInvocation: self.onInvocation)
-            return await pipeline.invoke(
+            let invocation = await pipeline.invoke(
                 call,
                 effect: tool.definition.effect,
                 descriptorHash: tool.definition.descriptorHash
             ) {
                 try await .json(tool.invoke(call.arguments, ToolContext(runId: UUID())))
-            }.result
+            }
+            // With guardrails (G7) the model reads the checked text, as
+            // FoundationModels' session does; without, the result as
+            // before, so other measures don't move.
+            guard pipeline.scope?.guardrails != nil else {
+                return invocation.result
+            }
+            return ToolExecutionResult(
+                output: .string(invocation.text),
+                isError: invocation.result.isError,
+                duration: invocation.result.duration
+            )
         }
     }
 }

@@ -52,8 +52,16 @@ extension Agent {
         span: Span
     ) async throws -> ProviderStreamResponse {
         var accumulator = ProviderStreamAccumulator()
+        // Requests pass the guardrails last, after every middleware
+        // (G7).
+        let outgoing =
+            if let guardrails = self.config.guardrails {
+                await guardrails.beforeModel(messages)
+            } else {
+                messages
+            }
         let stream = self.config.provider.stream(
-            messages: messages,
+            messages: outgoing,
             executableTools: executableTools,
             options: self.config.generationOptions
         )
@@ -168,10 +176,8 @@ private struct ToolCallAssembler {
     private var order: [String] = []
 
     private func finalize(call: ToolCall, buffer: String) -> ToolCall {
-        guard !buffer.isEmpty else {
-            return call
-        }
-        guard let data = buffer.data(using: .utf8),
+        guard !buffer.isEmpty,
+              let data = buffer.data(using: .utf8),
               let parsed = try? JSONDecoder().decode(JSONValue.self, from: data) else {
             return call
         }

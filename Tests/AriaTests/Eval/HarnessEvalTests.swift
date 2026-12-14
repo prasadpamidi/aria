@@ -111,7 +111,7 @@ struct HarnessEvalTests {
         ReferenceStack.arm("control", .bare),
         ReferenceStack.arm("avyra-today", .avyraDefaults),
         ReferenceStack.arm("avyra+fixes", ReferenceStackConfiguration.avyraDefaults.with {
-            $0.candidates = [.sourceMessageMetadata, .sharedSummaryCache, .toolCallLedger, .toolGate, .toolAudit]
+            $0.candidates = [.sourceMessageMetadata, .sharedSummaryCache, .toolCallLedger, .toolGate, .toolAudit, .guardrails]
             $0.ragMinimumScore = 0.3
         }),
     ]

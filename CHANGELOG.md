@@ -9,6 +9,18 @@ and Aria adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- **Guardrails on calls, results and requests (G7).** New `Guardrail`
+  hooks `beforeToolCall`, `afterToolResult` and `beforeModel`
+  (`AgentConfig.guardrails`), run in the pipeline and the agent loop, so
+  the FoundationModels session's calls pass them. `Guardrails.standard`
+  (regex only): `SecretRedaction` (API keys, tokens, private keys,
+  Luhn-valid card numbers) both ways, `InstructionsInResults` (a result
+  that reads like instructions makes later side effects ask, past grants)
+  and `UntrustedResultFraming` (one line per request). `RegexRedaction`
+  for custom patterns; `ToolGate.decide(mustAsk:)` and
+  `ToolApprovalRequest.guardrailReason`. New G7, G7b, G7c eval hypotheses
+  and `GuardrailsDeviceTests`.
+
 - **Grants are pinned to the tool the user saw (G6).**
   `ToolDefinition.descriptorHash` fingerprints a tool's name,
   description, schemas, guidance and effect; a `ToolCard` keeps the

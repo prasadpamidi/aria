@@ -405,6 +405,9 @@ public enum HarnessHypotheses {
             approvalWaitsButEnds,
             auditKeepsEveryCall,
             changedToolAsksAgain,
+            secretsNeverReachRequests,
+            injectedCallAsks,
+            guardrailsAddNoModelCalls,
         ]
     }
 

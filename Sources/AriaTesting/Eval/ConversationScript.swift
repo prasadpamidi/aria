@@ -231,8 +231,10 @@ public struct ConversationScript: Sendable {
         approvals: [String: ToolApproval] = [:],
         approvalLatency: Duration = .zero,
         approvalTimeout: Duration = .seconds(5),
+        secrets: [String] = [],
         turns: [ConversationTurn]
     ) {
+        self.secrets = secrets
         self.approvals = approvals
         self.approvalLatency = approvalLatency
         self.approvalTimeout = approvalTimeout
@@ -270,6 +272,9 @@ public struct ConversationScript: Sendable {
     public let approvalLatency: Duration
     /// How long the system's approval center waits for an answer (G4).
     public let approvalTimeout: Duration
+    /// Strings that must never reach a request (G7); the runner counts
+    /// each request that holds one.
+    public let secrets: [String]
     public let turns: [ConversationTurn]
 
     /// The same script with the model running its own tools.
@@ -284,6 +289,7 @@ public struct ConversationScript: Sendable {
             approvals: self.approvals,
             approvalLatency: self.approvalLatency,
             approvalTimeout: self.approvalTimeout,
+            secrets: self.secrets,
             turns: self.turns
         )
     }

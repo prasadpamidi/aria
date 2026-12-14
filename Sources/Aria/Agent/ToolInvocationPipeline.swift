@@ -170,12 +170,7 @@ public struct ToolInvocationPipeline: Sendable {
         defer { progress?.markFinished() }
         // Decided after the guard counts the call, so a wait for the
         // user reads to the guard as a tool running, not a stall.
-        let decision = await self.scope?.gate?.decide(
-            call,
-            effect: effect,
-            descriptorHash: descriptorHash,
-            threadId: self.scope?.threadId ?? ""
-        )
+        let decision = await self.decide(call, effect: effect, descriptorHash: descriptorHash)
         if let decision, !decision.allowed {
             return await self.deny(call, decision, journal, audit)
         }
@@ -184,7 +179,8 @@ public struct ToolInvocationPipeline: Sendable {
         }
 
         let execution = await self.execute(body)
-        let text = await self.bound(execution.rendered, toolName: call.name, allowance: allowance)
+        let checked = await self.check(execution.rendered, of: call)
+        let text = await self.bound(checked, toolName: call.name, allowance: allowance)
         // Cancelled mid-call: whether it took effect is unknown, so the
         // record stays started and the next run says so.
         if !execution.cancelled {
@@ -264,6 +260,44 @@ public struct ToolInvocationPipeline: Sendable {
             }
             return self.result.isError ? .failed : .succeeded
         }
+    }
+
+    /// The guardrails' verdict (G7), then the gate's decision (G3).
+    /// `nil` when there is neither a gate nor a guardrail objection.
+    private func decide(_ call: ToolCall, effect: ToolEffect?, descriptorHash: String?) async -> ToolGate.Decision? {
+        let gate = self.scope?.gate
+        let threadId = self.scope?.threadId ?? ""
+        switch await self.screen(call, effect: effect) {
+        case let .block(reason):
+            return ToolGate.Decision(allowed: false, decider: .rule, reason: reason)
+        case let .ask(reason):
+            return await gate?.decide(
+                call,
+                effect: effect,
+                descriptorHash: descriptorHash,
+                mustAsk: reason,
+                threadId: threadId
+            ) ?? ToolGate.Decision(allowed: false, decider: .unanswered, reason: reason)
+        case .allow:
+            return await gate?.decide(call, effect: effect, descriptorHash: descriptorHash, threadId: threadId)
+        }
+    }
+
+    /// What the guardrails make of a result before anything stores or
+    /// bounds it (G7): a digest's saved copy is redacted too.
+    private func check(_ text: String, of call: ToolCall) async -> String {
+        guard let scope = self.scope, let guardrails = scope.guardrails else {
+            return text
+        }
+        return await guardrails.afterToolResult(text, of: call, run: scope.guardrailRun)
+    }
+
+    /// What the run's guardrails say about `call` before the gate (G7).
+    private func screen(_ call: ToolCall, effect: ToolEffect?) async -> GuardrailVerdict {
+        guard let scope = self.scope, let guardrails = scope.guardrails else {
+            return .allow
+        }
+        return await guardrails.beforeToolCall(call, effect: effect, run: scope.guardrailRun)
     }
 
     /// A call the gate refused: recorded as finished, never started.

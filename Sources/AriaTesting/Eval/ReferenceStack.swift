@@ -77,6 +77,11 @@ public struct ReferenceStackConfiguration: Sendable {
         /// call is kept with its decision and outcome (G5). Avyra keeps
         /// none today.
         case toolAudit
+        /// `Guardrails.standard`: secrets and card numbers redacted both
+        /// ways, tool output framed as untrusted, and a side-effecting
+        /// call asks once a result read like instructions (G7). Avyra
+        /// runs none today.
+        case guardrails
     }
 
     public struct Summarization: Sendable {
@@ -227,6 +232,7 @@ public enum ReferenceStack {
                 toolAudit: configuration.candidates.contains(.toolAudit)
                     ? ProbedToolAuditLog(audit, probe: environment.probe)
                     : nil,
+                guardrails: configuration.candidates.contains(.guardrails) ? .standard : nil,
                 probe: environment.probe
             )
         }
@@ -275,6 +281,7 @@ public enum ReferenceStack {
         toolCallLedger: (any ToolCallLedger)? = nil,
         toolGate: ToolGate? = nil,
         toolAudit: (any ToolAuditLog)? = nil,
+        guardrails: Guardrails? = nil,
         probe: ConversationProbe
     ) -> Agent {
         let namespace = ["user"]
@@ -309,7 +316,8 @@ public enum ReferenceStack {
             onToolInvocation: { probe.recordToolInvocation($0) },
             toolCallLedger: toolCallLedger,
             toolGate: toolGate,
-            toolAudit: toolAudit
+            toolAudit: toolAudit,
+            guardrails: guardrails
         ))
     }
 
