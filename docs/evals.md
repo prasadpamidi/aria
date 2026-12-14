@@ -63,18 +63,20 @@ exercised even when extraction is broken, and a turn can end in a model error
 | G3b | loop | A denied call does not run, reaches the model as a result, and the turn still answers. |
 | G3c | loop | A tool allowed for the conversation is not asked about again, though each send builds a new agent. |
 | G3d | cost | The gate adds no model calls: each turn makes exactly the calls its script plays. |
+| G4 | loop | A call waiting on the user's card runs when the card is answered late, ends unanswered (not run) when it never is, leaves no card waiting after its turn, and every turn answers. |
 
 Ids match the harness roadmap (R = reliability, F = facts/memory,
 T = tools, M = mobile, A = assembly, G = governance: what every tool call
 passes through).
 
-## Baseline (2026-12-14, after the G3 tool gate on top of G2, G1, R1, R1d, F1, R2, R6, S12 and T1)
+## Baseline (2026-12-14, after G4 approval cards on top of G3, G2, G1, R1, R1d, F1, R2, R6, S12 and T1)
 
 Arms: `control` is history only, `avyra-today` is `.avyraDefaults`,
 `avyra+fixes` adds the remaining candidates (extraction metadata read from
 the source message, F1c; one `HistorySummaryCache` shared across sends, R6;
 a `ToolCallLedger` passed to the agent and to history, G2; a `ToolGate` in
-`.auto` mode with one grant store for the conversation, G3) and a RAG
+`.auto` mode with one grant store for the conversation, asking through a
+`ToolApprovalCenter` the scripted user answers, G3 and G4) and a RAG
 minimum score of 0.3.
 
 | Id | Layer | Claim | control | avyra-today | avyra+fixes |
@@ -102,6 +104,7 @@ minimum score of 0.3.
 | G3b | loop | A denied call does not run, reaches the model as a result, and the turn still answers. | inconclusive | inconclusive | holds |
 | G3c | loop | A tool allowed for the conversation is not asked about again, though each send builds a new agent. | inconclusive | inconclusive | holds |
 | G3d | cost | The gate adds no model calls: each turn makes exactly the calls its script plays. | holds | holds | holds |
+| G4 | loop | A call waiting on the user's card runs when the card is answered late, ends unanswered (not run) when it never is, leaves no card waiting after its turn, and every turn answers. | fails | fails | holds |
 
 Reading it: R6 is fixed in Aria. `HistorySummarizationMiddleware` keeps
 each thread's summary in a `HistorySummaryCache` together with the messages
@@ -128,7 +131,45 @@ The open problems after it:
 - **M5**: still up to 2 hidden model calls in a turn with the fixes (mean
   1.39), 3 on avyra-today (mean 1.82).
 
-### What changed since the previous baseline (the G3 tool gate)
+### What changed since the previous baseline (G4 approval cards, aria side)
+
+G3's gate asked through a callback the app had to build: nothing held an
+ask while a card or notification was open, nothing ended an ask nobody
+answered, and grants lived in memory, so a relaunch asked again.
+
+New core `ToolApprovalCenter`: pass its `approver` to `ToolGate`. Each ask
+becomes a `PendingToolApproval` the app shows (`pending`, `updates()`) and
+answers (`answer(_:with:)`, `answerAll(threadId:with:)`). An ask nobody
+answers within `timeout` (default 5 minutes) ends as the new
+`ToolApproval.noAnswer` (decider `unanswered`, not run); an ask whose run
+is cancelled ends the same way and its card goes; a tap on a card that is
+no longer pending does nothing, so a stale notification can't run a call.
+`ToolGrantStore.grants(threadId:)` lists grants (`ToolGrant`) for
+Settings. AriaApple adds `GRDBToolGrantStore` (`GRDBStorage.toolGrants`,
+migration `v5.toolGrants`), so a grant survives a relaunch, and
+`ToolApprovalNotifications`, the lock-screen form of the card (category,
+actions, request, response to answer). AgentKit's `AgentRuntime.boot`
+takes `toolGate:` (per definition and attended), so agent runs answer to a
+gate too.
+
+The `approval-cards` script (both shapes) has a user who taps after
+150 ms, never taps once (400 ms timeout), and a read-only turn. Without a
+gate (control, avyra-today) the unanswered email goes out (G4 fails; the
+control's device shape does not pass the pipeline, so it counts 1 of 2).
+With the center (avyra+fixes) 4 of 4 late answers run, 0 of 2 unanswered
+calls run, both end `unanswered` at the timeout (slowest turn about
+400 ms), no card is left waiting, and 8 of 8 turns answer. Every other
+verdict and measure is unchanged; the stress tier's tokens are unchanged.
+
+Device probe `ApprovalWaitDeviceTests`: a card answered after 40 s (past
+the runaway guard's 30 s silence limit) and one never answered (10 s
+timeout), on FoundationModels.
+
+The Avyra card itself (chat and agent runs, Settings grants, the
+notification) waits for the aria release, since Avyra pins a tagged
+aria.
+
+### Previous change (the G3 tool gate)
 
 Nothing decided whether a tool call could run: whatever the model asked
 for ran, sends and deletes included, and Avyra's chat had no approval
@@ -165,7 +206,7 @@ same as before; the stress tier is unchanged.
 avyra-today keeps failing G3 until Avyra passes a gate and an approval
 card (G4).
 
-### Previous change (the G2 tool-call ledger)
+### Earlier change (the G2 tool-call ledger)
 
 History saves a step's tool calls together with their results once the
 step finishes. A run that ended between the two (jetsam, the app swiped
@@ -345,7 +386,7 @@ reshaping the list passed.
 
 ## Open hypotheses
 
-Ideas the R1, F1, R2, R6, G1, G2 and G3 fixes exposed that are not fixed yet. Each should become a probe
+Ideas the R1, F1, R2, R6, G1, G2, G3 and G4 fixes exposed that are not fixed yet. Each should become a probe
 before it becomes a fix.
 
 - **R1g** (device probe, `ErroredTurnDeviceTests`): since the R1d fix a
@@ -359,9 +400,15 @@ before it becomes a fix.
   record, restored as "not run", so nothing runs unapproved; but the
   question itself is lost. A durably parked run that the lock-screen
   notification can resume belongs to the session API (H1).
-- **G3f** (not probed): grants live in memory (`InMemoryToolGrantStore`),
-  so a relaunch asks again. A GRDB grant store, and revoking grants from
-  Settings, come with the Avyra card (G4).
+- **G3f** (fixed in G4 for aria): `GRDBToolGrantStore` keeps grants across
+  a relaunch and lists them for Settings. Avyra still has to use it.
+- **G4b** (not probed): a card answered from the lock screen while the app
+  is suspended. The center lives in the app's process, so the answer only
+  lands if iOS resumes the app before the timeout; a run iOS ends while it
+  waits is G3e's case. Needs the device and the Avyra card.
+- **G4c** (not probed): many asks at once (a turn that calls three side
+  effects) each wait in turn; the card should group them, or the user taps
+  three times.
 - **G3g** (not probed): effects come from what the tool's author or
   server claims. A server that marks `send_email` read-only skips the
   gate; pinning a tool's description and hints (G6) and showing the hint

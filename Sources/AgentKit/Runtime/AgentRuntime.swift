@@ -52,6 +52,8 @@ import WorkflowKit
         ///   - broker: the host's `CapabilityBroker` (agents call
         ///     first-party, so they bypass grants).
         ///   - extraTools: host MCP / workflow / plugin / skill-load tools.
+        ///   - toolGate: the gate each run's tool calls answer to (G4);
+        ///     none by default.
         ///   - makeProvider: host LLM routing (or
         ///     `AgentProviders.foundationModelsOnly`).
         public static func boot(
@@ -63,6 +65,7 @@ import WorkflowKit
             skillProvider: SkillProvider?,
             extraTools: @escaping AgentExtraToolsProvider,
             extraMiddleware: @escaping AgentExtraMiddlewareProvider = { _ in [] },
+            toolGate: @escaping AgentToolGateProvider = { _, _ in nil },
             makeProvider: @escaping AgentProviderFactory
         ) {
             guard self.shared == nil else {
@@ -83,6 +86,7 @@ import WorkflowKit
                 runStore: runStore,
                 extraTools: extraTools,
                 extraMiddleware: extraMiddleware,
+                makeToolGate: toolGate,
                 makeProvider: makeProvider
             )
             self.shared = AgentRuntime(

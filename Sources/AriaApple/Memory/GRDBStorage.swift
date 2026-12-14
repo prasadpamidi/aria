@@ -55,6 +55,12 @@
             GRDBToolCallLedger(dbQueue: self.dbQueue)
         }
 
+        /// A `ToolGrantStore` writing to this storage (G4): pass it to
+        /// `ToolGate(grants:)` so a grant outlives a relaunch.
+        public var toolGrants: GRDBToolGrantStore {
+            GRDBToolGrantStore(dbQueue: self.dbQueue)
+        }
+
         /// A `VectorStore` writing to this storage. Pass the
         /// dimensionality of the embedder you intend to use; one storage
         /// can host vectors at multiple dimensionalities — items with
@@ -81,6 +87,7 @@
             migrator.registerMigration("v2.vectors", migrate: Self.migrateV2Vectors(_:))
             migrator.registerMigration("v3.embedderIdentity", migrate: Self.migrateV3EmbedderIdentity(_:))
             migrator.registerMigration("v4.toolCallLedger", migrate: GRDBToolCallLedger.createTable(_:))
+            migrator.registerMigration("v5.toolGrants", migrate: GRDBToolGrantStore.createTable(_:))
             return migrator
         }()
 

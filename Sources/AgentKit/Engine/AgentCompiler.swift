@@ -35,6 +35,7 @@ import WorkflowKit
         let runStore: AgentRunStore
         let extraTools: AgentExtraToolsProvider
         let extraMiddleware: AgentExtraMiddlewareProvider
+        let makeToolGate: AgentToolGateProvider
         let makeProvider: AgentProviderFactory
 
         func compile(
@@ -88,7 +89,8 @@ import WorkflowKit
                 systemPrompt: systemPrompt.isEmpty ? nil : systemPrompt,
                 threadId: threadId,
                 middleware: middleware,
-                maxSteps: definition.maxSteps
+                maxSteps: definition.maxSteps,
+                toolGate: self.makeToolGate(definition, attended)
             ))
         }
 

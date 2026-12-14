@@ -9,6 +9,18 @@ and Aria adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- **Approval cards the app can answer, late or never (G4).** New
+  `ToolApprovalCenter` holds each gate ask as a `PendingToolApproval`
+  until the app's card or notification answers it; an ask nobody answers
+  within `timeout` ends as `ToolApproval.noAnswer` without running, a
+  cancelled run withdraws its card, and a tap on a stale card does
+  nothing. `ToolGrantStore.grants(threadId:)` lists grants for Settings.
+  AriaApple adds `GRDBToolGrantStore` (`GRDBStorage.toolGrants`, migration
+  `v5.toolGrants`) and `ToolApprovalNotifications` for lock-screen
+  answers. `AgentRuntime.boot(toolGate:)` gates agent runs. New G4 eval
+  hypothesis and `ApprovalWaitDeviceTests`. Source-breaking:
+  `ToolApproval` has a new case and `ToolGrantStore` a new requirement.
+
 - **A tool gate decides every call before it runs (G3).** New
   `ToolGate` (`AgentConfig.toolGate`) in `ToolInvocationPipeline`, so it
   also sees calls the FoundationModels session runs. Modes `.always`,
