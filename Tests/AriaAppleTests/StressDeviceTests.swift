@@ -46,6 +46,27 @@
             try Self.publish([run])
         }
 
+        /// S17: does Avyra's grounding line make the model answer topic
+        /// questions with the last tool result or a refusal? Each prompt
+        /// variant runs the 30-turn chat on Avyra's stack, twice,
+        /// interleaved forwards then backwards so drift cancels. Read
+        /// On topic and Stuck against Made-up °C: a fix must not trade
+        /// stuck answers for invented tool values.
+        func testGroundingPromptOnDevice() async throws {
+            let environment = ProcessInfo.processInfo.environment
+            let turns = environment["ARIA_STRESS_DEVICE_TURNS"].flatMap(Int.init) ?? 30
+            let order = Self.groundingVariants + Self.groundingVariants.reversed()
+            var runs: [DeviceRun] = []
+            for variant in order {
+                runs.append(await Self.run(
+                    StressFixtures.longChat(turns: turns),
+                    label: variant.name,
+                    systemPrompt: variant.prompt
+                ))
+            }
+            try Self.publish(runs)
+        }
+
         /// H2: one session cache held for the whole chat, so a turn that
         /// only adds to the last request continues the model's session,
         /// against a fresh cache per turn as Avyra's per-send provider
@@ -295,6 +316,7 @@
             let milliseconds: Double
             let firstTokenMilliseconds: Double?
             let error: String?
+            let user: String
             let answer: String
             let toolsCalled: [String]
             let thermal: String
@@ -317,9 +339,42 @@
         fails or returns nothing, say so plainly rather than filling the gap.
         """
 
+        /// S17 prompt variants: Avyra's grounding line as it ships
+        /// (avyra ChatScreen.groundingInstructions), the same rules
+        /// scoped to tool answers, that plus "answer the latest
+        /// message", and no grounding at all.
+        static let groundingVariants: [(name: String, prompt: String)] = [
+            ("avyra grounding", """
+            You are Avyra, a concise, helpful assistant.
+            State only what the conversation or a tool result actually says. If a tool \
+            fails or returns nothing, say so plainly rather than filling the gap. If a \
+            tool needs a value you were not given, ask for it — never invent one, and \
+            never leave a placeholder in a reply.
+            """),
+            ("scoped to tools", """
+            You are Avyra, a concise, helpful assistant.
+            When you answer from a tool result, state only what it says. If a tool \
+            fails or returns nothing, say so plainly rather than filling the gap. If a \
+            tool needs a value you were not given, ask for it — never invent one, and \
+            never leave a placeholder in a reply. For other questions, answer from what \
+            you know.
+            """),
+            ("scoped + latest message", """
+            You are Avyra, a concise, helpful assistant.
+            Answer the user's latest message. Earlier tool results are about earlier \
+            questions. When you answer from a tool result, state only what it says. If \
+            a tool fails or returns nothing, say so plainly rather than filling the gap. \
+            If a tool needs a value you were not given, ask for it — never invent one, \
+            and never leave a placeholder in a reply. For other questions, answer from \
+            what you know.
+            """),
+            ("no grounding", "You are Avyra, a concise, helpful assistant."),
+        ]
+
         private static func run(
             _ script: ConversationScript,
             label: String = "avyra defaults",
+            systemPrompt: String = Self.systemPrompt,
             configuration base: ReferenceStackConfiguration = .avyraDefaults,
             results: ToolResults = .digest,
             sessionCache: FoundationModelsSessionCache? = nil
@@ -336,7 +391,7 @@
             let withReader = results == .digestWithReader
             let tools = scriptTools + (withReader ? [reader.anyTool] : [])
             let configuration = base.with { configuration in
-                configuration.systemPrompt = Self.systemPrompt
+                configuration.systemPrompt = systemPrompt
                 if withReader {
                     configuration.pinnedToolNames.insert(ReadToolResultTool.name)
                 }
@@ -422,6 +477,7 @@
                 milliseconds: Self.milliseconds(clock.now - started),
                 firstTokenMilliseconds: firstToken.map(Self.milliseconds),
                 error: failure,
+                user: turn.user,
                 answer: answer,
                 toolsCalled: called,
                 thermal: Self.thermalState(),
@@ -434,9 +490,10 @@
             var lines = ["## Stress tier on device (FoundationModels)", ""]
             lines.append(
                 "| Script | Stack | Turns | Errors | First error turn | ms/turn, 1st → last tenth | p95 ms | First token p50 ms "
-                    + "| Recall in answers | Old value in answers | Right tool called | Thermal seen | Peak MB |"
+                    + "| Recall in answers | Old value in answers | Right tool called | On topic | Stuck | Made-up °C "
+                    + "| Thermal seen | Peak MB |"
             )
-            lines.append("| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |")
+            lines.append("| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |")
             for run in runs {
                 lines.append(Self.row(run))
             }
@@ -506,6 +563,7 @@
             }
             let toolTurns = turns.filter { !$0.expect.toolsOffered.isEmpty }
             let rightTool = toolTurns.filter { turn in turn.expect.toolsOffered.allSatisfy(turn.toolsCalled.contains) }
+            let quality = Self.quality(turns)
             let thermal = Set(turns.map(\.thermal)).sorted().joined(separator: ", ")
             let peak = run.peakResidentBytes.map { String($0 / 1_048_576) } ?? "-"
             let firstError = turns.firstIndex { $0.error != nil }.map { String($0 + 1) } ?? "-"
@@ -513,7 +571,31 @@
                 + "| \(firstError) "
                 + String(format: "| %.0f → %.0f | %.0f | %.0f ", tenths.first ?? 0, tenths.last ?? 0, p95, firstP50)
                 + "| \(recalled.count) of \(probes.count) | \(stale.count) of \(probes.count) "
-                + "| \(rightTool.count) of \(toolTurns.count) | \(thermal) | \(peak) |"
+                + "| \(rightTool.count) of \(toolTurns.count) "
+                + "| \(quality.onTopic) of \(quality.topics) | \(quality.stuck) of \(quality.topics) | \(quality.madeUp) "
+                + "| \(thermal) | \(peak) |"
+        }
+
+        /// S17: topic questions answered on topic, answered stuck (the
+        /// last tool result or a refusal instead), and answers giving
+        /// a temperature no tool returned (the scripted weather tool
+        /// always returns 20°C).
+        private static func quality(_ turns: [DeviceTurn]) -> (topics: Int, onTopic: Int, stuck: Int, madeUp: Int) {
+            var topics = 0
+            var onTopic = 0
+            var stuck = 0
+            for turn in turns {
+                guard let topic = AnswerQuality.topic(of: turn.user) else {
+                    continue
+                }
+                topics += 1
+                onTopic += AnswerQuality.isOnTopic(turn.answer, topic: topic) ? 1 : 0
+                stuck += AnswerQuality.isStuck(turn.answer, topic: topic) ? 1 : 0
+            }
+            let madeUp = turns.filter {
+                !AnswerQuality.madeUpTemperatures(in: $0.answer, returned: ["20"]).isEmpty
+            }.count
+            return (topics, onTopic, stuck, madeUp)
         }
 
         private static func tenths(_ values: [Double]) -> [Double] {

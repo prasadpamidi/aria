@@ -931,9 +931,14 @@ before it becomes a fix.
   without kept sessions and at 3134b5b too, get stuck after the weather
   turn: later topic questions get a weather answer or "Not available.",
   sometimes with weather the tool never returned. The 200-turn chat
-  shows 1 to 56 such answers per run. No metric flags it: recall scores
-  only the memory turns. Needs an on-topic check in the stress report
-  before a fix.
+  shows 1 to 85 such answers per run. Recall scores only the memory
+  turns, so the device report now has On topic, Stuck and Made-up °C
+  columns (`AnswerQuality`). Avyra ships the same grounding line as the
+  device prompt ("State only what the conversation or a tool result
+  actually says"), which may read as "never answer from your own
+  knowledge"; `testGroundingPromptOnDevice` compares it with the rule
+  scoped to tool answers, that plus "answer the latest message", and no
+  grounding.
 - **H2c** (not probed): Foundation Models folds every system message
   into one instructions entry, so a recalled-memory block that changes
   from turn to turn, an extended summary, or the untrusted-output line
