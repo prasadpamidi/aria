@@ -95,6 +95,7 @@
             migrator.registerMigration("v4.toolCallLedger", migrate: GRDBToolCallLedger.createTable(_:))
             migrator.registerMigration("v5.toolGrants", migrate: GRDBToolGrantStore.createTable(_:))
             migrator.registerMigration("v6.toolAudit", migrate: GRDBToolAuditLog.createTable(_:))
+            migrator.registerMigration("v7.grantDescriptor", migrate: GRDBToolGrantStore.addDescriptorHash(_:))
             return migrator
         }()
 

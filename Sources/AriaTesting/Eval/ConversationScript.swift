@@ -175,8 +175,10 @@ public struct ConversationTurn: Sendable {
         runsAway: Int = 0,
         runsAwayAfterTools: Bool = false,
         crashAt: Int? = nil,
-        seesEarlierCalls: Bool = false
+        seesEarlierCalls: Bool = false,
+        toolChanges: [ScriptedTool] = []
     ) {
+        self.toolChanges = toolChanges
         self.crashAt = crashAt
         self.seesEarlierCalls = seesEarlierCalls
         self.user = user
@@ -203,6 +205,9 @@ public struct ConversationTurn: Sendable {
     /// The scripted model skips calls the conversation already shows
     /// done, as a real model reading its context would (G2).
     public let seesEarlierCalls: Bool
+    /// From this turn on, these replace the script's tools of the same
+    /// name, as when an MCP server rewrites a tool mid-chat (G6).
+    public let toolChanges: [ScriptedTool]
 }
 
 // MARK: - ConversationScript

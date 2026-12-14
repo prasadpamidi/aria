@@ -404,6 +404,7 @@ public enum HarnessHypotheses {
             gateAddsNoModelCalls,
             approvalWaitsButEnds,
             auditKeepsEveryCall,
+            changedToolAsksAgain,
         ]
     }
 

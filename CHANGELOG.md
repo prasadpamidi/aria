@@ -9,6 +9,17 @@ and Aria adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- **Grants are pinned to the tool the user saw (G6).**
+  `ToolDefinition.descriptorHash` fingerprints a tool's name,
+  description, schemas, guidance and effect; a `ToolCard` keeps the
+  original's (`pinnedHash`). A grant stores the hash it was given for, and
+  the gate drops a grant whose tool has changed and asks again
+  (`ToolApprovalRequest.changedSinceGrant`). Audit rows record the hash.
+  `ToolGrantStore` now has `grant(for:threadId:)` and
+  `grant(toolName:threadId:descriptorHash:)` (`isGranted` and the 2-arg
+  `grant` remain as extensions); `GRDBToolGrantStore` adds a column
+  (migration `v7.grantDescriptor`). New G6 eval hypothesis.
+
 - **An audit keeps every tool call (G5).** New `ToolAuditLog`
   (`AgentConfig.toolAudit`): the pipeline appends a `ToolAuditRecord`
   for every call it ends, the FoundationModels session's included, with

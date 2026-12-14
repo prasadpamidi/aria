@@ -53,7 +53,8 @@ public enum ToolCard {
             inputSchema: Self.compactSchema(definition.inputSchema, depth: 0),
             outputSchema: nil,
             promptGuidance: definition.promptGuidance,
-            effect: definition.effect
+            effect: definition.effect,
+            pinnedHash: definition.descriptorHash
         )
         // Compacting a card must not change it, or a provider that
         // compares descriptions would see a new tool every turn.

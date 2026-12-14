@@ -122,16 +122,21 @@ public struct ToolInvocationPipeline: Sendable {
     ///     results should fit the share together.
     ///   - progress: The runaway guard's record of the attempt.
     ///   - effect: What the tool changes, for the gate (G3).
+    ///   - descriptorHash: The tool's `ToolDefinition.descriptorHash`
+    ///     as offered, which grants are bound to (G6).
     ///   - body: Runs the tool.
     public func invoke(
         _ call: ToolCall,
         allowance: ToolResultAllowance? = nil,
         progress: RunawayGuard.Progress? = nil,
         effect: ToolEffect? = nil,
+        descriptorHash: String? = nil,
         _ body: @escaping @Sendable () async throws -> Output
     ) async -> ToolInvocation {
         let audit = self.scope.flatMap { scope in
-            scope.audit.map { AuditTrail(log: $0, scope: scope, call: call, effect: effect) }
+            scope.audit.map {
+                AuditTrail(log: $0, scope: scope, call: call, effect: effect, descriptorHash: descriptorHash)
+            }
         }
         if let scope, let earlier = await Self.interrupted(matching: call, in: scope) {
             let replayed = ToolInvocation(
@@ -165,17 +170,14 @@ public struct ToolInvocationPipeline: Sendable {
         defer { progress?.markFinished() }
         // Decided after the guard counts the call, so a wait for the
         // user reads to the guard as a tool running, not a stall.
-        let decision = await self.scope?.gate?.decide(call, effect: effect, threadId: self.scope?.threadId ?? "")
+        let decision = await self.scope?.gate?.decide(
+            call,
+            effect: effect,
+            descriptorHash: descriptorHash,
+            threadId: self.scope?.threadId ?? ""
+        )
         if let decision, !decision.allowed {
-            let text = ToolGate.deniedText(toolName: call.name, reason: decision.reason)
-            _ = await journal?.write(.finished, text: text, isError: true)
-            let denied = ToolInvocation(
-                call: call,
-                result: ToolExecutionResult(output: .string(text), isError: true),
-                text: text,
-                decision: decision
-            )
-            return await self.end(denied, .denied, audit)
+            return await self.deny(call, decision, journal, audit)
         }
         guard await journal?.write(.started) ?? true else {
             return await self.notRecorded(call, audit)
@@ -262,6 +264,24 @@ public struct ToolInvocationPipeline: Sendable {
             }
             return self.result.isError ? .failed : .succeeded
         }
+    }
+
+    /// A call the gate refused: recorded as finished, never started.
+    private func deny(
+        _ call: ToolCall,
+        _ decision: ToolGate.Decision,
+        _ journal: Journal?,
+        _ audit: AuditTrail?
+    ) async -> ToolInvocation {
+        let text = ToolGate.deniedText(toolName: call.name, reason: decision.reason)
+        _ = await journal?.write(.finished, text: text, isError: true)
+        let denied = ToolInvocation(
+            call: call,
+            result: ToolExecutionResult(output: .string(text), isError: true),
+            text: text,
+            decision: decision
+        )
+        return await self.end(denied, .denied, audit)
     }
 
     private func notRecorded(_ call: ToolCall, _ audit: AuditTrail?) async -> ToolInvocation {
@@ -430,11 +450,12 @@ private final class Race<T: Sendable>: @unchecked Sendable {
 private struct AuditTrail {
     // MARK: Lifecycle
 
-    init(log: any ToolAuditLog, scope: ToolCallScope, call: ToolCall, effect: ToolEffect?) {
+    init(log: any ToolAuditLog, scope: ToolCallScope, call: ToolCall, effect: ToolEffect?, descriptorHash: String?) {
         self.log = log
         self.scope = scope
         self.call = call
         self.effect = effect
+        self.descriptorHash = descriptorHash
     }
 
     // MARK: Internal
@@ -457,7 +478,8 @@ private struct AuditTrail {
             outcome: outcome,
             startedAt: self.startedAt,
             durationMs: Int(elapsed.components.seconds * 1000 + elapsed.components.attoseconds / 1_000_000_000_000_000),
-            resultCharacters: invocation.text.count
+            resultCharacters: invocation.text.count,
+            descriptorHash: self.descriptorHash
         )
         try? await self.log.append(record)
     }
@@ -470,6 +492,7 @@ private struct AuditTrail {
     private let scope: ToolCallScope
     private let call: ToolCall
     private let effect: ToolEffect?
+    private let descriptorHash: String?
     private let startedAt = Date()
     private let started = ContinuousClock.now
 }

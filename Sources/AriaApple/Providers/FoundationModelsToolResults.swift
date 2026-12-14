@@ -15,10 +15,12 @@
     /// thrown error turned into a failed result the model reads, the
     /// result bound (S9/S13), and the runaway guard's call count.
     ///
-    /// `description`, when given and shorter than the tool's own,
-    /// replaces it: `ContextAssembler` sends a `ToolCard` when the full
-    /// definitions don't fit the tool share (S15), and the session tool
-    /// has to say the same thing or the card saves nothing on device.
+    /// `definition` is the tool as the context selected it. Its
+    /// description, when shorter than the tool's own, replaces it:
+    /// `ContextAssembler` sends a `ToolCard` when the full definitions
+    /// don't fit the tool share (S15), and the session tool has to say
+    /// the same thing or the card saves nothing on device. Its effect
+    /// (G3) and descriptor hash (G6) go to the gate.
     ///
     /// `progress` is marked as the session calls the tool and again as
     /// it returns: the model has finished the arguments, which is how
@@ -34,12 +36,11 @@
     func throughPipeline(
         _ tool: any FoundationModels.Tool,
         pipeline: ToolInvocationPipeline,
-        description: String? = nil,
+        definition: ToolDefinition? = nil,
         progress: RunawayGuard.Progress? = nil,
-        allowance: ToolResultAllowance? = nil,
-        effect: ToolEffect? = nil
+        allowance: ToolResultAllowance? = nil
     ) -> any FoundationModels.Tool {
-        let shorter = description.flatMap { $0.count < tool.description.count ? $0 : nil }
+        let shorter = definition.map(\.description).flatMap { $0.count < tool.description.count ? $0 : nil }
         func wrap(_ base: some FoundationModels.Tool) -> any FoundationModels.Tool {
             PipelinedTool(
                 base: base,
@@ -47,7 +48,8 @@
                 descriptionOverride: shorter,
                 progress: progress,
                 allowance: allowance,
-                effect: effect
+                effect: definition?.effect,
+                descriptorHash: definition?.descriptorHash
             )
         }
         return wrap(tool)
@@ -72,6 +74,9 @@
         /// What the tool changes, as the caller's definition declares it,
         /// for the run's gate (G3).
         var effect: ToolEffect?
+        /// The definition's descriptor hash, which grants are bound to
+        /// (G6).
+        var descriptorHash: String?
 
         var name: String { self.base.name }
         var description: String { self.descriptionOverride ?? self.base.description }
@@ -111,7 +116,8 @@
                 call,
                 allowance: self.allowance,
                 progress: self.progress,
-                effect: self.effect
+                effect: self.effect,
+                descriptorHash: self.descriptorHash
             ) {
                 try await .text(Self.text(of: base.call(arguments: arguments)))
             }

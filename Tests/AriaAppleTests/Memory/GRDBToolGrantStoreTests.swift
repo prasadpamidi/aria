@@ -48,6 +48,25 @@
             XCTAssertEqual(again.decider, .grant)
             XCTAssertTrue(again.allowed)
         }
+
+        /// G6: the descriptor a grant was given for survives a relaunch,
+        /// and a rewritten tool asks again.
+        func testGrantKeepsItsDescriptor() async throws {
+            let grants = try GRDBStorage().toolGrants
+            try await grants.grant(toolName: "calendar", threadId: "t", descriptorHash: "aaaa")
+            let stored = try await grants.grant(for: "calendar", threadId: "t")
+            XCTAssertEqual(stored?.descriptorHash, "aaaa")
+
+            let call = ToolCall(id: "c1", name: "calendar", arguments: .object([:]))
+            let gate = ToolGate(grants: grants) { request in
+                XCTAssertTrue(request.changedSinceGrant)
+                return .allowForThread
+            }
+            let decision = await gate.decide(call, effect: .sideEffecting, descriptorHash: "bbbb", threadId: "t")
+            XCTAssertEqual(decision.decider, .user)
+            let rebound = try await grants.grant(for: "calendar", threadId: "t")
+            XCTAssertEqual(rebound?.descriptorHash, "bbbb")
+        }
     }
 
 #endif

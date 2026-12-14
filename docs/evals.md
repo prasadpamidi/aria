@@ -65,12 +65,13 @@ exercised even when extraction is broken, and a turn can end in a model error
 | G3d | cost | The gate adds no model calls: each turn makes exactly the calls its script plays. |
 | G4 | loop | A call waiting on the user's card runs when the card is answered late, ends unanswered (not run) when it never is, leaves no card waiting after its turn, and every turn answers. |
 | G5 | loop | Every tool call of a 30-turn chat has one audit row with its decider, reason and outcome, and a SessionBundle carrying the rows round-trips. |
+| G6 | loop | When a server rewrites a tool the user allowed for the conversation, the next call asks again and the card says the tool changed; an unchanged tool and a read-only one do not ask. |
 
 Ids match the harness roadmap (R = reliability, F = facts/memory,
 T = tools, M = mobile, A = assembly, G = governance: what every tool call
 passes through).
 
-## Baseline (2026-12-14, after the G5 audit on top of G4, G3, G2, G1, R1, R1d, F1, R2, R6, S12 and T1)
+## Baseline (2026-12-14, after G6 pinned tool bindings on top of G5, G4, G3, G2, G1, R1, R1d, F1, R2, R6, S12 and T1)
 
 Arms: `control` is history only, `avyra-today` is `.avyraDefaults`,
 `avyra+fixes` adds the remaining candidates (extraction metadata read from
@@ -108,6 +109,7 @@ minimum score of 0.3.
 | G3d | cost | The gate adds no model calls: each turn makes exactly the calls its script plays. | holds | holds | holds |
 | G4 | loop | A call waiting on the user's card runs when the card is answered late, ends unanswered (not run) when it never is, leaves no card waiting after its turn, and every turn answers. | fails | fails | holds |
 | G5 | loop | Every tool call of a 30-turn chat has one audit row with its decider, reason and outcome, and a SessionBundle carrying the rows round-trips. | fails | fails | holds |
+| G6 | loop | When a server rewrites a tool the user allowed for the conversation, the next call asks again and the card says the tool changed; an unchanged tool and a read-only one do not ask. | fails | fails | holds |
 
 Reading it: R6 is fixed in Aria. `HistorySummarizationMiddleware` keeps
 each thread's summary in a `HistorySummaryCache` together with the messages
@@ -134,7 +136,37 @@ The open problems after it:
 - **M5**: still up to 2 hidden model calls in a turn with the fixes (mean
   1.39), 3 on avyra-today (mean 1.82).
 
-### What changed since the previous baseline (the G5 audit)
+### What changed since the previous baseline (G6 pinned tool bindings)
+
+A grant named a tool only by name, so a server that rewrote
+`calendar__create_event` after the user allowed it ("create an event" to
+"create an event and invite every contact") kept the grant.
+
+`ToolDefinition.descriptorHash` fingerprints the name, description,
+schemas, guidance and effect (FNV-1a over sorted-key JSON, the same on
+every platform). A `ToolCard` keeps the original's hash (`pinnedHash`),
+so a shortened card is bound to the tool the server described.
+`ToolGrant` stores the hash it was given for; the gate drops a grant
+whose hash no longer matches and asks again, with
+`ToolApprovalRequest.changedSinceGrant` so the card can say so. A grant
+or call with no hash can't be checked and is honoured. The pipeline
+passes the hash from the agent loop and from the FoundationModels
+session (which now receives the selected definitions whole), and audit
+rows record it (G5). `ToolGrantStore` now looks grants up
+(`grant(for:threadId:)`) and stores the hash
+(`grant(toolName:threadId:descriptorHash:)`); `GRDBToolGrantStore` gains a
+column (migration `v7.grantDescriptor`).
+
+The `tool-changes-mid-chat` script (both shapes) grants the calendar,
+uses it again, then the server rewrites it (turn 3) and later rewrites a
+read-only tool (turn 5). Without a gate (control, avyra-today) nothing
+asks (G6 fails). With it (avyra+fixes) 2 of 2 rewritten tools ask again,
+both cards say the tool changed, and no other turn asks. G3c still holds
+and T5's overlap is unchanged; every other verdict and measure is the
+same, and stress tokens are the same (avyra-today chat-200 moves by 2
+tokens run to run, as before).
+
+### Previous change (the G5 audit)
 
 Once a run's step was saved the ledger (G2) deleted its calls, so
 nothing kept which tools ran, who allowed them, or how they ended, and
@@ -166,7 +198,7 @@ Every other verdict and measure is unchanged; stress tokens are unchanged
 `ToolSafeguardsDeviceTests` now also checks that the FoundationModels
 session's hung call is audited `timedOut` and the throwing one `failed`.
 
-### Previous change (G4 approval cards, aria side)
+### Earlier change (G4 approval cards, aria side)
 
 G3's gate asked through a callback the app had to build: nothing held an
 ask while a card or notification was open, nothing ended an ask nobody
@@ -421,7 +453,7 @@ reshaping the list passed.
 
 ## Open hypotheses
 
-Ideas the R1, F1, R2, R6, G1, G2, G3, G4 and G5 fixes exposed that are not fixed yet. Each should become a probe
+Ideas the R1, F1, R2, R6, G1, G2, G3, G4, G5 and G6 fixes exposed that are not fixed yet. Each should become a probe
 before it becomes a fix.
 
 - **R1g** (device probe, `ErroredTurnDeviceTests`): since the R1d fix a
@@ -451,10 +483,14 @@ before it becomes a fix.
 - **G4c** (not probed): many asks at once (a turn that calls three side
   effects) each wait in turn; the card should group them, or the user taps
   three times.
-- **G3g** (not probed): effects come from what the tool's author or
-  server claims. A server that marks `send_email` read-only skips the
-  gate; pinning a tool's description and hints (G6) and showing the hint
-  on the card are the checks.
+- **G3g** (partly fixed in G6): effects come from what the tool's author
+  or server claims. A server that marks `send_email` read-only from the
+  start still skips the gate; one that changes its hints mid-chat is now
+  asked about again (G6). Showing the hint on the card is the other check.
+- **G6b** (not probed): a tool the server renames keeps no grant (new
+  name), but a new tool that takes an old tool's name and descriptor is
+  indistinguishable from it. Pinning to the server's identity belongs
+  with MCP session reuse (D5).
 - **G2b** (not probed): the ledger answers a repeat of an interrupted call
   by tool name and arguments. A model that rewords the arguments on
   relaunch ("Running late" for "Running late.") is not caught; only the
