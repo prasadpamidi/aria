@@ -37,7 +37,8 @@ public struct ToolDefinition: Sendable, Equatable, Codable {
         inputSchema: JSONSchema,
         outputSchema: JSONSchema? = nil,
         promptGuidance: String? = nil,
-        effect: ToolEffect? = nil
+        effect: ToolEffect? = nil,
+        pinnedHash: String? = nil
     ) {
         self.name = name
         self.description = description
@@ -45,6 +46,7 @@ public struct ToolDefinition: Sendable, Equatable, Codable {
         self.outputSchema = outputSchema
         self.promptGuidance = promptGuidance
         self.effect = effect
+        self.pinnedHash = pinnedHash
     }
 
     // MARK: Public
@@ -77,6 +79,53 @@ public struct ToolDefinition: Sendable, Equatable, Codable {
     /// `nil` is unknown, which a `ToolGate` treats like `destructive`,
     /// as MCP's own defaults do.
     public let effect: ToolEffect?
+
+    /// The `descriptorHash` of the definition this one stands for, when
+    /// it is a shortened copy (a `ToolCard`), so the copy is bound to the
+    /// tool the server actually described (G6).
+    public let pinnedHash: String?
+
+    /// A fingerprint of everything the tool's author says about it: name,
+    /// description, schemas, guidance and effect (G6). A grant is bound
+    /// to it, so a server that rewrites a tool after the user allowed it
+    /// is asked about again. Stable across launches and platforms (FNV-1a
+    /// over the definition as sorted-key JSON); a card reports the hash
+    /// of the definition it was made from.
+    public var descriptorHash: String {
+        if let pinnedHash {
+            return pinnedHash
+        }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        let fingerprint = Fingerprint(
+            name: self.name,
+            description: self.description,
+            inputSchema: self.inputSchema,
+            outputSchema: self.outputSchema,
+            promptGuidance: self.promptGuidance,
+            effect: self.effect
+        )
+        let bytes = (try? encoder.encode(fingerprint)) ?? Data(self.name.utf8)
+        var hash: UInt64 = 0xCBF2_9CE4_8422_2325
+        for byte in bytes {
+            hash ^= UInt64(byte)
+            hash = hash &* 0x0000_0100_0000_01B3
+        }
+        let hex = String(hash, radix: 16)
+        return String(repeating: "0", count: 16 - hex.count) + hex
+    }
+
+    // MARK: Private
+
+    /// What `descriptorHash` covers.
+    private struct Fingerprint: Encodable {
+        let name: String
+        let description: String
+        let inputSchema: JSONSchema
+        let outputSchema: JSONSchema?
+        let promptGuidance: String?
+        let effect: ToolEffect?
+    }
 }
 
 // MARK: - ToolEffect

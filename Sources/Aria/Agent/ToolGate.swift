@@ -88,15 +88,36 @@ public struct ToolGate: Sendable {
     }
 
     /// Decide `call` to a tool with `effect` on `threadId`.
-    public func decide(_ call: ToolCall, effect: ToolEffect?, threadId: String) async -> Decision {
-        if await (try? self.grants.isGranted(toolName: call.name, threadId: threadId)) == true {
-            return Decision(allowed: true, decider: .grant, reason: "allowed earlier in this conversation")
+    ///
+    /// `descriptorHash` is the tool's `ToolDefinition.descriptorHash` as
+    /// offered now (G6). A grant given for a different hash is dropped
+    /// and the user is asked again: the tool is no longer the one they
+    /// allowed.
+    public func decide(
+        _ call: ToolCall,
+        effect: ToolEffect?,
+        descriptorHash: String? = nil,
+        threadId: String
+    ) async -> Decision {
+        var changed = false
+        if let grant = await (try? self.grants.grant(for: call.name, threadId: threadId)) ?? nil {
+            if grant.binds(descriptorHash) {
+                return Decision(allowed: true, decider: .grant, reason: "allowed earlier in this conversation")
+            }
+            try? await self.grants.revoke(toolName: call.name, threadId: threadId)
+            changed = true
         }
         switch self.rule(for: call.name, effect: effect) {
         case let .some(decision):
             return decision
         case .none:
-            return await self.ask(call, effect: effect, threadId: threadId)
+            return await self.ask(ToolApprovalRequest(
+                call: call,
+                effect: effect,
+                threadId: threadId,
+                descriptorHash: descriptorHash,
+                changedSinceGrant: changed
+            ))
         }
     }
 
@@ -122,16 +143,25 @@ public struct ToolGate: Sendable {
         }
     }
 
-    private func ask(_ call: ToolCall, effect: ToolEffect?, threadId: String) async -> Decision {
+    private func ask(_ request: ToolApprovalRequest) async -> Decision {
         guard let approver = self.approver else {
-            return Decision(allowed: false, decider: .unanswered, reason: "it needs the user's approval")
+            let reason = request.changedSinceGrant
+                ? "the tool changed since the user allowed it, and it needs their approval again"
+                : "it needs the user's approval"
+            return Decision(allowed: false, decider: .unanswered, reason: reason)
         }
-        let answer = await approver(ToolApprovalRequest(call: call, effect: effect, threadId: threadId))
+        let call = request.call
+        let threadId = request.threadId
+        let answer = await approver(request)
         switch answer {
         case .allowOnce:
             return Decision(allowed: true, decider: .user, reason: "the user allowed it")
         case .allowForThread:
-            try? await self.grants.grant(toolName: call.name, threadId: threadId)
+            try? await self.grants.grant(
+                toolName: call.name,
+                threadId: threadId,
+                descriptorHash: request.descriptorHash
+            )
             return Decision(allowed: true, decider: .user, reason: "the user allowed it for this conversation")
         case let .deny(reason):
             return Decision(allowed: false, decider: .user, reason: reason ?? "the user did not allow it")
@@ -152,10 +182,18 @@ public typealias ToolApprover = @Sendable (ToolApprovalRequest) async -> ToolApp
 public struct ToolApprovalRequest: Sendable {
     // MARK: Lifecycle
 
-    public init(call: ToolCall, effect: ToolEffect?, threadId: String) {
+    public init(
+        call: ToolCall,
+        effect: ToolEffect?,
+        threadId: String,
+        descriptorHash: String? = nil,
+        changedSinceGrant: Bool = false
+    ) {
         self.call = call
         self.effect = effect
         self.threadId = threadId
+        self.descriptorHash = descriptorHash
+        self.changedSinceGrant = changedSinceGrant
     }
 
     // MARK: Public
@@ -163,6 +201,11 @@ public struct ToolApprovalRequest: Sendable {
     public let call: ToolCall
     public let effect: ToolEffect?
     public let threadId: String
+    /// The tool's descriptor as offered now (G6).
+    public let descriptorHash: String?
+    /// The user allowed this tool on the thread before, but the tool has
+    /// changed since: the card should say so (G6).
+    public let changedSinceGrant: Bool
 }
 
 // MARK: - ToolApproval
@@ -186,12 +229,26 @@ public enum ToolApproval: Sendable, Equatable {
 /// asking. Held by the app, not the agent, so a grant outlives the agent
 /// Avyra builds for each send.
 public protocol ToolGrantStore: Sendable {
-    func isGranted(toolName: String, threadId: String) async throws -> Bool
-    func grant(toolName: String, threadId: String) async throws
+    /// The grant for `toolName` on `threadId`, if there is one.
+    func grant(for toolName: String, threadId: String) async throws -> ToolGrant?
+    /// Allow `toolName` on `threadId` without asking, for the tool as
+    /// `descriptorHash` describes it (G6).
+    func grant(toolName: String, threadId: String, descriptorHash: String?) async throws
     func revoke(toolName: String, threadId: String) async throws
     /// The grants on `threadId`, or on every thread when `nil`, oldest
     /// first: what a Settings screen lists for the user to revoke (G4).
     func grants(threadId: String?) async throws -> [ToolGrant]
+}
+
+extension ToolGrantStore {
+    public func isGranted(toolName: String, threadId: String) async throws -> Bool {
+        try await self.grant(for: toolName, threadId: threadId) != nil
+    }
+
+    /// A grant bound to no particular descriptor.
+    public func grant(toolName: String, threadId: String) async throws {
+        try await self.grant(toolName: toolName, threadId: threadId, descriptorHash: nil)
+    }
 }
 
 // MARK: - ToolGrant
@@ -200,10 +257,11 @@ public protocol ToolGrantStore: Sendable {
 public struct ToolGrant: Sendable, Equatable, Codable {
     // MARK: Lifecycle
 
-    public init(toolName: String, threadId: String, grantedAt: Date) {
+    public init(toolName: String, threadId: String, grantedAt: Date, descriptorHash: String? = nil) {
         self.toolName = toolName
         self.threadId = threadId
         self.grantedAt = grantedAt
+        self.descriptorHash = descriptorHash
     }
 
     // MARK: Public
@@ -211,6 +269,19 @@ public struct ToolGrant: Sendable, Equatable, Codable {
     public let toolName: String
     public let threadId: String
     public let grantedAt: Date
+    /// The tool's `descriptorHash` when the user allowed it (G6); `nil`
+    /// binds no descriptor.
+    public let descriptorHash: String?
+
+    /// Whether the grant covers the tool as `descriptorHash` describes
+    /// it now. A grant or a call that names no descriptor can't be
+    /// checked, so it is honoured.
+    public func binds(_ descriptorHash: String?) -> Bool {
+        guard let mine = self.descriptorHash, let theirs = descriptorHash else {
+            return true
+        }
+        return mine == theirs
+    }
 }
 
 // MARK: - InMemoryToolGrantStore
@@ -223,15 +294,18 @@ public actor InMemoryToolGrantStore: ToolGrantStore {
 
     // MARK: Public
 
-    public func isGranted(toolName: String, threadId: String) -> Bool {
-        self.granted.contains { $0.toolName == toolName && $0.threadId == threadId }
+    public func grant(for toolName: String, threadId: String) -> ToolGrant? {
+        self.granted.first { $0.toolName == toolName && $0.threadId == threadId }
     }
 
-    public func grant(toolName: String, threadId: String) {
-        guard !self.isGranted(toolName: toolName, threadId: threadId) else {
-            return
-        }
-        self.granted.append(ToolGrant(toolName: toolName, threadId: threadId, grantedAt: Date()))
+    public func grant(toolName: String, threadId: String, descriptorHash: String?) {
+        self.revoke(toolName: toolName, threadId: threadId)
+        self.granted.append(ToolGrant(
+            toolName: toolName,
+            threadId: threadId,
+            grantedAt: Date(),
+            descriptorHash: descriptorHash
+        ))
     }
 
     public func revoke(toolName: String, threadId: String) {

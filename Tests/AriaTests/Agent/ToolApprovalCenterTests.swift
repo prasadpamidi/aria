@@ -75,9 +75,9 @@ struct ToolApprovalCenterTests {
     @Test("A grant store lists grants for Settings and revokes them")
     func grantsAreListed() async {
         let grants = InMemoryToolGrantStore()
-        await grants.grant(toolName: "mail", threadId: "t1")
-        await grants.grant(toolName: "mail", threadId: "t1")
-        await grants.grant(toolName: "calendar", threadId: "t2")
+        await grants.grant(toolName: "mail", threadId: "t1", descriptorHash: nil)
+        await grants.grant(toolName: "mail", threadId: "t1", descriptorHash: nil)
+        await grants.grant(toolName: "calendar", threadId: "t2", descriptorHash: nil)
         #expect(await grants.grants(threadId: nil).map(\.toolName) == ["mail", "calendar"])
         #expect(await grants.grants(threadId: "t2").map(\.toolName) == ["calendar"])
         await grants.revoke(toolName: "mail", threadId: "t1")

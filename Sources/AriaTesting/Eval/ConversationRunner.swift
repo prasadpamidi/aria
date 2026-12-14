@@ -88,13 +88,15 @@ public enum ConversationRunner {
     ) async -> ConversationTrace {
         let threadId = "eval-\(script.name)"
         let probe = ConversationProbe()
-        let tools = script.tools.map(\.anyTool)
+        var scripted = script.tools
         var expected: [String] = []
         var turns: [TurnTrace] = []
         let killsTheApp = script.turns.contains { $0.crashAt != nil }
         await Self.seed(script.seedMemories, into: system)
 
         for (index, turn) in script.turns.enumerated() {
+            scripted = Self.applying(turn.toolChanges, to: scripted)
+            let tools = scripted.map(\.anyTool)
             let provider = MockLLMProvider(scenes: Self.scenes(for: turn, index: index, in: script))
             let environment = ConversationTurnEnvironment(
                 script: script,
@@ -150,6 +152,11 @@ public enum ConversationRunner {
     }
 
     // MARK: Internal
+
+    /// A server can rewrite its tools between turns (G6).
+    static func applying(_ changes: [ScriptedTool], to tools: [ScriptedTool]) -> [ScriptedTool] {
+        tools.map { tool in changes.first { $0.definition.name == tool.definition.name } ?? tool }
+    }
 
     static func callId(turn: Int, call: Int) -> String {
         "t\(turn)c\(call)"

@@ -25,7 +25,8 @@ public struct ToolAuditRecord: Sendable, Equatable, Codable {
         outcome: ToolCallOutcome,
         startedAt: Date,
         durationMs: Int,
-        resultCharacters: Int
+        resultCharacters: Int,
+        descriptorHash: String? = nil
     ) {
         self.callId = callId
         self.threadId = threadId
@@ -38,6 +39,7 @@ public struct ToolAuditRecord: Sendable, Equatable, Codable {
         self.startedAt = startedAt
         self.durationMs = durationMs
         self.resultCharacters = resultCharacters
+        self.descriptorHash = descriptorHash
     }
 
     // MARK: Public
@@ -57,6 +59,9 @@ public struct ToolAuditRecord: Sendable, Equatable, Codable {
     public let durationMs: Int
     /// The length of the text the model read for the call.
     public let resultCharacters: Int
+    /// The tool's descriptor as it was offered for this call (G6): which
+    /// version of the tool ran.
+    public let descriptorHash: String?
 }
 
 // MARK: - ToolCallOutcome

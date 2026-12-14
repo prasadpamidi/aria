@@ -20,25 +20,27 @@
 
         // MARK: Public
 
-        public func isGranted(toolName: String, threadId: String) async throws -> Bool {
+        public func grant(for toolName: String, threadId: String) async throws -> ToolGrant? {
             try await self.dbQueue.read { db in
-                try Bool.fetchOne(
+                try Row.fetchOne(
                     db,
-                    sql: "SELECT EXISTS(SELECT 1 FROM tool_grants WHERE threadId = ? AND toolName = ?)",
+                    sql: "SELECT * FROM tool_grants WHERE threadId = ? AND toolName = ?",
                     arguments: [threadId, toolName]
-                ) ?? false
+                ).map(Self.grant(from:))
             }
         }
 
-        public func grant(toolName: String, threadId: String) async throws {
+        public func grant(toolName: String, threadId: String, descriptorHash: String?) async throws {
             let now = Date().timeIntervalSince1970
             try await self.dbQueue.write { db in
                 try db.execute(
                     sql: """
-                    INSERT INTO tool_grants (threadId, toolName, grantedAt) VALUES (?, ?, ?)
-                    ON CONFLICT(threadId, toolName) DO NOTHING
+                    INSERT INTO tool_grants (threadId, toolName, grantedAt, descriptorHash) VALUES (?, ?, ?, ?)
+                    ON CONFLICT(threadId, toolName) DO UPDATE SET
+                        grantedAt = excluded.grantedAt,
+                        descriptorHash = excluded.descriptorHash
                     """,
-                    arguments: [threadId, toolName, now]
+                    arguments: [threadId, toolName, now, descriptorHash]
                 )
             }
         }
@@ -59,13 +61,7 @@
                     sql: "SELECT * FROM tool_grants WHERE ? IS NULL OR threadId = ? ORDER BY rowId ASC",
                     arguments: [threadId, threadId]
                 )
-                return rows.map { row in
-                    ToolGrant(
-                        toolName: row["toolName"],
-                        threadId: row["threadId"],
-                        grantedAt: Date(timeIntervalSince1970: row["grantedAt"])
-                    )
-                }
+                return rows.map(Self.grant(from:))
             }
         }
 
@@ -81,9 +77,25 @@
             }
         }
 
+        /// G6: a grant remembers the descriptor it was given for.
+        static func addDescriptorHash(_ db: Database) throws {
+            try db.alter(table: "tool_grants") { table in
+                table.add(column: "descriptorHash", .text)
+            }
+        }
+
         // MARK: Private
 
         private let dbQueue: DatabaseQueue
+
+        private static func grant(from row: Row) -> ToolGrant {
+            ToolGrant(
+                toolName: row["toolName"],
+                threadId: row["threadId"],
+                grantedAt: Date(timeIntervalSince1970: row["grantedAt"]),
+                descriptorHash: row["descriptorHash"]
+            )
+        }
     }
 
 #endif

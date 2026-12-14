@@ -456,12 +456,10 @@
             progress: RunawayGuard.Progress
         ) -> [any FoundationModels.Tool] {
             let readerAvailable = tools.contains { $0.name == ReadToolResultTool.name }
-            let descriptions = Dictionary(
-                selection.map { ($0.name, $0.definition.description) },
-                uniquingKeysWith: { first, _ in first }
-            )
-            let effects = Dictionary(
-                selection.compactMap { tool in tool.definition.effect.map { (tool.name, $0) } },
+            // The definitions as selected (cards included): their
+            // descriptions, effects (G3) and descriptor hashes (G6).
+            let definitions = Dictionary(
+                selection.map { ($0.name, $0.definition) },
                 uniquingKeysWith: { first, _ in first }
             )
             let allowance = ToolResultAllowance(policy: self.toolResultPolicy)
@@ -475,10 +473,9 @@
                 throughPipeline(
                     tool,
                     pipeline: pipeline,
-                    description: descriptions[tool.name],
+                    definition: definitions[tool.name],
                     progress: progress,
-                    allowance: allowance,
-                    effect: effects[tool.name]
+                    allowance: allowance
                 )
             }
         }

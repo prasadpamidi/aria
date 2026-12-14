@@ -35,6 +35,9 @@ public struct ProbeSnapshot: Sendable {
     /// Asks whose wait ended (answered, timed out or cancelled), in
     /// order (G4). An ask missing here was still waiting.
     public var approvalsEnded: [String] = []
+    /// Tools whose card said the tool changed since the user allowed it
+    /// (G6).
+    public var changedToolAsks: [String] = []
     /// Audit rows the system wrote this turn (G5).
     public var auditRecords: [ToolAuditRecord] = []
 }
@@ -69,8 +72,13 @@ public final class ConversationProbe: @unchecked Sendable {
     /// Pass as `AgentConfig(onToolInvocation:)` or
     /// `ToolInvocationPipeline(onInvocation:)`.
     /// The gate asked the user about `toolName`.
-    public func recordApprovalAsk(_ toolName: String) {
-        self.locked { self.approvalAsks.append(toolName) }
+    public func recordApprovalAsk(_ toolName: String, changedSinceGrant: Bool = false) {
+        self.locked {
+            self.approvalAsks.append(toolName)
+            if changedSinceGrant {
+                self.changedToolAsks.append(toolName)
+            }
+        }
     }
 
     /// The system's audit log wrote `record`.
@@ -131,6 +139,8 @@ public final class ConversationProbe: @unchecked Sendable {
             self.approvalsEnded = []
             snapshot.auditRecords = self.auditRecords
             self.auditRecords = []
+            snapshot.changedToolAsks = self.changedToolAsks
+            self.changedToolAsks = []
             self.recalled = []
             self.allocations = []
             self.proposals = []
@@ -157,6 +167,7 @@ public final class ConversationProbe: @unchecked Sendable {
     private var approvalAsks: [String] = []
     private var approvalsEnded: [String] = []
     private var auditRecords: [ToolAuditRecord] = []
+    private var changedToolAsks: [String] = []
 
     private func locked<T>(_ body: () -> T) -> T {
         self.lock.lock()

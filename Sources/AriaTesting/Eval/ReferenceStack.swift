@@ -246,7 +246,7 @@ public enum ReferenceStack {
         let latency = script.approvalLatency
         let center = ToolApprovalCenter(timeout: script.approvalTimeout)
         return ToolGate(mode: .auto, grants: grants) { request in
-            probe.recordApprovalAsk(request.call.name)
+            probe.recordApprovalAsk(request.call.name, changedSinceGrant: request.changedSinceGrant)
             let answer = approvals[request.call.name] ?? .allowOnce
             if answer != .noAnswer {
                 Task { await Self.tap(answer, on: request.call.id, in: center, after: latency) }
