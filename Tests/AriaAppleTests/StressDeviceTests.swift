@@ -374,7 +374,7 @@
         private static func run(
             _ script: ConversationScript,
             label: String = "avyra defaults",
-            systemPrompt: String = Self.systemPrompt,
+            systemPrompt: String = StressDeviceTests.systemPrompt,
             configuration base: ReferenceStackConfiguration = .avyraDefaults,
             results: ToolResults = .digest,
             sessionCache: FoundationModelsSessionCache? = nil
