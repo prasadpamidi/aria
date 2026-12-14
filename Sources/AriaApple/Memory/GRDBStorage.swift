@@ -61,6 +61,12 @@
             GRDBToolGrantStore(dbQueue: self.dbQueue)
         }
 
+        /// A `ToolAuditLog` writing to this storage (G5): pass it as
+        /// `AgentConfig.toolAudit`.
+        public var toolAudit: GRDBToolAuditLog {
+            GRDBToolAuditLog(dbQueue: self.dbQueue)
+        }
+
         /// A `VectorStore` writing to this storage. Pass the
         /// dimensionality of the embedder you intend to use; one storage
         /// can host vectors at multiple dimensionalities — items with
@@ -88,6 +94,7 @@
             migrator.registerMigration("v3.embedderIdentity", migrate: Self.migrateV3EmbedderIdentity(_:))
             migrator.registerMigration("v4.toolCallLedger", migrate: GRDBToolCallLedger.createTable(_:))
             migrator.registerMigration("v5.toolGrants", migrate: GRDBToolGrantStore.createTable(_:))
+            migrator.registerMigration("v6.toolAudit", migrate: GRDBToolAuditLog.createTable(_:))
             return migrator
         }()
 

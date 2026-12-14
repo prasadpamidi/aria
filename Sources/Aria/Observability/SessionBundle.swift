@@ -19,13 +19,15 @@ public struct SessionBundle: Codable, Sendable, Equatable {
         createdAt: Date = Date(),
         version: String = "1",
         agent: AgentRecord? = nil,
-        stateGraph: StateGraphRecord? = nil
+        stateGraph: StateGraphRecord? = nil,
+        toolAudit: [ToolAuditRecord]? = nil
     ) {
         self.id = id
         self.createdAt = createdAt
         self.version = version
         self.agent = agent
         self.stateGraph = stateGraph
+        self.toolAudit = toolAudit
     }
 
     // MARK: Public
@@ -36,6 +38,10 @@ public struct SessionBundle: Codable, Sendable, Equatable {
     public let version: String
     public let agent: AgentRecord?
     public let stateGraph: StateGraphRecord?
+    /// Every tool call on the thread with who allowed it and how it
+    /// ended (G5), when the exporter attached them. Absent in bundles
+    /// written before G5.
+    public let toolAudit: [ToolAuditRecord]?
 }
 
 // MARK: - AgentRecord

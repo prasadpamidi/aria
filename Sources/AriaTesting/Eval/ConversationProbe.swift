@@ -35,6 +35,8 @@ public struct ProbeSnapshot: Sendable {
     /// Asks whose wait ended (answered, timed out or cancelled), in
     /// order (G4). An ask missing here was still waiting.
     public var approvalsEnded: [String] = []
+    /// Audit rows the system wrote this turn (G5).
+    public var auditRecords: [ToolAuditRecord] = []
 }
 
 // MARK: - ConversationProbe
@@ -69,6 +71,11 @@ public final class ConversationProbe: @unchecked Sendable {
     /// The gate asked the user about `toolName`.
     public func recordApprovalAsk(_ toolName: String) {
         self.locked { self.approvalAsks.append(toolName) }
+    }
+
+    /// The system's audit log wrote `record`.
+    public func recordAudit(_ record: ToolAuditRecord) {
+        self.locked { self.auditRecords.append(record) }
     }
 
     /// The gate's ask about `toolName` stopped waiting.
@@ -122,6 +129,8 @@ public final class ConversationProbe: @unchecked Sendable {
             self.approvalAsks = []
             snapshot.approvalsEnded = self.approvalsEnded
             self.approvalsEnded = []
+            snapshot.auditRecords = self.auditRecords
+            self.auditRecords = []
             self.recalled = []
             self.allocations = []
             self.proposals = []
@@ -147,6 +156,7 @@ public final class ConversationProbe: @unchecked Sendable {
     private var toolInvocations: [ToolInvocation] = []
     private var approvalAsks: [String] = []
     private var approvalsEnded: [String] = []
+    private var auditRecords: [ToolAuditRecord] = []
 
     private func locked<T>(_ body: () -> T) -> T {
         self.lock.lock()

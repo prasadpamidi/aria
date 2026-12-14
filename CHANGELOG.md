@@ -9,6 +9,16 @@ and Aria adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- **An audit keeps every tool call (G5).** New `ToolAuditLog`
+  (`AgentConfig.toolAudit`): the pipeline appends a `ToolAuditRecord`
+  for every call it ends, the FoundationModels session's included, with
+  the gate's decision (decider and reason), a `ToolCallOutcome`, timing
+  and result size, keyed by the ledger's call and run ids.
+  `SessionBundle.toolAudit` exports the rows (`including(toolAudit:)`;
+  older bundles still decode). AriaApple adds `GRDBToolAuditLog`
+  (`GRDBStorage.toolAudit`, migration `v6.toolAudit`). New G5 eval
+  hypothesis.
+
 - **Approval cards the app can answer, late or never (G4).** New
   `ToolApprovalCenter` holds each gate ask as a `PendingToolApproval`
   until the app's card or notification answers it; an ask nobody answers

@@ -64,19 +64,21 @@ exercised even when extraction is broken, and a turn can end in a model error
 | G3c | loop | A tool allowed for the conversation is not asked about again, though each send builds a new agent. |
 | G3d | cost | The gate adds no model calls: each turn makes exactly the calls its script plays. |
 | G4 | loop | A call waiting on the user's card runs when the card is answered late, ends unanswered (not run) when it never is, leaves no card waiting after its turn, and every turn answers. |
+| G5 | loop | Every tool call of a 30-turn chat has one audit row with its decider, reason and outcome, and a SessionBundle carrying the rows round-trips. |
 
 Ids match the harness roadmap (R = reliability, F = facts/memory,
 T = tools, M = mobile, A = assembly, G = governance: what every tool call
 passes through).
 
-## Baseline (2026-12-14, after G4 approval cards on top of G3, G2, G1, R1, R1d, F1, R2, R6, S12 and T1)
+## Baseline (2026-12-14, after the G5 audit on top of G4, G3, G2, G1, R1, R1d, F1, R2, R6, S12 and T1)
 
 Arms: `control` is history only, `avyra-today` is `.avyraDefaults`,
 `avyra+fixes` adds the remaining candidates (extraction metadata read from
 the source message, F1c; one `HistorySummaryCache` shared across sends, R6;
 a `ToolCallLedger` passed to the agent and to history, G2; a `ToolGate` in
 `.auto` mode with one grant store for the conversation, asking through a
-`ToolApprovalCenter` the scripted user answers, G3 and G4) and a RAG
+`ToolApprovalCenter` the scripted user answers, G3 and G4; a
+`ToolAuditLog` for the conversation, G5) and a RAG
 minimum score of 0.3.
 
 | Id | Layer | Claim | control | avyra-today | avyra+fixes |
@@ -105,6 +107,7 @@ minimum score of 0.3.
 | G3c | loop | A tool allowed for the conversation is not asked about again, though each send builds a new agent. | inconclusive | inconclusive | holds |
 | G3d | cost | The gate adds no model calls: each turn makes exactly the calls its script plays. | holds | holds | holds |
 | G4 | loop | A call waiting on the user's card runs when the card is answered late, ends unanswered (not run) when it never is, leaves no card waiting after its turn, and every turn answers. | fails | fails | holds |
+| G5 | loop | Every tool call of a 30-turn chat has one audit row with its decider, reason and outcome, and a SessionBundle carrying the rows round-trips. | fails | fails | holds |
 
 Reading it: R6 is fixed in Aria. `HistorySummarizationMiddleware` keeps
 each thread's summary in a `HistorySummaryCache` together with the messages
@@ -131,7 +134,39 @@ The open problems after it:
 - **M5**: still up to 2 hidden model calls in a turn with the fixes (mean
   1.39), 3 on avyra-today (mean 1.82).
 
-### What changed since the previous baseline (G4 approval cards, aria side)
+### What changed since the previous baseline (the G5 audit)
+
+Once a run's step was saved the ledger (G2) deleted its calls, so
+nothing kept which tools ran, who allowed them, or how they ended, and
+`SessionBundle` had only the message log.
+
+New core `ToolAuditLog` (`AgentConfig.toolAudit`, bound in the run's
+`ToolCallScope` like the ledger and gate). The pipeline appends one
+`ToolAuditRecord` at every exit: call id and run id (the ledger's join
+keys), tool, arguments, declared effect, the gate's `Decision` (with no
+gate, the rule "no gate"; for a call stopped before the gate, the reason
+it never got there), `ToolCallOutcome` (`succeeded`, `failed`,
+`timedOut`, `cancelled`, `denied`, `notRun`, `replayed`), start time,
+duration and the length of the text the model read. It keeps the size of
+a result, not the result. Calls the FoundationModels session runs are
+audited the same way. A row that can't be written is dropped rather than
+failing a call that already ended. `SessionBundle.toolAudit` (optional,
+so older bundles still decode) carries the rows; `including(toolAudit:)`
+attaches a thread's rows for export. AriaApple adds `GRDBToolAuditLog`
+(`GRDBStorage.toolAudit`, migration `v6.toolAudit`, `delete(threadId:)`).
+
+The `audited-chat-30` script (both shapes) makes 36 calls per shape that
+succeed, are allowed, refused, fail and time out. Without an audit
+(control, avyra-today) 0 of 72 calls have a row (G5 fails). With it
+(avyra+fixes) 72 of 72 have exactly one row, every row has a decider and
+reason, every outcome matches the script, and both bundles round-trip.
+Every other verdict and measure is unchanged; stress tokens are unchanged
+(avyra-today chat-200 moves between 493 and 495 tokens run to run).
+
+`ToolSafeguardsDeviceTests` now also checks that the FoundationModels
+session's hung call is audited `timedOut` and the throwing one `failed`.
+
+### Previous change (G4 approval cards, aria side)
 
 G3's gate asked through a callback the app had to build: nothing held an
 ask while a card or notification was open, nothing ended an ask nobody
@@ -169,7 +204,7 @@ The Avyra card itself (chat and agent runs, Settings grants, the
 notification) waits for the aria release, since Avyra pins a tagged
 aria.
 
-### Previous change (the G3 tool gate)
+### Earlier change (the G3 tool gate)
 
 Nothing decided whether a tool call could run: whatever the model asked
 for ran, sends and deletes included, and Avyra's chat had no approval
@@ -386,7 +421,7 @@ reshaping the list passed.
 
 ## Open hypotheses
 
-Ideas the R1, F1, R2, R6, G1, G2, G3 and G4 fixes exposed that are not fixed yet. Each should become a probe
+Ideas the R1, F1, R2, R6, G1, G2, G3, G4 and G5 fixes exposed that are not fixed yet. Each should become a probe
 before it becomes a fix.
 
 - **R1g** (device probe, `ErroredTurnDeviceTests`): since the R1d fix a
@@ -406,6 +441,13 @@ before it becomes a fix.
   is suspended. The center lives in the app's process, so the answer only
   lands if iOS resumes the app before the timeout; a run iOS ends while it
   waits is G3e's case. Needs the device and the Avyra card.
+- **G5b** (not probed): an audit row is written when the call ends, so a
+  call the app is killed during has a ledger record (G2) but no audit row
+  until the next run replays it (`replayed`). The started call itself is
+  missing from the audit.
+- **G5c** (not probed): rows keep the arguments whole, and arguments can
+  hold what the user typed (an email body). Guardrails (G7) should redact
+  them before they are stored.
 - **G4c** (not probed): many asks at once (a turn that calls three side
   effects) each wait in turn; the card should group them, or the user taps
   three times.
