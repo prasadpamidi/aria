@@ -18,6 +18,19 @@ and Aria adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- **Repeat guard (S17).** `RepeatGuard` / `RepeatGuardedProvider` (core)
+  hold a reply while it still reads as the start of an earlier answer to
+  a different question, or of the question itself, and let it through the
+  moment it differs. A reply that ends as a whole repeat is never shown:
+  the request goes once more without the turns that gave that answer and
+  with a note to answer the latest message; whatever comes back shows. A
+  reply after a tool ran this turn, to the same question asked again, or
+  under 12 characters is left alone. `FoundationModelsProvider` applies
+  it by default (`repeatGuard`, `nil` to turn off). On device a 200-turn
+  chat had copy loops on 54 of 177 topic answers in three bouts, each
+  broken only by a tool turn. New eval hypothesis S17 (candidate
+  `.repeatGuard`): fails on control and avyra-today, holds with the fix.
+
 - **Stuck-answer checks (S17).** `AnswerQuality` (AriaTesting) reads
   device answers for topic questions answered on topic, refused or
   echoed, or answered with the last tool result, and for values no tool

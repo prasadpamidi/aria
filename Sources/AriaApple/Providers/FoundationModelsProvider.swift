@@ -134,6 +134,15 @@
         /// conversation, or keep the provider.
         public var sessionCache: FoundationModelsSessionCache?
 
+        /// Catches a reply that only repeats an earlier answer to another
+        /// question, or echoes the question, and asks again before it
+        /// shows (S17). On by default: the system model falls into such
+        /// loops in long chats and stays there until a tool result
+        /// changes the context. `nil` turns it off.
+        public var repeatGuard: RepeatGuard? = RepeatGuard(onRepeat: { _ in
+            fmLog.error("reply repeated an earlier answer; asking again")
+        })
+
         public func stream(
             messages: [Message],
             tools _: [ToolDefinition],
@@ -702,6 +711,21 @@
         func streamCore(
             messages: [Message],
             executableTools: [AnyTool],
+            honourSelection: Bool,
+            options: Aria.GenerationOptions
+        ) -> AsyncThrowingStream<ProviderEvent, any Error> {
+            guard let repeatGuard = self.repeatGuard else {
+                return self.guardedStream(messages, executableTools, honourSelection: honourSelection, options: options)
+            }
+            return repeatGuard.stream(messages: messages) { sent in
+                self.guardedStream(sent, executableTools, honourSelection: honourSelection, options: options)
+            }
+        }
+
+        /// One request under `runawayGuard`.
+        private func guardedStream(
+            _ messages: [Message],
+            _ executableTools: [AnyTool],
             honourSelection: Bool,
             options: Aria.GenerationOptions
         ) -> AsyncThrowingStream<ProviderEvent, any Error> {

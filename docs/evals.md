@@ -959,6 +959,17 @@ before it becomes a fix.
   instead). Also seen: "Actually I moved to Austin" answered "You live in
   Dublin." in 14 of 16 arms (unscored), and the final location probe
   often says the previous city.
+- **S17 fix** (`RepeatGuard`): the 200-turn Mac run at 3fd9445 showed what
+  the stuck answers are: three bouts (turns 5–12, 64–87, 114–137) where
+  the model copied its previous reply ("Clear, 20°C, wind 10 km/h.") or
+  echoed the question, each ended only by a tool turn; the echo bout
+  swallowed "I moved to Austin", so three later location probes missed.
+  Hypothesis S17 (script `repeating-replies`, the model copying the last
+  plain reply on three topic turns beside right repeats) fails on control
+  and avyra-today (0 of 6 copies caught), holds on avyra+fixes (6 of 6, no
+  extra call on right repeats); no other verdict moved. Not covered: the
+  refusal style on Avyra's stack ("I cannot provide information about
+  beekeeping"), which differs turn to turn.
 - **H2c** (not probed): Foundation Models folds every system message
   into one instructions entry, so a recalled-memory block that changes
   from turn to turn, an extended summary, or the untrusted-output line

@@ -157,6 +157,39 @@
             ]
         }
 
+        /// S17 fix: the long chat with the repeat guard off and on,
+        /// interleaved (off, on, on, off). Read Stuck and On topic, recall
+        /// (a swallowed "I moved" costs every later probe), and the notes'
+        /// count of replies asked again.
+        func testRepeatGuardOnDevice() async throws {
+            let turns = ProcessInfo.processInfo.environment["ARIA_STRESS_DEVICE_TURNS"].flatMap(Int.init) ?? 100
+            var runs: [DeviceRun] = []
+            var notes = ["", "Repeat guard (S17):", ""]
+            for guarded in [false, true, true, false] {
+                let counter = RepeatCounter()
+                let label = guarded ? "repeat guard on" : "repeat guard off"
+                runs.append(await Self.run(
+                    StressFixtures.longChat(turns: turns),
+                    label: label,
+                    repeatGuard: guarded,
+                    repeats: counter
+                ))
+                if guarded {
+                    notes.append("- \(label) (run \(runs.count)): \(counter.count) replies asked again")
+                }
+            }
+            try Self.publish(runs, notes: notes)
+        }
+
+        final class RepeatCounter: @unchecked Sendable {
+            private let lock = NSLock()
+            private var value = 0
+            var count: Int { self.lock.withLock { self.value } }
+            func add() {
+                self.lock.withLock { self.value += 1 }
+            }
+        }
+
         /// H2: one session cache held for the whole chat, so a turn that
         /// only adds to the last request continues the model's session,
         /// against a fresh cache per turn as Avyra's per-send provider
@@ -464,7 +497,9 @@
             systemPrompt: String = StressDeviceTests.systemPrompt,
             configuration base: ReferenceStackConfiguration = .avyraDefaults,
             results: ToolResults = .digest,
-            sessionCache: FoundationModelsSessionCache? = nil
+            sessionCache: FoundationModelsSessionCache? = nil,
+            repeatGuard: Bool = true,
+            repeats: RepeatCounter? = nil
         ) async -> DeviceRun {
             let history = InMemoryChatHistory()
             let embedder = BagOfWordsEmbedder()
@@ -506,6 +541,7 @@
                 if let sessionCache {
                     model.sessionCache = sessionCache
                 }
+                model.repeatGuard = repeatGuard ? RepeatGuard(onRepeat: { _ in repeats?.add() }) : nil
                 let provider = RecordingProvider(inner: model, recorder: recorder)
                 let agent = ReferenceStack.agent(
                     configuration.with { configuration in

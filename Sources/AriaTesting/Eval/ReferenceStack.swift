@@ -113,6 +113,11 @@ public struct ReferenceStackConfiguration: Sendable {
         /// window and summary trigger scaled to it. Avyra runs every turn
         /// on device today.
         case routing
+        /// A `RepeatGuard` in front of the model: a reply that only
+        /// repeats an earlier answer to another question, or echoes the
+        /// question, is asked again before it shows (S17). Avyra has none
+        /// today.
+        case repeatGuard
     }
 
     public struct Summarization: Sendable {
@@ -163,7 +168,8 @@ public struct ReferenceStackConfiguration: Sendable {
             .deviceConditions,
             .tokenCalibration,
             .cloudFallback,
-            .routing
+            .routing,
+            .repeatGuard
         ]
         $0.ragMinimumScore = 0.3
     }
@@ -565,9 +571,10 @@ public enum ReferenceStack {
         let model = CrashableProvider(scripted)
         let guarded: any LLMProvider = configuration.runawayGuard
             .map { RunawayGuardedProvider(model, guard: $0) } ?? model
-        return configuration.candidates.contains(.cloudFallback)
+        let tiered: any LLMProvider = configuration.candidates.contains(.cloudFallback)
             ? TieredLLMProvider.withFallback(primary: guarded, fallback: guarded)
             : guarded
+        return configuration.candidates.contains(.repeatGuard) ? RepeatGuardedProvider(tiered) : tiered
     }
 
     // MARK: Private

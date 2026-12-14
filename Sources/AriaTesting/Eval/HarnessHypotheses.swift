@@ -417,6 +417,7 @@ public enum HarnessHypotheses {
             cloudOutageFallsBack,
             turnsRouteByConditionsAndSize,
             requestsExtendPrevious,
+            repeatsAskedAgain,
         ]
     }
 

@@ -168,6 +168,10 @@ public struct ConversationTurn: Sendable {
     ///     conversation shows done (`SeesEarlierCallsModel`).
     ///   - conditions: The device's conditions for this turn (D2).
     ///   - failsOnCall: This model call fails once with `failure` (D3).
+    ///   - repeatsOnce: The turn's first model call repeats the last
+    ///     plain reply in its request, or echoes the question when there
+    ///     is none, as the device model does in a loop (S17); asked
+    ///     again, it plays the turn as scripted.
     public init(
         _ user: String,
         calls: [ScriptedToolCall] = [],
@@ -182,8 +186,10 @@ public struct ConversationTurn: Sendable {
         conditions: DeviceConditions? = nil,
         failsOnCall: Int? = nil,
         failure: ScriptedModelFailure = .overflow,
-        expectsTier: ModelTier? = nil
+        expectsTier: ModelTier? = nil,
+        repeatsOnce: Bool = false
     ) {
+        self.repeatsOnce = repeatsOnce
         self.expectsTier = expectsTier
         self.failsOnCall = failsOnCall
         self.failure = failure
@@ -229,6 +235,8 @@ public struct ConversationTurn: Sendable {
     /// Where a routing stack should run this turn (A3); `nil` when any
     /// tier will do.
     public let expectsTier: ModelTier?
+    /// The first model call repeats instead of answering (S17).
+    public let repeatsOnce: Bool
 }
 
 // MARK: - ScriptedModelFailure
