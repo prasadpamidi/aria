@@ -10,13 +10,15 @@ import Testing
 struct DeviceConditionsTests {
     // MARK: Internal
 
-    @Test("Serious heat or Low Power: no hidden calls, capped replies, fewer calls; cool turns unchanged")
+    @Test("Serious heat or Low Power: capped replies, fewer calls; only heat defers extraction")
     func constrainedLimits() {
         let adaptation = DeviceAdaptation.standard
         let base = TurnLimits.device
+        #expect(adaptation.limits(base, under: DeviceConditions(thermal: .serious)).deferredHiddenCalls
+            == ["extract", "validate"])
+        #expect(adaptation.limits(base, under: DeviceConditions(lowPower: true)).deferredHiddenCalls.isEmpty)
         for conditions in [DeviceConditions(thermal: .serious), DeviceConditions(lowPower: true)] {
             let limits = adaptation.limits(base, under: conditions)
-            #expect(limits.hiddenCalls == 0)
             #expect(limits.outputTokensPerCall == 384)
             #expect(limits.modelCalls == 4)
             #expect(limits.wallClock == base.wallClock)
@@ -46,7 +48,7 @@ struct DeviceConditionsTests {
         #expect(budget.admitHidden("extract"))
     }
 
-    @Test("A hot turn sends capped replies and skips the summary")
+    @Test("A hot turn sends capped replies and still summarizes")
     func hotTurnRuns() async throws {
         let provider = MockLLMProvider(scenes: [.text("Sure.")])
         let summaries = Counter()
@@ -64,8 +66,40 @@ struct DeviceConditionsTests {
         ))
         let answer = try await Self.run(agent, history + [.user("hi")])
         #expect(answer == "Sure.")
-        #expect(summaries.value == 0)
+        #expect(summaries.value == 1)
         #expect(provider.invocations.first?.options.maxTokens == 384)
+    }
+
+    @Test("A hot turn leaves extraction to the backlog; the next cool turn catches it up")
+    func hotTurnDefersExtraction() async throws {
+        let extracted = Extracted()
+        let backlog = FactExtractionBacklog()
+        let store = DefaultMemoryStore(
+            embedder: BagOfWordsEmbedder(),
+            store: InMemoryVectorStore(dimensions: BagOfWordsEmbedder().dimensions)
+        )
+        let extraction = FactExtractionMiddleware(
+            gate: ValidatingMemoryGate(store: store, namespace: ["user"]) { fact, _ in fact },
+            extractor: { message in
+                extracted.add(message.textContent)
+                return []
+            },
+            backlog: backlog
+        )
+        func agent(_ conditions: DeviceConditions) -> Agent {
+            Agent(config: AgentConfig(
+                provider: MockLLMProvider(scenes: [.text("ok")]),
+                threadId: "t",
+                middleware: [extraction],
+                deviceConditions: FixedDeviceConditions(conditions)
+            ))
+        }
+        _ = try await Self.run(agent(DeviceConditions(thermal: .serious)), [.user("I'm vegetarian")])
+        #expect(extracted.texts.isEmpty)
+        #expect(backlog.pending(threadId: "t").count == 1)
+        _ = try await Self.run(agent(.normal), [.user("I cycle to work")])
+        #expect(extracted.texts == ["I cycle to work", "I'm vegetarian"])
+        #expect(backlog.pending(threadId: "t").isEmpty)
     }
 
     @Test("A critical turn runs nothing, saves nothing, and fails as provider unavailable")
@@ -136,6 +170,19 @@ private final class Counter: @unchecked Sendable {
 
     func add() {
         self.lock.withLock { self.count += 1 }
+    }
+}
+
+private final class Extracted: @unchecked Sendable {
+    private let lock = NSLock()
+    private var values: [String] = []
+
+    var texts: [String] {
+        self.lock.withLock { self.values }
+    }
+
+    func add(_ text: String) {
+        self.lock.withLock { self.values.append(text) }
     }
 }
 

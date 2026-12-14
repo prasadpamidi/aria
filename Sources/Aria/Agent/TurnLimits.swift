@@ -39,6 +39,7 @@ public struct TurnLimits: Sendable, Equatable {
     public init(
         modelCalls: Int? = nil,
         hiddenCalls: Int? = nil,
+        deferredHiddenCalls: Set<String> = [],
         outputTokensPerCall: Int? = nil,
         outputTokens: Int? = nil,
         wallClock: Duration? = nil,
@@ -48,6 +49,7 @@ public struct TurnLimits: Sendable, Equatable {
     ) {
         self.modelCalls = modelCalls.map { max(1, $0) }
         self.hiddenCalls = hiddenCalls.map { max(0, $0) }
+        self.deferredHiddenCalls = deferredHiddenCalls
         self.outputTokensPerCall = outputTokensPerCall.map { max(1, $0) }
         self.outputTokens = outputTokens.map { max(1, $0) }
         self.wallClock = wallClock
@@ -87,6 +89,9 @@ public struct TurnLimits: Sendable, Equatable {
     /// Of those, the hidden ones (summary, extraction, validation). `0`
     /// skips them all, as a hot or Low Power phone does (D2).
     public let hiddenCalls: Int?
+    /// Kinds of hidden call that wait for a later turn instead of
+    /// running on this one, such as `"extract"` on a hot phone (D2).
+    public let deferredHiddenCalls: Set<String>
     public let outputTokensPerCall: Int?
     public let outputTokens: Int?
     public let wallClock: Duration?
@@ -180,6 +185,10 @@ public final class TurnBudget: @unchecked Sendable {
     /// back the way it does when its model call fails.
     public func admitHidden(_ kind: String) -> Bool {
         self.locked {
+            if self.limits.deferredHiddenCalls.contains(kind) {
+                self.refused[kind, default: 0] += 1
+                return false
+            }
             // Reserved calls keep their place under the hidden cap too.
             let holds = (self.reserved[kind] ?? 0) > 0
             if let cap = self.limits.hiddenCalls, self.hiddenTotal + (holds ? 0 : self.reservedTotal) >= cap {
@@ -209,7 +218,11 @@ public final class TurnBudget: @unchecked Sendable {
     /// refused.
     public func reserveHidden(_ kind: String) {
         self.locked {
-            // Nothing to keep room for when hidden calls are off.
+            // Nothing to keep room for when the call waits or hidden
+            // calls are off.
+            if self.limits.deferredHiddenCalls.contains(kind) {
+                return
+            }
             if let cap = self.limits.hiddenCalls, self.hiddenTotal + self.reservedTotal >= cap {
                 return
             }

@@ -92,10 +92,16 @@ public struct FixedDeviceConditions: DeviceConditionsReading {
 
 /// How a turn changes with the device's conditions (D2).
 ///
-/// - `.serious` heat or Low Power Mode: no hidden model calls (the
-///   summary and fact extraction wait for a cooler turn; the window
-///   still bounds the request), replies capped at
-///   `constrainedReplyTokens`, and at most `constrainedModelCalls`.
+/// - `.serious` heat or Low Power Mode: replies capped at
+///   `constrainedReplyTokens` and at most `constrainedModelCalls`.
+/// - `.serious` heat also makes fact extraction and its check wait for
+///   a later turn (`deferredHiddenCalls`; pass a `FactExtractionBacklog`
+///   so they are caught up rather than lost). Heat passes; Low Power
+///   can last all day, so it defers nothing. The summary always runs:
+///   it keeps every later request short. A first version that skipped
+///   every hidden call on both made a Low Power chat on the Mac slower
+///   per turn (2.2 s against 1.5-2.1 s) and worse at recall (3 of 7
+///   against 5-7).
 /// - `.critical` heat: no new on-device generation. The turn is refused
 ///   before anything runs or is saved, with
 ///   `ProviderFailureKind.providerUnavailable`, so the app can send
@@ -114,8 +120,10 @@ public struct DeviceAdaptation: Sendable, Equatable {
         constrainedModelCalls: Int = 4,
         refusesWhenCritical: Bool = true,
         lowMemoryBytes: Int = 512 * 1024 * 1024,
-        lowMemoryContextScale: Double = 0.75
+        lowMemoryContextScale: Double = 0.75,
+        deferredHiddenCalls: Set<String> = ["extract", "validate"]
     ) {
+        self.deferredHiddenCalls = deferredHiddenCalls
         self.constrainedReplyTokens = max(1, constrainedReplyTokens)
         self.constrainedModelCalls = max(1, constrainedModelCalls)
         self.refusesWhenCritical = refusesWhenCritical
@@ -136,6 +144,8 @@ public struct DeviceAdaptation: Sendable, Equatable {
     public let refusesWhenCritical: Bool
     public let lowMemoryBytes: Int
     public let lowMemoryContextScale: Double
+    /// Hidden calls a constrained turn leaves for a later one.
+    public let deferredHiddenCalls: Set<String>
 
     /// Whether these conditions call for the constrained turn.
     public func isConstrained(_ conditions: DeviceConditions) -> Bool {
@@ -154,7 +164,12 @@ public struct DeviceAdaptation: Sendable, Equatable {
         }
         return TurnLimits(
             modelCalls: min(limits.modelCalls ?? .max, self.constrainedModelCalls),
-            hiddenCalls: 0,
+            hiddenCalls: limits.hiddenCalls,
+            // Only heat defers: Low Power can last all day, and work
+            // deferred that long is work lost.
+            deferredHiddenCalls: conditions.thermal >= .serious
+                ? limits.deferredHiddenCalls.union(self.deferredHiddenCalls)
+                : limits.deferredHiddenCalls,
             outputTokensPerCall: min(limits.outputTokensPerCall ?? .max, self.constrainedReplyTokens),
             outputTokens: limits.outputTokens,
             wallClock: limits.wallClock,

@@ -12,9 +12,11 @@ and Aria adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **Device conditions shape each turn (D2).** New `DeviceConditions`
   (thermal, Low Power, available memory, network, foreground) read once a
   turn through `AgentConfig.deviceConditions`, and `DeviceAdaptation`
-  (`AgentConfig.deviceAdaptation`): serious heat or Low Power means no
-  hidden calls (new `TurnLimits.hiddenCalls`), 384-token replies and at
-  most 4 calls; critical heat refuses the turn before anything is saved
+  (`AgentConfig.deviceAdaptation`): serious heat or Low Power means
+  384-token replies and at most 4 calls; serious heat also defers fact
+  extraction (`TurnLimits.deferredHiddenCalls`) to a new
+  `FactExtractionBacklog` that a later turn catches up; new
+  `TurnLimits.hiddenCalls` caps hidden calls; critical heat refuses the turn before anything is saved
   (`providerUnavailable`) so the app can use the cloud; low memory shrinks
   the context budget (`ContextBudget.scaled(by:)`).
   `TurnBudget.conditions` exposes them to middleware. `AriaApple`'s

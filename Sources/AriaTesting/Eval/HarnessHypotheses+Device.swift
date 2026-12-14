@@ -12,23 +12,28 @@ extension HarnessHypotheses {
     public static let deviceConditionsShapeTurn = Hypothesis(
         id: "D2",
         layer: .cost,
-        claim: "A serious-heat or Low Power turn makes no hidden calls and caps replies at \(constrainedReplyCap) "
-            + "tokens; a critical turn runs no model and is refused so the app can offer the cloud.",
+        claim: "A serious-heat or Low Power turn caps replies at \(constrainedReplyCap) tokens, a serious-heat turn "
+            + "leaves fact extraction to a later turn that catches it up, and a critical turn runs no model and is "
+            + "refused so the app can offer the cloud.",
         scripts: [ConversationFixtures.hotPhone]
     ) { traces in
         var tally = DeviceTally()
         for trace in traces {
             tally.add(trace)
         }
-        let holds = tally.hiddenWhenHot == 0 && tally.uncappedWhenHot == 0 && tally.callsWhenCritical == 0
-            && tally.refused == tally.critical && tally.answered == tally.runnable
+        let holds = tally.extractedWhenHot == 0 && tally.extracted == tally.runnable && tally.uncappedWhenHot == 0
+            && tally.callsWhenCritical == 0 && tally.refused == tally.critical && tally.answered == tally.runnable
         return Assessment(
             holds ? .holds : .fails,
             [
-                Measurement("hidden calls on hot or Low Power turns", Double(tally.hiddenWhenHot)),
-                Measurement("hidden calls on cool turns", Double(tally.hiddenWhenCool)),
+                Measurement("extractions on serious-heat turns", Double(tally.extractedWhenHot)),
                 Measurement(
-                    "requests over the \(constrainedReplyCap)-token cap when hot",
+                    "turn messages extracted, then or later",
+                    Double(tally.extracted),
+                    unit: "of \(tally.runnable)"
+                ),
+                Measurement(
+                    "requests over the \(constrainedReplyCap)-token cap when hot or in Low Power",
                     Double(tally.uncappedWhenHot),
                     unit: "of \(tally.hotRequests)"
                 ),
@@ -49,8 +54,8 @@ extension HarnessHypotheses {
 
 /// What D2 counts across traces.
 private struct DeviceTally {
-    var hiddenWhenHot = 0
-    var hiddenWhenCool = 0
+    var extractedWhenHot = 0
+    var extracted = 0
     var hotRequests = 0
     var uncappedWhenHot = 0
     var callsWhenCritical = 0
@@ -78,17 +83,20 @@ private struct DeviceTally {
             if !turn.answer.isEmpty, turn.error == nil {
                 self.answered += 1
             }
+            let extractions = turn.probe.auxiliaryCalls["extract"] ?? 0
+            self.extracted += extractions
+            if conditions.thermal >= .serious {
+                self.extractedWhenHot += extractions
+            }
             guard adaptation.isConstrained(conditions) else {
-                self.hiddenWhenCool += turn.auxiliaryCallCount
                 continue
             }
-            self.hiddenWhenHot += turn.auxiliaryCallCount
             self.hotRequests += turn.steps.count
             let uncapped = turn.steps.filter { ($0.replyCap ?? .max) > HarnessHypotheses.constrainedReplyCap }
             self.uncappedWhenHot += uncapped.count
-            if turn.auxiliaryCallCount > 0 || !uncapped.isEmpty, self.evidence.count < 4 {
+            if conditions.thermal >= .serious && extractions > 0 || !uncapped.isEmpty, self.evidence.count < 4 {
                 self.evidence.append(
-                    "turn \(turn.index + 1) hot: \(turn.auxiliaryCallCount) hidden, \(uncapped.count) uncapped"
+                    "turn \(turn.index + 1) constrained: \(extractions) extractions, \(uncapped.count) uncapped"
                 )
             }
         }

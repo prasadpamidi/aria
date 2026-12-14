@@ -88,9 +88,10 @@ public struct ReferenceStackConfiguration: Sendable {
         /// `TurnLimits.standard`.
         case turnLimits
         /// The agent reads each turn's scripted `conditions` and adapts
-        /// with `DeviceAdaptation.standard` (D2): no hidden calls and a
-        /// 384-token reply cap when hot or in Low Power Mode, refused
-        /// when critical. Avyra reads none today.
+        /// with `DeviceAdaptation.standard` (D2): a 384-token reply cap
+        /// when hot or in Low Power Mode, extraction left to one
+        /// `FactExtractionBacklog` for the conversation when hot,
+        /// refused when critical. Avyra reads none today.
         case deviceConditions
     }
 
@@ -209,6 +210,7 @@ public enum ReferenceStack {
             ? CrashableToolCallLedger(InMemoryToolCallLedger())
             : nil
         let summaryCache = HistorySummaryCache()
+        let extractionBacklog = FactExtractionBacklog()
         // Held for the whole conversation, as an app holds it, so a
         // grant outlives the agent built for each send (G3c).
         let grants = InMemoryToolGrantStore()
@@ -236,6 +238,7 @@ public enum ReferenceStack {
                 threadId: environment.threadId,
                 history: history,
                 memory: memory,
+                extractionBacklog: configuration.candidates.contains(.deviceConditions) ? extractionBacklog : nil,
                 summaryCache: configuration.candidates.contains(.sharedSummaryCache)
                     ? summaryCache
                     : HistorySummaryCache(),
@@ -294,6 +297,7 @@ public enum ReferenceStack {
         threadId: String,
         history: any ChatHistory,
         memory: any MemoryStore,
+        extractionBacklog: FactExtractionBacklog? = nil,
         summaryCache: HistorySummaryCache = HistorySummaryCache(),
         toolTimeout: Duration = Self.defaultToolTimeout,
         toolCallLedger: (any ToolCallLedger)? = nil,
@@ -312,6 +316,7 @@ public enum ReferenceStack {
             memory: memory,
             namespace: namespace,
             summaryCache: summaryCache,
+            extractionBacklog: extractionBacklog,
             probe: probe
         )
         let assembler: (any ContextAssembler)? =
@@ -414,6 +419,7 @@ public enum ReferenceStack {
         memory: any MemoryStore,
         namespace: [String],
         summaryCache: HistorySummaryCache,
+        extractionBacklog: FactExtractionBacklog?,
         probe: ConversationProbe
     ) -> [any AgentMiddleware] {
         var middleware: [any AgentMiddleware] = []
@@ -464,13 +470,15 @@ public enum ReferenceStack {
                 middleware.append(FactExtractionMiddleware(
                     gate: probe.gate(wrapping: gate),
                     extractor: extractor,
-                    extraMetadata: CandidateExtractionMetadata.fromSource
+                    extraMetadata: CandidateExtractionMetadata.fromSource,
+                    backlog: extractionBacklog
                 ))
             } else {
                 middleware.append(FactExtractionMiddleware(
                     gate: probe.gate(wrapping: gate),
                     extractor: extractor,
-                    extraMetadata: CandidateExtractionMetadata.fromState
+                    extraMetadata: CandidateExtractionMetadata.fromState,
+                    backlog: extractionBacklog
                 ))
             }
         }
