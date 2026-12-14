@@ -9,6 +9,25 @@ and Aria adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- **Sessions (H1).** New `Session` actor holds one conversation across
+  turns: `SessionParts` (history, `HistorySummaryCache`, ledger, grant
+  store, `ToolApprovalCenter`, audit, `TokenCalibration`,
+  `ProviderCooldown`, `FactExtractionBacklog`) are built once and given to
+  every turn's agent by a `SessionBlueprint`, so an app no longer passes
+  them to each send by hand. `send(_:)` runs one turn at a time,
+  `setTools(_:)` and `setProvider(_:)` change the next turn, a
+  `ModelRouter` routes each turn by the conditions read once for it,
+  `state()` lists the running turn, open approval cards and interrupted
+  calls, and `resume()` writes interrupted calls back without a send.
+  `SessionBlueprint.standard(_:)` wires history, summary, window, gate,
+  audit, a calibrated assembler and the route's budget from the parts.
+  `Harness` hands out one session per thread; `SessionReference` is
+  `Codable`. In the eval, `ConversationSystem` can send turns itself
+  (`init(history:memory:memoryNamespace:send:)`),
+  `ReferenceStack.sessionSystem` / `sessionArm` run a script on one
+  session, and `ReferenceStack.agentConfig(...)` returns the
+  configuration `agent(...)` runs.
+
 - **Routing between the device and server models (A3).** New
   `ModelRouter` picks each turn's model from `DeviceConditions` and the
   conversation's size: Private Cloud Compute when hot, in Low Power or

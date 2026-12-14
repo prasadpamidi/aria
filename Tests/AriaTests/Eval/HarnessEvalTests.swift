@@ -112,14 +112,59 @@ struct HarnessEvalTests {
         #expect(report.result("A3", arm: "avyra+fixes")?.assessment.verdict == .holds)
     }
 
+    /// H1: the whole catalog run on one long-lived `Session` per
+    /// script gives the verdict the per-send agent gives, except where a
+    /// session is meant to differ: it keeps the summary cache without
+    /// being handed one (R6). Set `ARIA_SESSION_REPORT` to keep the
+    /// side-by-side Markdown.
+    @Test("H1: every verdict is the same on a Session")
+    func sessionVerdictsMatch() async throws {
+        let pairs = [
+            ("control", "control on session"),
+            ("avyra-today", "avyra-today on session"),
+            ("avyra+fixes", "avyra+fixes on session"),
+        ]
+        let arms = Self.arms + [
+            ReferenceStack.sessionArm("control on session", .bare),
+            ReferenceStack.sessionArm("avyra-today on session", .avyraDefaults),
+            ReferenceStack.sessionArm("avyra+fixes on session", Self.fixes),
+        ]
+        let report = await HarnessEval(hypotheses: HarnessHypotheses.all).run(arms: arms)
+        var lines = ["| Hypothesis | Arm | Per send | On session |", "|---|---|---|---|"]
+        var moved: [String: [String]] = [:]
+        for hypothesis in HarnessHypotheses.all {
+            for (perSend, onSession) in pairs {
+                let before = report.result(hypothesis.id, arm: perSend)?.assessment.verdict
+                let after = report.result(hypothesis.id, arm: onSession)?.assessment.verdict
+                lines.append("| \(hypothesis.id) | \(perSend) | \(before?.rawValue ?? "-") | \(after?.rawValue ?? "-") |")
+                if before != after {
+                    moved[perSend, default: []].append("\(hypothesis.id): \(before?.rawValue ?? "-") -> \(after?.rawValue ?? "-")")
+                }
+            }
+        }
+        let summary = pairs.map { "- **\($0.0)**: " + (moved[$0.0]?.joined(separator: ", ") ?? "no verdict moved") }
+        let markdown = (summary + [""] + lines).joined(separator: "\n")
+        print(markdown)
+        if let path = ProcessInfo.processInfo.environment["ARIA_SESSION_REPORT"] {
+            try markdown.write(toFile: path, atomically: true, encoding: .utf8)
+        }
+        #expect(moved["control"] == nil, "control: \(moved["control"] ?? [])")
+        #expect(moved["avyra+fixes"] == nil, "avyra+fixes: \(moved["avyra+fixes"] ?? [])")
+        // avyra-today hands no cache across sends; its session keeps one.
+        #expect(report.result("R6", arm: "avyra-today")?.assessment.verdict == .fails)
+        #expect(report.result("R6", arm: "avyra-today on session")?.assessment.verdict == .holds)
+    }
+
     // MARK: Internal
+
+    static let fixes = ReferenceStackConfiguration.avyraDefaults.with {
+        $0.candidates = [.sourceMessageMetadata, .sharedSummaryCache, .toolCallLedger, .toolGate, .toolAudit, .guardrails, .turnLimits, .deviceConditions, .tokenCalibration, .cloudFallback, .routing]
+        $0.ragMinimumScore = 0.3
+    }
 
     static let arms: [HarnessArm] = [
         ReferenceStack.arm("control", .bare),
         ReferenceStack.arm("avyra-today", .avyraDefaults),
-        ReferenceStack.arm("avyra+fixes", ReferenceStackConfiguration.avyraDefaults.with {
-            $0.candidates = [.sourceMessageMetadata, .sharedSummaryCache, .toolCallLedger, .toolGate, .toolAudit, .guardrails, .turnLimits, .deviceConditions, .tokenCalibration, .cloudFallback, .routing]
-            $0.ragMinimumScore = 0.3
-        }),
+        ReferenceStack.arm("avyra+fixes", Self.fixes),
     ]
 }

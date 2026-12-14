@@ -331,6 +331,50 @@ public enum ReferenceStack {
         tokenCalibration: TokenCalibration? = nil,
         probe: ConversationProbe
     ) -> Agent {
+        Agent(config: self.agentConfig(
+            configuration,
+            provider: provider,
+            deviceAdaptation: deviceAdaptation,
+            tools: tools,
+            threadId: threadId,
+            history: history,
+            memory: memory,
+            extractionBacklog: extractionBacklog,
+            summaryCache: summaryCache,
+            toolTimeout: toolTimeout,
+            toolCallLedger: toolCallLedger,
+            toolGate: toolGate,
+            toolAudit: toolAudit,
+            guardrails: guardrails,
+            turnLimits: turnLimits,
+            deviceConditions: deviceConditions,
+            tokenCalibration: tokenCalibration,
+            probe: probe
+        ))
+    }
+
+    /// The configuration `agent(...)` runs: what a session's blueprint
+    /// returns for the same turn (H1).
+    public static func agentConfig( // swiftlint:disable:this function_parameter_count
+        _ configuration: ReferenceStackConfiguration,
+        provider: any LLMProvider,
+        deviceAdaptation: DeviceAdaptation = .standard,
+        tools: [AnyTool],
+        threadId: String,
+        history: any ChatHistory,
+        memory: any MemoryStore,
+        extractionBacklog: FactExtractionBacklog? = nil,
+        summaryCache: HistorySummaryCache = HistorySummaryCache(),
+        toolTimeout: Duration = Self.defaultToolTimeout,
+        toolCallLedger: (any ToolCallLedger)? = nil,
+        toolGate: ToolGate? = nil,
+        toolAudit: (any ToolAuditLog)? = nil,
+        guardrails: Guardrails? = nil,
+        turnLimits: TurnLimits? = nil,
+        deviceConditions: (any DeviceConditionsReading)? = nil,
+        tokenCalibration: TokenCalibration? = nil,
+        probe: ConversationProbe
+    ) -> AgentConfig {
         let namespace = ["user"]
         let middleware = Self.middleware(
             configuration,
@@ -353,7 +397,7 @@ public enum ReferenceStack {
                     onAllocation: { probe.recordAllocation($0) }
                 )
                 : nil
-        return Agent(config: AgentConfig(
+        return AgentConfig(
             provider: provider,
             tools: tools,
             systemPrompt: configuration.systemPrompt,
@@ -374,7 +418,7 @@ public enum ReferenceStack {
                 ?? (configuration.candidates.contains(.deviceConditions) ? configuration.deviceConditions : nil),
             deviceAdaptation: deviceAdaptation,
             tokenCalibration: tokenCalibration
-        ))
+        )
     }
 
     /// A summary that is deterministic and says what it covered.
@@ -454,8 +498,23 @@ public enum ReferenceStack {
                 adaptation: route.adaptation(.standard)
             )
         }
+        return RoutedTurn(
+            configuration: Self.scaled(configuration, for: route, serverWindow: serverWindow),
+            provider: route.provider,
+            adaptation: route.adaptation(.standard)
+        )
+    }
+
+    /// `configuration` for a turn routed off device (A3): its budget,
+    /// history window and summary trigger scaled to the server's window.
+    static func scaled(
+        _ configuration: ReferenceStackConfiguration,
+        for route: ModelRoute,
+        serverWindow: Int
+    ) -> ReferenceStackConfiguration {
+        let onDeviceWindow = configuration.contextBudget?.total ?? 4096
         let scale = max(1, serverWindow / max(1, onDeviceWindow))
-        let scaled = configuration.with { stack in
+        return configuration.with { stack in
             stack.contextBudget = stack.contextBudget.map(route.budget(from:))
             stack.windowMaxTurns = stack.windowMaxTurns.map { $0 * scale }
             stack.windowMaxTokens = stack.windowMaxTokens.map { $0 * scale }
@@ -466,7 +525,6 @@ public enum ReferenceStack {
                 )
             }
         }
-        return RoutedTurn(configuration: scaled, provider: route.provider, adaptation: route.adaptation(.standard))
     }
 
     /// The scripted model as the stack runs it: running its own tools

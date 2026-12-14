@@ -82,7 +82,7 @@ Ids match the harness roadmap (R = reliability, F = facts/memory,
 T = tools, M = mobile, A = assembly, G = governance: what every tool call
 passes through, D = device: budgets and conditions on a phone).
 
-## Baseline (2026-12-14, after A3 routing, A2 Private Cloud Compute fallback, D3b cut-off replies, D5 MCP sessions and offline turns, A1 real token counts, D3 overflow recovery, D2 device conditions, D1 turn limits and G7 guardrails on top of G6, G5, G4, G3, G2, G1, R1, R1d, F1, R2, R6, S12 and T1)
+## Baseline (2026-12-14, after H1 sessions, A3 routing, A2 Private Cloud Compute fallback, D3b cut-off replies, D5 MCP sessions and offline turns, A1 real token counts, D3 overflow recovery, D2 device conditions, D1 turn limits and G7 guardrails on top of G6, G5, G4, G3, G2, G1, R1, R1d, F1, R2, R6, S12 and T1)
 
 Arms: `control` is history only, `avyra-today` is `.avyraDefaults`,
 `avyra+fixes` adds the remaining candidates (extraction metadata read from
@@ -162,7 +162,30 @@ The open problems after it:
 - **M5**: still up to 2 hidden model calls in a turn with the fixes (mean
   1.39), 3 on avyra-today (mean 1.82).
 
-### What changed since the previous baseline (A3 routing)
+### What changed since the previous baseline (H1 sessions)
+
+A `Session` holds one conversation for as long as the app talks in it:
+its `SessionParts` (history, summary cache, ledger, grants, approval
+center, audit, calibration, cooldown, extraction backlog) are built once
+and handed to every turn's agent by a `SessionBlueprint`. Sends run one at
+a time, each turn reads the device's conditions once and, with a
+`ModelRouter`, is routed by them and by the whole conversation's size.
+`state()` lists the running turn, open approval cards and calls an earlier
+run left open; `resume()` writes those calls back without a send. A
+`Harness` hands out one session per thread.
+
+The H1 check (`HarnessEvalTests.sessionVerdictsMatch`) runs the whole
+catalog twice per arm: once building an agent per send, as Avyra does,
+and once on one session per script
+(`ReferenceStack.sessionSystem`), whose blueprint builds each turn with
+the same `agentConfig(...)` from the session's parts. On control and
+avyra+fixes no verdict moves. On avyra-today exactly one does: R6 fails
+-> holds, because the session keeps its summary cache without the app
+handing one to each send. The side-by-side table is in
+`ARIA_SESSION_REPORT`. The per-send baseline and stress tier are
+unchanged (timings only).
+
+### Previous change (A3 routing)
 
 `ModelRouter` picks each turn's model before its request is built: Private
 Cloud Compute when the phone is at `.serious` heat or above, in Low Power
@@ -826,8 +849,25 @@ reshaping the list passed.
 
 ## Open hypotheses
 
-Ideas the R1, F1, R2, R6, G1, G2, G3, G4, G5, G6, G7 and A2 fixes exposed that are not fixed yet. Each should become a probe
+Ideas the R1, F1, R2, R6, G1, G2, G3, G4, G5, G6, G7, A2 and H1 fixes exposed that are not fixed yet. Each should become a probe
 before it becomes a fix.
+
+- **H1b** (not probed): the stress tier and the device runner still build
+  an agent per send. Long chats on a session should show the same
+  numbers with fewer summarizer calls; H2 moves Avyra's chat onto a
+  session and should bring the device runner with it.
+- **H1c** (not probed): a send queued behind a running turn and then
+  dropped by the app (the user leaves the chat) is cancelled before it
+  runs, but nothing checks that the running turn's history is still
+  saved whole when the next send follows at once.
+- **H1d** (not probed): `Harness` keeps every session it built until
+  `close`; on a phone with many chats that is memory held for nothing.
+  H3 (backgrounding) should close idle sessions and rebuild them from
+  their stores.
+- **H1e** (not probed): the grant store, audit and calibration in
+  `SessionParts` default to memory, so a relaunch loses "allow always"
+  and the learned token scale. The app must pass persistent ones (G4
+  follow-up in Avyra).
 
 - **A3b** (device, blocked on signing): the plan's pass also asks that
   recall (F3b, S5) improve on turns routed to Private Cloud Compute. The

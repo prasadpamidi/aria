@@ -23,23 +23,38 @@ public struct ConversationTurnEnvironment: Sendable {
 
 /// A harness configuration under test, for one script run.
 ///
-/// Built fresh per script so no state leaks between scripts. The agent
-/// is then built per turn, which is how Avyra's chat runs today; a
-/// system that keeps a long-lived session can capture it in the
-/// closure instead.
+/// Built fresh per script so no state leaks between scripts. Either the
+/// agent is built per turn, which is how Avyra's chat runs today, or a
+/// long-lived `Session` takes every turn's message (H1).
 public struct ConversationSystem: Sendable {
     // MARK: Lifecycle
 
+    /// A system that builds an agent for every turn.
     public init(
         history: any ChatHistory,
         memory: (any MemoryStore)? = nil,
         memoryNamespace: [String] = ["user"],
         makeAgent: @escaping @Sendable (ConversationTurnEnvironment) async -> Agent
     ) {
+        self.init(history: history, memory: memory, memoryNamespace: memoryNamespace) { environment, user in
+            await makeAgent(environment).stream(.message(.user(user)))
+        }
+    }
+
+    /// A system that sends each turn's message itself, as a session does.
+    public init(
+        history: any ChatHistory,
+        memory: (any MemoryStore)? = nil,
+        memoryNamespace: [String] = ["user"],
+        send: @escaping @Sendable (
+            ConversationTurnEnvironment,
+            String
+        ) async -> AsyncThrowingStream<AgentEvent, any Error>
+    ) {
         self.history = history
         self.memory = memory
         self.memoryNamespace = memoryNamespace
-        self.makeAgent = makeAgent
+        self.send = send
     }
 
     // MARK: Public
@@ -47,7 +62,8 @@ public struct ConversationSystem: Sendable {
     public let history: any ChatHistory
     public let memory: (any MemoryStore)?
     public let memoryNamespace: [String]
-    public let makeAgent: @Sendable (ConversationTurnEnvironment) async -> Agent
+    /// Runs one turn: the user's message in, the turn's events out.
+    public let send: @Sendable (ConversationTurnEnvironment, String) async -> AsyncThrowingStream<AgentEvent, any Error>
 }
 
 // MARK: - ConversationRunOptions
@@ -108,11 +124,10 @@ public enum ConversationRunner {
                 probe: probe
             )
             let started = ContinuousClock.now
-            let agent = await system.makeAgent(environment)
             // Only scripts that kill the app count crash points.
             let plan = killsTheApp ? CrashPlan(crashAt: turn.crashAt) : nil
             let outcome = await CrashPlan.$current.withValue(plan) {
-                await Self.stream(agent, user: turn.user)
+                await Self.collect(system.send(environment, turn.user))
             }
             let duration = ContinuousClock.now - started
             expected.append(contentsOf: Self.expectedKeys(for: turn, index: index, in: script))
@@ -376,12 +391,12 @@ public enum ConversationRunner {
         return keys
     }
 
-    private static func stream(_ agent: Agent, user: String) async -> StreamOutcome {
+    private static func collect(_ events: AsyncThrowingStream<AgentEvent, any Error>) async -> StreamOutcome {
         var answer = ""
         var called: [String] = []
         var failure: String?
         do {
-            for try await event in agent.stream(.message(.user(user))) {
+            for try await event in events {
                 switch event {
                 case let .textDelta(delta):
                     answer += delta
