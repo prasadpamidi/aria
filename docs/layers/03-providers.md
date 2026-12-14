@@ -275,6 +275,10 @@ limit), more than `maxToolCalls` calls (8; the tool refuses with
 `FoundationModelsProvider` applies it to every request (`runawayGuard:`,
 `.off` to disable) and marks every session tool's start and finish;
 `RunawayGuardedProvider` wraps providers whose tool calls arrive as events.
+A stopped attempt's stream gets one second (`abandonAfter`) to end once
+cancelled; one that ignores cancellation (a Foundation Models stream stuck
+in prefill on a loaded Mac held a turn 323 s) is left behind, and nothing
+it sends later shows.
 
 ### Tools the provider runs (`ToolInvocationPipeline`)
 

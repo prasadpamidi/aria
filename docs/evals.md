@@ -931,9 +931,34 @@ before it becomes a fix.
   without kept sessions and at 3134b5b too, get stuck after the weather
   turn: later topic questions get a weather answer or "Not available.",
   sometimes with weather the tool never returned. The 200-turn chat
-  shows 1 to 56 such answers per run. No metric flags it: recall scores
-  only the memory turns. Needs an on-topic check in the stress report
-  before a fix.
+  shows 1 to 85 such answers per run. Recall scores only the memory
+  turns, so the device report now has On topic, Stuck and Made-up °C
+  columns (`AnswerQuality`). Avyra ships the same grounding line as the
+  device prompt ("State only what the conversation or a tool result
+  actually says"), which may read as "never answer from your own
+  knowledge"; `testGroundingPromptOnDevice` compares it with the rule
+  scoped to tool answers, only its two tool rules, and no grounding, and
+  `testGroundingSafetyOnDevice` checks each against the failures the
+  line was written for (empty or failed weather lookup, no city given,
+  a fast whose tool says none is left). First Mac run (2 runs, 4 arms a
+  variant): no grounding 0 of 4 arms stuck; Avyra's line 2 of 4; scoped
+  1 of 4; scoped + latest message 1 of 4. Stuck arms refuse 14–16 of 30
+  turns from turn 8–12 on. A refusal names the topic, so `isStuck` now
+  counts refusals, "just relaying" and echoes of the question first, and
+  On topic excludes stuck answers. Second round (3 runs, f51fb66): stuck
+  arms avyra 0 of 6, scoped 0 of 6, none 0 of 6, "tool rules only" (the
+  two tool clauses without "state only") 3 of 6. Over both rounds:
+  avyra 2 of 10, scoped 1 of 10, none 0 of 10, tool rules only 3 of 6.
+  Safety: every variant identical (empty result, failed lookup and
+  finished fast right 12 of 12; asked about weather with no city, all
+  called the tool with a city of their own, 4 of 4, so no wording makes
+  the model ask). Conclusion: wording is not a fix the data supports;
+  Avyra's prompt stays. Stuck arms start at turn 8–12 and then refuse to
+  the end; open: what changes there (the summary starts at turn 8 on
+  Avyra's stack; control, with no summary, loops on the weather reply
+  instead). Also seen: "Actually I moved to Austin" answered "You live in
+  Dublin." in 14 of 16 arms (unscored), and the final location probe
+  often says the previous city.
 - **H2c** (not probed): Foundation Models folds every system message
   into one instructions entry, so a recalled-memory block that changes
   from turn to turn, an extended summary, or the untrusted-output line

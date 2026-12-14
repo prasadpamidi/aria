@@ -7,7 +7,23 @@ and Aria adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- **A stopped model attempt no longer holds the turn (S17 run).**
+  `RunawayGuard` stopped a silent attempt at 30 s but then waited for its
+  stream to end; a Foundation Models stream stuck in prefill ignored
+  cancellation and held one device turn 323 s. The guard now waits one
+  second (`RunawayGuard.abandonAfter`) and moves on, dropping anything the
+  abandoned stream sends later.
+
 ### Added
+
+- **Stuck-answer checks (S17).** `AnswerQuality` (AriaTesting) reads
+  device answers for topic questions answered on topic, refused or
+  echoed, or answered with the last tool result, and for values no tool
+  returned. The device stress report gains On topic, Stuck and Made-up °C
+  columns; `StressDeviceTests.testGroundingPromptOnDevice` and
+  `testGroundingSafetyOnDevice` compare system-prompt grounding wordings.
 
 - **Sessions (H1).** New `Session` actor holds one conversation across
   turns: `SessionParts` (history, `HistorySummaryCache`, ledger, grant
