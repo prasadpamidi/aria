@@ -29,16 +29,28 @@ extension Agent {
 
         // The wrap-up (D1) offers no tools and says why, so the model
         // answers from what the turn already has.
-        let response = try await self.streamProviderResponse(
-            messages: wrapUp == nil ? assembled.messages : Self.wrappingUp(assembled.messages),
-            executableTools: wrapUp == nil ? assembled.tools : [],
-            options: budget?.options(self.config.generationOptions, wrappingUp: wrapUp != nil)
-                ?? self.config.generationOptions,
+        var response = try await self.request(
+            wrapUp == nil ? assembled.messages : Self.wrappingUp(assembled.messages),
+            tools: wrapUp == nil ? assembled.tools : [],
+            wrappingUp: wrapUp != nil,
             continuation: continuation
         )
-        budget?.recordCall(outputTokens: response.outputTokens)
+        var answersWithoutTools = wrapUp != nil
+        if let failure = response.failure {
+            // A request the model could not take is sent once more,
+            // smaller (D3).
+            let recovered = try await self.recover(
+                from: failure,
+                response,
+                state: workingState,
+                wrapUp: wrapUp,
+                continuation: continuation
+            )
+            (response, workingState) = (recovered.response, recovered.state)
+            answersWithoutTools = answersWithoutTools || recovered.withoutTools
+        }
 
-        if wrapUp != nil {
+        if answersWithoutTools {
             return self.wrapUpOutcome(response, state: workingState, budget: budget, continuation: continuation)
         }
 
@@ -85,6 +97,25 @@ extension Agent {
             finishReason: response.finishReason,
             isTerminal: false
         )
+    }
+
+    /// Send one request for this step and count it against the turn.
+    func request(
+        _ messages: [Message],
+        tools: [AnyTool],
+        wrappingUp: Bool,
+        continuation: AsyncThrowingStream<AgentEvent, any Error>.Continuation
+    ) async throws -> ProviderStreamResponse {
+        let budget = TurnBudget.current
+        let response = try await self.streamProviderResponse(
+            messages: messages,
+            executableTools: tools,
+            options: budget?.options(self.config.generationOptions, wrappingUp: wrappingUp)
+                ?? self.config.generationOptions,
+            continuation: continuation
+        )
+        budget?.recordCall(outputTokens: response.outputTokens)
+        return response
     }
 
     /// `messages` with the wrap-up note added to the system message,
@@ -153,7 +184,7 @@ extension Agent {
     ///
     /// With no assembler configured the behaviour is unchanged from
     /// before this hook existed: prompt prepended, every tool sent.
-    private func assembleContext(state: AgentState) async -> AssembledContext {
+    func assembleContext(state: AgentState) async -> AssembledContext {
         guard let assembler = config.contextAssembler else {
             return AssembledContext(
                 messages: self.buildProviderMessages(state: state),

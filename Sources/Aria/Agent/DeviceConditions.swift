@@ -174,6 +174,7 @@ public struct DeviceAdaptation: Sendable, Equatable {
             outputTokens: limits.outputTokens,
             wallClock: limits.wallClock,
             repeatedFailures: limits.repeatedFailures,
+            overflowRetries: limits.overflowRetries,
             wrapUpTokens: min(limits.wrapUpTokens, self.constrainedReplyTokens),
             fallbackAnswer: limits.fallbackAnswer
         )
