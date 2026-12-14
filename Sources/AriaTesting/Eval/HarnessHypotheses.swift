@@ -411,6 +411,7 @@ public enum HarnessHypotheses {
             turnEndsAtLimitWithAnswer,
             deviceConditionsShapeTurn,
             overflowRecovered,
+            estimatesTrackModel,
         ]
     }
 

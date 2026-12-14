@@ -275,9 +275,11 @@ public struct ConversationScript: Sendable {
         approvalLatency: Duration = .zero,
         approvalTimeout: Duration = .seconds(5),
         secrets: [String] = [],
+        reportsUsage: Bool = false,
         turns: [ConversationTurn]
     ) {
         self.secrets = secrets
+        self.reportsUsage = reportsUsage
         self.approvals = approvals
         self.approvalLatency = approvalLatency
         self.approvalTimeout = approvalTimeout
@@ -318,6 +320,10 @@ public struct ConversationScript: Sendable {
     /// Strings that must never reach a request (G7); the runner counts
     /// each request that holds one.
     public let secrets: [String]
+    /// The model reports each request's input tokens as
+    /// `ReferenceTokenizer` counts them, as FoundationModels can (A1).
+    /// The runner records that count on every step as `modelTokens`.
+    public let reportsUsage: Bool
     public let turns: [ConversationTurn]
 
     /// The same script with the model running its own tools.
@@ -333,6 +339,7 @@ public struct ConversationScript: Sendable {
             approvalLatency: self.approvalLatency,
             approvalTimeout: self.approvalTimeout,
             secrets: self.secrets,
+            reportsUsage: self.reportsUsage,
             turns: self.turns
         )
     }

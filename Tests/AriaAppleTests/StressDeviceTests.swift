@@ -507,7 +507,7 @@
     /// FoundationModels session can call, reporting each call back to
     /// the agent through the provider's event hook.
     @available(iOS 26.0, macOS 26.0, *)
-    private struct StressPassthroughTool: FoundationModels.Tool {
+    struct StressPassthroughTool: FoundationModels.Tool {
         @Generable
         struct Arguments: Codable {
             @Guide(description: "Arguments as a JSON object, or {} when none are needed.")

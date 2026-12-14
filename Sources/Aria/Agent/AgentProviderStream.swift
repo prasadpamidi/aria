@@ -27,6 +27,10 @@ extension Agent {
         /// and tool-call arguments (four characters a token).
         let outputTokens: Int
 
+        /// Input tokens the provider reported for the request, if it
+        /// did (A1).
+        var inputTokens: Int?
+
         /// The error the stream ended with, kept with what it produced
         /// before it, so the step can decide whether to send it again
         /// (D3). Cancellation is never kept: it is thrown.
@@ -98,6 +102,7 @@ extension Agent {
             preExecuted: accumulator.preExecuted,
             finishReason: accumulator.finishReason,
             outputTokens: accumulator.reportedOutputTokens ?? accumulator.estimatedOutputTokens,
+            inputTokens: accumulator.reportedInputTokens,
             failure: failure
         )
     }
@@ -115,6 +120,11 @@ extension Agent {
             return
         case let .usage(usage):
             accumulator.reportedOutputTokens = (accumulator.reportedOutputTokens ?? 0) + usage.outputTokens
+            if usage.inputTokens > 0 {
+                // Some providers report usage twice a call; the request
+                // is the larger figure.
+                accumulator.reportedInputTokens = max(accumulator.reportedInputTokens ?? 0, usage.inputTokens)
+            }
             // Surface OTel GenAI semconv attributes + metrics so
             // downstream backends auto-render token usage.
             span.attributes[AriaSemConv.GenAI.inputTokens] = Int64(usage.inputTokens)
@@ -155,6 +165,7 @@ private struct ProviderStreamAccumulator {
     var assistantText: String = ""
     var finishReason: FinishReason = .endTurn
     var reportedOutputTokens: Int?
+    var reportedInputTokens: Int?
 
     var estimatedOutputTokens: Int {
         let arguments = self.assembler.collected.reduce(0) { $0 + $1.name.count + "\($1.arguments)".count }

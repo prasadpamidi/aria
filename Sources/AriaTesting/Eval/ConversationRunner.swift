@@ -125,7 +125,7 @@ public enum ConversationRunner {
                 : HistoryIntegrity.notChecked
             let memories = await Self.memories(in: system)
             let snapshot = probe.drain()
-            let steps = provider.invocations.map { Self.measure($0, counter: tokenCounter) }
+            let steps = Self.steps(provider, in: script, counter: tokenCounter)
             let failures = Self.check(turn.expect, steps: steps, probe: snapshot)
             var trace = TurnTrace(
                 index: index,
@@ -242,6 +242,22 @@ public enum ConversationRunner {
 
     /// The scripted model a turn talks to, shaped by what the turn
     /// plays: a runaway, a model that reads earlier calls, or one that
+    /// Each call the model got, measured; with the model's own count
+    /// where the script's model reports usage (A1).
+    private static func steps(
+        _ provider: MockLLMProvider,
+        in script: ConversationScript,
+        counter: any TokenCounter
+    ) -> [StepMeasurement] {
+        provider.invocations.map { invocation in
+            var step = Self.measure(invocation, counter: counter)
+            if script.reportsUsage {
+                step.modelTokens = ReferenceTokenizer().count(invocation.messages, tools: invocation.tools)
+            }
+            return step
+        }
+    }
+
     /// answers when offered no tools.
     private static func model(
         playing provider: MockLLMProvider,
@@ -255,7 +271,7 @@ public enum ConversationRunner {
             ? SeesEarlierCallsModel(provider)
             : AnswersWithoutToolsModel(provider)
         guard let call = turn.failsOnCall else {
-            return model
+            return script.reportsUsage ? UsageReportingModel(model) : model
         }
         return FailingOnceModel(model, call: call, failure: turn.failure.error, afterTools: script.providerRunsTools)
     }

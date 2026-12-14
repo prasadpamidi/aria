@@ -505,3 +505,104 @@ final class FailingOnceModel: LLMProvider, @unchecked Sendable {
         self.lock.withLock { self.heldReply = reply }
     }
 }
+
+// MARK: - ReferenceTokenizer
+
+/// A stand-in for a model's own tokenizer, shaped like what S15c
+/// measured on FoundationModels, so the eval can tell a counter that
+/// tracks the model from one that guesses (A1).
+///
+/// It disagrees with `HeuristicTokenCounter` the way the device did:
+/// prose is denser (three characters a token, where the heuristic
+/// assumes four; the system prompt estimated at 46 measured 85), tool
+/// schemas are cheaper (four and a half characters a token, where the
+/// heuristic assumes three; 200 tools measured 0.69× the estimate),
+/// and every request pays a fixed 40 for the template.
+public struct ReferenceTokenizer: Sendable {
+    // MARK: Lifecycle
+
+    public init() { }
+
+    // MARK: Public
+
+    /// Tokens every request costs whatever it holds.
+    public static let perRequest = 40
+
+    /// The request's input tokens.
+    public func count(_ messages: [Message], tools: [ToolDefinition]) -> Int {
+        let messageTokens = messages.reduce(0) { $0 + self.count(message: $1) }
+        let toolTokens = tools.reduce(0) { $0 + self.count(tool: $1) }
+        return Self.perRequest + messageTokens + toolTokens
+    }
+
+    // MARK: Private
+
+    private static func tokens(_ characters: Int, per ratio: Double) -> Int {
+        Int((Double(characters) / ratio).rounded(.up))
+    }
+
+    private func count(message: Message) -> Int {
+        var total = 6 + Self.tokens(message.textContent.count, per: 3.0)
+        for call in message.toolCalls {
+            let arguments = (try? call.arguments.canonicalData())?.count ?? 0
+            total += Self.tokens(call.name.count, per: 3.0) + Self.tokens(arguments, per: 2.8)
+        }
+        return total
+    }
+
+    private func count(tool: ToolDefinition) -> Int {
+        let schema = (try? JSONEncoder().encode(tool.inputSchema))?.count ?? 0
+        return 4 + Self.tokens(tool.name.count + tool.description.count, per: 3.0) + Self.tokens(schema, per: 4.5)
+    }
+}
+
+// MARK: - UsageReportingModel
+
+/// `base`, which reports each request's input tokens as
+/// `ReferenceTokenizer` counts them, the way a provider with the
+/// model's tokenizer does (A1). Output tokens are the reply's
+/// characters over four, what the agent estimates without a report.
+final class UsageReportingModel: LLMProvider, @unchecked Sendable {
+    // MARK: Lifecycle
+
+    init(_ base: any LLMProvider) {
+        self.base = base
+    }
+
+    // MARK: Internal
+
+    var capabilities: ProviderCapabilities {
+        self.base.capabilities
+    }
+
+    func stream(
+        messages: [Message],
+        tools: [ToolDefinition],
+        options: GenerationOptions
+    ) -> AsyncThrowingStream<ProviderEvent, any Error> {
+        let input = ReferenceTokenizer().count(messages, tools: tools)
+        let scene = self.base.stream(messages: messages, tools: tools, options: options)
+        return AsyncThrowingStream { continuation in
+            let task = Task {
+                var characters = 0
+                do {
+                    for try await event in scene {
+                        if case let .textDelta(chunk) = event {
+                            characters += chunk.count
+                        }
+                        continuation.yield(event)
+                    }
+                    continuation.yield(.usage(TokenUsage(inputTokens: input, outputTokens: (characters + 3) / 4)))
+                    continuation.finish()
+                } catch {
+                    continuation.finish(throwing: error)
+                }
+            }
+            continuation.onTermination = { _ in task.cancel() }
+        }
+    }
+
+    // MARK: Private
+
+    private let base: any LLMProvider
+}

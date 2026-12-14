@@ -31,9 +31,19 @@ public protocol TokenCounter: Sendable {
     /// therefore prices a tool-calling turn at nearly zero, which is
     /// exactly the turn most likely to overflow.
     func count(message: Message) -> Int
+
+    /// Tokens every request costs whatever it holds: the chat
+    /// template's framing, which no piece accounts for. The assembler
+    /// holds it back once a request. `0` unless the counter knows it,
+    /// as a `CalibratedTokenCounter` learns it (A1).
+    var perRequestTokens: Int { get }
 }
 
 extension TokenCounter {
+    public var perRequestTokens: Int {
+        0
+    }
+
     /// Role marker plus separators the chat template spends per
     /// message. Small individually; a tool-calling turn produces two
     /// messages per call, so it compounds fast.

@@ -582,8 +582,51 @@
                 emittedCount = cumulative.count
             }
 
+            // What the request really cost, in the model's tokens, so
+            // the agent can calibrate its estimate (A1).
+            if #available(iOS 26.4, macOS 26.4, *), let usage = await Self.usage(of: session.transcript) {
+                continuation.yield(.usage(usage))
+            }
             continuation.yield(.messageStop(.endTurn))
             continuation.finish()
+        }
+    }
+
+    // MARK: - Usage (A1)
+
+    @available(iOS 26.4, macOS 26.4, *)
+    extension FoundationModelsProvider {
+        /// The request's tokens (everything up to and including the
+        /// prompt) and the reply's (the response entries after it),
+        /// counted by the model's own tokenizer. Tool calls and results
+        /// the session ran in between count as neither, so a turn's
+        /// reply budget (D1) is not spent by a tool result. `nil` when
+        /// the transcript has no prompt or the count fails.
+        static func usage(of transcript: Transcript) async -> TokenUsage? {
+            let entries = Array(transcript)
+            let isPrompt: (Transcript.Entry) -> Bool = { entry in
+                if case .prompt = entry {
+                    return true
+                }
+                return false
+            }
+            guard let prompt = entries.lastIndex(where: isPrompt) else {
+                return nil
+            }
+            let responses = entries[(prompt + 1)...].filter { entry in
+                if case .response = entry {
+                    return true
+                }
+                return false
+            }
+            let model = SystemLanguageModel.default
+            do {
+                let input = try await model.tokenCount(for: Transcript(entries: Array(entries[...prompt])))
+                let output = responses.isEmpty ? 0 : try await model.tokenCount(for: Transcript(entries: responses))
+                return TokenUsage(inputTokens: input, outputTokens: output)
+            } catch {
+                return nil
+            }
         }
     }
 
@@ -643,27 +686,42 @@
         /// typed-bridge adapter; the provider emits
         /// `ProviderEvent.toolCallExecuted` once each tool returns so the
         /// agent layer surfaces equivalent events to consumers.
-        public static let foundationModelsDefault = ProviderCapabilities(
-            modelIdentifier: "apple.foundationmodels.default",
-            supportsStreaming: true,
-            supportsToolUse: true,
-            supportsParallelToolCalls: false,
-            supportsVision: false,
-            supportsAudio: false,
-            supportsStructuredOutput: true,
-            supportsSystemPrompt: true,
-            // The on-device model enforces a hard 4,096-token ceiling
-            // across prompt *and* completion, and rejects the request
-            // with `exceededContextWindowSize` rather than truncating.
-            //
-            // Reporting `nil` left callers nothing to budget against,
-            // so they fell back to an optimistic default. That
-            // produced exactly this failure in the field: a request
-            // assembled against an assumed 8,192 and refused at 4,090
-            // of 4,096.
-            maxContextTokens: 4096,
-            usableContextTokens: 4096
-        )
+        ///
+        /// The window is the model's own `contextSize` where the OS
+        /// reports it (iOS / macOS 26.4), so a budget derived from these
+        /// capabilities follows the model rather than assuming 4,096
+        /// (A1); 4,096 before that.
+        public static var foundationModelsDefault: ProviderCapabilities {
+            var window = 4096
+            if #available(iOS 26.4, macOS 26.4, *) {
+                window = SystemLanguageModel.default.contextSize
+            }
+            return .foundationModels(window: window)
+        }
+
+        static func foundationModels(window: Int) -> ProviderCapabilities {
+            ProviderCapabilities(
+                modelIdentifier: "apple.foundationmodels.default",
+                supportsStreaming: true,
+                supportsToolUse: true,
+                supportsParallelToolCalls: false,
+                supportsVision: false,
+                supportsAudio: false,
+                supportsStructuredOutput: true,
+                supportsSystemPrompt: true,
+                // The on-device model enforces a hard 4,096-token ceiling
+                // across prompt *and* completion, and rejects the request
+                // with `exceededContextWindowSize` rather than truncating.
+                //
+                // Reporting `nil` left callers nothing to budget against,
+                // so they fell back to an optimistic default. That
+                // produced exactly this failure in the field: a request
+                // assembled against an assumed 8,192 and refused at 4,090
+                // of 4,096.
+                maxContextTokens: window,
+                usableContextTokens: window
+            )
+        }
     }
 
 #endif

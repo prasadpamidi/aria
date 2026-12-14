@@ -43,6 +43,9 @@ public struct StepMeasurement: Sendable {
     public let requestText: String
     /// The reply cap the call was sent with (`maxTokens`), if any (D2).
     public var replyCap: Int?
+    /// The request's input tokens as the model counts them, in scripts
+    /// whose model reports usage (A1).
+    public var modelTokens: Int?
 
     public var totalTokens: Int {
         self.toolDefinitionTokens + self.toolResultTokens + self.systemTokens + self.conversationTokens
