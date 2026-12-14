@@ -142,7 +142,8 @@ public struct DefaultContextAssembler: ContextAssembler {
             guidanceFrom: selectedTools
         )
 
-        let promptTokens = prompt.map { self.tokenCounter.count(text: $0) } ?? 0
+        // The request's fixed cost rides with the prompt (A1).
+        let promptTokens = (prompt.map { self.tokenCounter.count(text: $0) } ?? 0) + self.tokenCounter.perRequestTokens
         let toolTokens = selectedTools.reduce(0) { $0 + self.tokenCounter.count(tool: $1.definition) }
 
         let remaining = max(0, budget.available - promptTokens - toolTokens)

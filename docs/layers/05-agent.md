@@ -180,6 +180,12 @@ The heart of the agent. Pseudocode:
    response before any text was shown, the step sends it once more,
    smaller (D3): provider-run tool calls kept, earlier results left out,
    this turn's results cut, and no tools once the turn has results.
+   Each logs a notice on `com.aria.agent.recovery`.
+
+   When the provider reports a step's input tokens and
+   `AgentConfig.tokenCalibration` is set, the step records them against
+   the assembler's estimate, so a `CalibratedTokenCounter` over the same
+   calibration prices the next request in the model's tokens (A1).
 
    At the start of the turn, when `AgentConfig.deviceConditions` is set,
    the agent reads the device's conditions once and `DeviceAdaptation`

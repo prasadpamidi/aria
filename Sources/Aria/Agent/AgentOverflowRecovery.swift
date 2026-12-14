@@ -1,4 +1,7 @@
 import Foundation
+import Logging
+
+private let recoveryLogger = Logger(label: "com.aria.agent.recovery")
 
 // MARK: - Overflow recovery (D3)
 
@@ -59,6 +62,14 @@ extension Agent {
         let withoutTools = wrapUp != nil || Self.turnHasResults(workingState.messages)
         let assembled = await self.assembleContext(state: workingState)
         let messages = Self.compactedForRetry(assembled.messages)
+        recoveryLogger.notice(
+            "Resending a failed request once, smaller",
+            metadata: [
+                "failure": "\(failure)",
+                "providerToolCalls": "\(response.preExecuted.count)",
+                "withoutTools": "\(withoutTools)",
+            ]
+        )
         let retry = try await self.request(
             wrapUp == nil ? messages : Self.wrappingUp(messages),
             tools: withoutTools ? [] : assembled.tools,
@@ -66,6 +77,7 @@ extension Agent {
             continuation: continuation
         )
         if let again = retry.failure {
+            recoveryLogger.notice("Resend failed too", metadata: ["failure": "\(again)"])
             throw again
         }
         return Recovery(response: retry, state: workingState, withoutTools: withoutTools)

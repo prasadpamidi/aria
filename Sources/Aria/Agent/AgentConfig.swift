@@ -29,7 +29,8 @@ public struct AgentConfig: Sendable {
         guardrails: Guardrails? = nil,
         turnLimits: TurnLimits = .standard,
         deviceConditions: (any DeviceConditionsReading)? = nil,
-        deviceAdaptation: DeviceAdaptation = .standard
+        deviceAdaptation: DeviceAdaptation = .standard,
+        tokenCalibration: TokenCalibration? = nil
     ) {
         self.provider = provider
         self.tools = tools
@@ -51,6 +52,7 @@ public struct AgentConfig: Sendable {
         self.turnLimits = turnLimits
         self.deviceConditions = deviceConditions
         self.deviceAdaptation = deviceAdaptation
+        self.tokenCalibration = tokenCalibration
     }
 
     // MARK: Public
@@ -93,6 +95,13 @@ public struct AgentConfig: Sendable {
     /// How the conditions change the turn: limits, context budget, and
     /// refusing when critically hot. See `DeviceAdaptation`.
     public let deviceAdaptation: DeviceAdaptation
+
+    /// Told what each request really cost when the provider reports
+    /// input tokens, against what `contextAssembler` estimated (A1).
+    /// Give the assembler a `CalibratedTokenCounter` over the same
+    /// calibration, and hold one calibration per model for as long as
+    /// the app talks to it. `nil` learns nothing.
+    public let tokenCalibration: TokenCalibration?
 
     /// When `true` and the provider supports it, multiple tool calls
     /// from a single step run concurrently via `TaskGroup`.

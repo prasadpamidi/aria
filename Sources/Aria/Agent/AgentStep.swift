@@ -22,6 +22,7 @@ extension Agent {
         continuation: AsyncThrowingStream<AgentEvent, any Error>.Continuation
     ) async throws -> StepOutcome {
         var workingState = state
+        let fit = self.config.tokenCalibration?.fit
         let assembled = await self.assembleContext(state: workingState)
         let budget = TurnBudget.current
 
@@ -35,6 +36,7 @@ extension Agent {
             wrappingUp: wrapUp != nil,
             continuation: continuation
         )
+        self.calibrate(assembled.allocation, fit: fit, after: response, wrapUp: wrapUp)
         var answersWithoutTools = wrapUp != nil
         if let failure = response.failure {
             // A request the model could not take is sent once more,
@@ -184,6 +186,23 @@ extension Agent {
     ///
     /// With no assembler configured the behaviour is unchanged from
     /// before this hook existed: prompt prepended, every tool sent.
+    /// Tell the calibration what the request the assembler priced
+    /// really cost, when the provider said (A1).
+    /// A wrap-up's request carries a note the assembler never priced,
+    /// and a failed one reports nothing, so neither is a sample.
+    private func calibrate(
+        _ allocation: ContextAllocation,
+        fit: TokenCalibration.Fit?,
+        after response: ProviderStreamResponse,
+        wrapUp: TurnLimitReason?
+    ) {
+        guard wrapUp == nil, response.failure == nil, let fit, let actual = response.inputTokens,
+              allocation.totalTokens > 0, let calibration = self.config.tokenCalibration else {
+            return
+        }
+        calibration.record(calibrated: allocation.totalTokens, under: fit, actual: actual)
+    }
+
     func assembleContext(state: AgentState) async -> AssembledContext {
         guard let assembler = config.contextAssembler else {
             return AssembledContext(

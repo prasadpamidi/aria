@@ -187,6 +187,8 @@ public struct ContextAllocation: Sendable, Equatable, Codable {
 
     // MARK: Public
 
+    /// The system prompt, plus the counter's fixed per-request cost
+    /// (`TokenCounter.perRequestTokens`, A1).
     public let systemPromptTokens: Int
     public let toolTokens: Int
     public let memoryTokens: Int

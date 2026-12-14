@@ -93,6 +93,11 @@ public struct ReferenceStackConfiguration: Sendable {
         /// `FactExtractionBacklog` for the conversation when hot,
         /// refused when critical. Avyra reads none today.
         case deviceConditions
+        /// One `TokenCalibration` for the conversation, learning from the
+        /// input tokens the model reports, and the assembler counting
+        /// with a `CalibratedTokenCounter` over it (A1). Avyra counts
+        /// with the bare heuristic today.
+        case tokenCalibration
     }
 
     public struct Summarization: Sendable {
@@ -211,6 +216,7 @@ public enum ReferenceStack {
             : nil
         let summaryCache = HistorySummaryCache()
         let extractionBacklog = FactExtractionBacklog()
+        let calibration = TokenCalibration()
         // Held for the whole conversation, as an app holds it, so a
         // grant outlives the agent built for each send (G3c).
         let grants = InMemoryToolGrantStore()
@@ -254,6 +260,7 @@ public enum ReferenceStack {
                 deviceConditions: configuration.candidates.contains(.deviceConditions)
                     ? environment.script.turns[environment.turnIndex].conditions.map(FixedDeviceConditions.init)
                     : nil,
+                tokenCalibration: configuration.candidates.contains(.tokenCalibration) ? calibration : nil,
                 probe: environment.probe
             )
         }
@@ -306,6 +313,7 @@ public enum ReferenceStack {
         guardrails: Guardrails? = nil,
         turnLimits: TurnLimits? = nil,
         deviceConditions: (any DeviceConditionsReading)? = nil,
+        tokenCalibration: TokenCalibration? = nil,
         probe: ConversationProbe
     ) -> Agent {
         let namespace = ["user"]
@@ -322,6 +330,8 @@ public enum ReferenceStack {
         let assembler: (any ContextAssembler)? =
             configuration.useAssembler
                 ? DefaultContextAssembler(
+                    tokenCounter: tokenCalibration
+                        .map { CalibratedTokenCounter(calibration: $0) } ?? HeuristicTokenCounter(),
                     pinnedToolNames: configuration.pinnedToolNames,
                     unrankedFillLimit: configuration.unrankedFillLimit,
                     memoryMessagePrefix: Self.memoryPrefix,
@@ -346,7 +356,8 @@ public enum ReferenceStack {
             // The candidate's limits unless the caller passes its own.
             turnLimits: turnLimits ?? (configuration.candidates.contains(.turnLimits) ? .device : .standard),
             deviceConditions: deviceConditions
-                ?? (configuration.candidates.contains(.deviceConditions) ? configuration.deviceConditions : nil)
+                ?? (configuration.candidates.contains(.deviceConditions) ? configuration.deviceConditions : nil),
+            tokenCalibration: tokenCalibration
         ))
     }
 

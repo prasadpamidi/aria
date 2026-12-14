@@ -9,6 +9,16 @@ and Aria adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- **Real token counts (A1).** `FoundationModelsProvider` reports each
+  request's input and reply tokens from the model's own tokenizer, and
+  `ProviderCapabilities.foundationModelsDefault` takes its window from
+  `contextSize` (iOS / macOS 26.4). New `TokenCalibration` fits the
+  heuristic to reported usage (scale and fixed per-request cost) and
+  `CalibratedTokenCounter` applies it; pass the same calibration as
+  `AgentConfig.tokenCalibration`. New `TokenCounter.perRequestTokens`
+  (default 0), held back by the assembler. New A1b eval hypothesis,
+  `real-token-counts` script and `ReferenceTokenizer`.
+
 - **Overflow recovery (D3).** When a step's request overflows the window
   or the provider returns an empty response (`unsupportedTranscript`)
   before any text was shown, the agent sends it once more, smaller:

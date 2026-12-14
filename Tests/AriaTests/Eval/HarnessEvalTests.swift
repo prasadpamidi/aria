@@ -103,6 +103,8 @@ struct HarnessEvalTests {
         // R6 is fixed in Aria once the app shares one summary cache
         // across sends; avyra-today doesn't yet.
         #expect(report.result("R6", arm: "avyra+fixes")?.assessment.verdict == .holds)
+        // A1: a calibrated counter tracks the model's own count.
+        #expect(report.result("A1b", arm: "avyra+fixes")?.assessment.verdict == .holds)
     }
 
     // MARK: Internal
@@ -111,7 +113,7 @@ struct HarnessEvalTests {
         ReferenceStack.arm("control", .bare),
         ReferenceStack.arm("avyra-today", .avyraDefaults),
         ReferenceStack.arm("avyra+fixes", ReferenceStackConfiguration.avyraDefaults.with {
-            $0.candidates = [.sourceMessageMetadata, .sharedSummaryCache, .toolCallLedger, .toolGate, .toolAudit, .guardrails, .turnLimits, .deviceConditions]
+            $0.candidates = [.sourceMessageMetadata, .sharedSummaryCache, .toolCallLedger, .toolGate, .toolAudit, .guardrails, .turnLimits, .deviceConditions, .tokenCalibration]
             $0.ragMinimumScore = 0.3
         }),
     ]
