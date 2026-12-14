@@ -98,6 +98,13 @@ public struct ReferenceStackConfiguration: Sendable {
         /// with a `CalibratedTokenCounter` over it (A1). Avyra counts
         /// with the bare heuristic today.
         case tokenCalibration
+        /// The model behind `TieredLLMProvider.withFallback`, as a
+        /// Private Cloud Compute model with the on-device model behind
+        /// it: a call the server can't serve (quota, rate limit,
+        /// network, outage) goes to the fallback, which answers from
+        /// tools the server already ran (A2). Both tiers play the
+        /// script. Avyra has no server model today.
+        case cloudFallback
     }
 
     public struct Summarization: Sendable {
@@ -237,9 +244,13 @@ public enum ReferenceStack {
                 )
                 : environment.model
             let model = CrashableProvider(scripted)
+            let guarded: any LLMProvider = configuration.runawayGuard
+                .map { RunawayGuardedProvider(model, guard: $0) } ?? model
             return Self.agent(
                 configuration,
-                provider: configuration.runawayGuard.map { RunawayGuardedProvider(model, guard: $0) } ?? model,
+                provider: configuration.candidates.contains(.cloudFallback)
+                    ? TieredLLMProvider.withFallback(primary: guarded, fallback: guarded)
+                    : guarded,
                 tools: environment.tools,
                 threadId: environment.threadId,
                 history: history,

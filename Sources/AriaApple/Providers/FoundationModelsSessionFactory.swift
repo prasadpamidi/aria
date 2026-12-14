@@ -17,10 +17,14 @@
 
         init(
             validate: @escaping Validator,
-            build: @escaping Builder
+            build: @escaping Builder,
+            supportsReasoning: Bool = false,
+            countsWithSystemModel: Bool = true
         ) {
             self.validate = validate
             self.build = build
+            self.supportsReasoning = supportsReasoning
+            self.countsWithSystemModel = countsWithSystemModel
         }
 
         // MARK: Internal
@@ -61,6 +65,13 @@
                 return LanguageModelSession(tools: tools, transcript: transcript)
             }
         )
+
+        /// Whether the model takes a reasoning level (A2).
+        let supportsReasoning: Bool
+
+        /// Whether the system model's tokenizer counts this model's
+        /// requests (A1). Another model's usage comes from its session.
+        let countsWithSystemModel: Bool
 
         func makeSession(
             tools: [any FoundationModels.Tool],
@@ -111,23 +122,52 @@
                             requested: requested
                         )
                     },
-                    build: { tools, transcript, _, modelIdentifier, profileConfiguration in
-                        if let profileConfiguration {
-                            return try FoundationModelsDynamicProfileFactory.makeSession(
-                                model: model,
-                                modelIdentifier: modelIdentifier,
-                                tools: tools,
-                                transcript: transcript,
-                                configuration: profileConfiguration
-                            )
+                    build: Self.builder(model: model),
+                    supportsReasoning: availableCapabilities.contains(.reasoning),
+                    countsWithSystemModel: model is SystemLanguageModel
+                )
+            }
+
+            /// Private Cloud Compute (A2): `injected`, checking first that
+            /// the service is available, since a device that isn't
+            /// eligible or ready should fall back before a request is
+            /// built.
+            static func privateCloud(
+                model: PrivateCloudComputeLanguageModel,
+                declaredCapabilities: ProviderCapabilities
+            ) -> Self {
+                let injected = Self.injected(model: model, declaredCapabilities: declaredCapabilities)
+                return Self(
+                    validate: { requested in
+                        if let unavailable = FoundationModelsErrorMapper
+                            .mapPrivateCloudAvailability(model.availability) {
+                            throw unavailable
                         }
-                        return LanguageModelSession(
+                        try injected.validate(requested)
+                    },
+                    build: injected.build,
+                    supportsReasoning: injected.supportsReasoning,
+                    countsWithSystemModel: false
+                )
+            }
+
+            private static func builder(model: some LanguageModel) -> Builder {
+                { tools, transcript, _, modelIdentifier, profileConfiguration in
+                    if let profileConfiguration {
+                        return try FoundationModelsDynamicProfileFactory.makeSession(
                             model: model,
+                            modelIdentifier: modelIdentifier,
                             tools: tools,
-                            transcript: transcript
+                            transcript: transcript,
+                            configuration: profileConfiguration
                         )
                     }
-                )
+                    return LanguageModelSession(
+                        model: model,
+                        tools: tools,
+                        transcript: transcript
+                    )
+                }
             }
 
             static func validate(

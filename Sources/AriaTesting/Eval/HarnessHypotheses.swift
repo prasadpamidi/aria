@@ -414,6 +414,7 @@ public enum HarnessHypotheses {
             cutOffReplyKept,
             estimatesTrackModel,
             offlineWithholdsNetworkTools,
+            cloudOutageFallsBack,
         ]
     }
 

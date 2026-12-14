@@ -153,8 +153,10 @@ public struct GenerationOptions: Sendable, Equatable {
         stopSequences: [String] = [],
         responseFormat: ResponseFormat? = nil,
         seed: UInt64? = nil,
-        providerSpecific: [String: JSONValue] = [:]
+        providerSpecific: [String: JSONValue] = [:],
+        reasoningLevel: ReasoningLevel? = nil
     ) {
+        self.reasoningLevel = reasoningLevel
         self.temperature = temperature
         self.topP = topP
         self.topK = topK
@@ -175,6 +177,22 @@ public struct GenerationOptions: Sendable, Equatable {
     public var responseFormat: ResponseFormat?
     public var seed: UInt64?
     public var providerSpecific: [String: JSONValue]
+    /// How much a model that reasons before it answers should think, for
+    /// models that offer it (Private Cloud Compute; A2). Providers whose
+    /// model doesn't reason ignore it.
+    public var reasoningLevel: ReasoningLevel?
+}
+
+// MARK: - ReasoningLevel
+
+/// How much a reasoning model thinks before it answers (A2). More
+/// thought costs time and output tokens.
+public enum ReasoningLevel: Sendable, Equatable {
+    case light
+    case moderate
+    case deep
+    /// A level the provider names itself.
+    case custom(String)
 }
 
 // MARK: - ResponseFormat

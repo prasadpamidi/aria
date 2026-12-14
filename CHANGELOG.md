@@ -9,6 +9,21 @@ and Aria adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- **Private Cloud Compute, with the on-device model behind it (A2).**
+  `FoundationModelsProvider.privateCloudCompute()` (iOS / macOS 27) runs
+  Apple's `PrivateCloudComputeLanguageModel` through the same transcript,
+  tool pipeline and runaway guard, with its window from `contextSize` and
+  usage from the session. Its failures map to new `ProviderFailureKind`s
+  `quotaExceeded`, `networkUnavailable` and `serviceUnavailable`, and
+  `ProviderFailure.retryAfter` carries the reset date of a quota or rate
+  limit. `TieredLLMProvider.withFallback(primary:fallback:cooldown:)` with
+  the new `OutageEscalationPolicy` (`ProviderFailureKind.isOutage`) hands
+  a turn the server can't serve to the fallback, and `ProviderCooldown`
+  passes it over until its reset. New `GenerationOptions.reasoningLevel`
+  (`ReasoningLevel`), sent as the request's reasoning level where the
+  model reasons. New `AgentError.providerFailure`. New A2 eval hypothesis
+  and `cloud-outages` scripts.
+
 - **Replies cut off by the window are kept (D3b).** An overflow after part
   of the reply was shown now ends the reply there, like the reply cap:
   the text, the calls the provider ran and their results are saved, and
@@ -181,6 +196,13 @@ and Aria adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   own tokenizer. `harness_stress` takes `test:` and `deterministic:false`.
 
 ### Changed
+
+- **`TieredLLMProvider` doesn't rerun tools an abandoned tier ran (A2).**
+  A tier that ran tools in its own session and then failed used to be
+  replaced by a tier sent the request unchanged, which ran them again. The
+  next tier now answers from their results, and the calls reach the agent
+  once. Exhaustive switches over `ProviderFailureKind` need the three new
+  cases.
 
 - **The last step of a turn offers no tools (D1).** With the default
   `TurnLimits.standard`, the `maxSteps`-th call is a wrap-up and the run

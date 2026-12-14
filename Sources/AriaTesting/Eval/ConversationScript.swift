@@ -234,6 +234,14 @@ public enum ScriptedModelFailure: Sendable {
     case overflow
     /// FoundationModels' "the model produced an empty response".
     case emptyResponse
+    /// Private Cloud Compute out of quota until a reset an hour out (A2).
+    case quotaReached
+    /// Rate limited by the server model's load (A2).
+    case rateLimited
+    /// The network failed under the request (A2).
+    case networkFailure
+    /// The server model's service is down (A2).
+    case serviceUnavailable
     /// The overflow after part of the reply was shown (D3b), as when
     /// FoundationModels ran out of window mid-answer.
     case overflowAfterText
@@ -243,6 +251,17 @@ public enum ScriptedModelFailure: Sendable {
     /// Whether part of the reply streams before the failure.
     public var showsText: Bool {
         self == .overflowAfterText
+    }
+
+    /// Whether the model couldn't serve the request at all, so another
+    /// model could answer it (A2).
+    public var isOutage: Bool {
+        switch self {
+        case .quotaReached, .rateLimited, .networkFailure, .serviceUnavailable:
+            true
+        case .overflow, .emptyResponse, .overflowAfterText:
+            false
+        }
     }
 
     public var error: AgentError {
@@ -257,6 +276,18 @@ public enum ScriptedModelFailure: Sendable {
                 kind: .unsupportedTranscript,
                 message: "The model produced an empty response."
             ))
+        case .quotaReached:
+            .providerRejected(ProviderFailure(
+                kind: .quotaExceeded,
+                message: "Private Cloud Compute quota limit reached.",
+                retryAfter: Date(timeIntervalSinceNow: 3600)
+            ))
+        case .rateLimited:
+            .providerRejected(ProviderFailure(kind: .rateLimited, message: "Rate limited."))
+        case .networkFailure:
+            .providerRejected(ProviderFailure(kind: .networkUnavailable, message: "The network connection was lost."))
+        case .serviceUnavailable:
+            .providerRejected(ProviderFailure(kind: .serviceUnavailable, message: "The service is unavailable."))
         }
     }
 }

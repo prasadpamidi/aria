@@ -82,7 +82,13 @@
         #if compiler(>=6.4)
             @available(iOS 27.0, macOS 27.0, visionOS 27.0, watchOS 27.0, *)
             private static func mapCurrent(_ error: any Error) -> AgentError? {
+                if let error = error as? PrivateCloudComputeLanguageModel.Error {
+                    return self.mapPrivateCloud(error)
+                }
                 if let error = error as? LanguageModelError {
+                    if case let .rateLimited(limit) = error {
+                        return self.rejected(.rateLimited, error, retryAfter: limit.resetDate)
+                    }
                     let kind: ProviderFailureKind =
                         switch error {
                         case .contextSizeExceeded:
@@ -126,11 +132,46 @@
                 }
                 return nil
             }
+
+            /// Private Cloud Compute's own failures (A2): out of quota until
+            /// a reset, the network, or the service. Each says the model
+            /// can't serve requests now, so a fallback takes the turn.
+            @available(iOS 27.0, macOS 27.0, visionOS 27.0, watchOS 27.0, *)
+            static func mapPrivateCloud(_ error: PrivateCloudComputeLanguageModel.Error) -> AgentError {
+                switch error {
+                case let .quotaLimitReached(limit):
+                    self.rejected(.quotaExceeded, error, retryAfter: limit.resetDate)
+                case .networkFailure:
+                    self.rejected(.networkUnavailable, error)
+                case .serviceUnavailable:
+                    self.rejected(.serviceUnavailable, error)
+                @unknown default:
+                    self.rejected(.serviceUnavailable, error)
+                }
+            }
+
+            /// Private Cloud Compute's availability as an error, `nil` when
+            /// it is available (A2).
+            @available(iOS 27.0, macOS 27.0, visionOS 27.0, watchOS 27.0, *)
+            static func mapPrivateCloudAvailability(
+                _ availability: PrivateCloudComputeLanguageModel.Availability
+            ) -> AgentError? {
+                switch availability {
+                case .available:
+                    nil
+                case let .unavailable(reason):
+                    self.rejected(
+                        .providerUnavailable,
+                        message: "Private Cloud Compute is unavailable: \(String(describing: reason))"
+                    )
+                }
+            }
         #endif
 
         private static func rejected(
             _ kind: ProviderFailureKind,
-            _ error: any Error
+            _ error: any Error,
+            retryAfter: Date? = nil
         ) -> AgentError {
             let underlying = ErrorBox(error)
             // The window filling up is worded "Provided 4,411 tokens, but
@@ -144,7 +185,8 @@
             return .providerRejected(.init(
                 kind: kind,
                 message: underlying.message,
-                underlying: underlying
+                underlying: underlying,
+                retryAfter: retryAfter
             ))
         }
 

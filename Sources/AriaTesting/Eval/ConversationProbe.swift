@@ -40,6 +40,9 @@ public struct ProbeSnapshot: Sendable {
     public var changedToolAsks: [String] = []
     /// Audit rows the system wrote this turn (G5).
     public var auditRecords: [ToolAuditRecord] = []
+    /// Tools a scripted model ran in its own session, by name, each time
+    /// it ran one: a name twice for one scripted call is a repeat (A2).
+    public var modelToolRuns: [String] = []
 }
 
 // MARK: - ConversationProbe
@@ -98,6 +101,11 @@ public final class ConversationProbe: @unchecked Sendable {
         }
     }
 
+    /// Note that a scripted model ran `toolName` in its own session (A2).
+    public func recordModelToolRun(_ toolName: String) {
+        self.locked { self.modelToolRuns.append(toolName) }
+    }
+
     /// Count one auxiliary model call of `kind`.
     public func recordAuxiliaryCall(_ kind: String) {
         self.locked { self.auxiliaryCalls[kind, default: 0] += 1 }
@@ -141,6 +149,8 @@ public final class ConversationProbe: @unchecked Sendable {
             self.auditRecords = []
             snapshot.changedToolAsks = self.changedToolAsks
             self.changedToolAsks = []
+            snapshot.modelToolRuns = self.modelToolRuns
+            self.modelToolRuns = []
             self.recalled = []
             self.allocations = []
             self.proposals = []
@@ -168,6 +178,7 @@ public final class ConversationProbe: @unchecked Sendable {
     private var approvalsEnded: [String] = []
     private var auditRecords: [ToolAuditRecord] = []
     private var changedToolAsks: [String] = []
+    private var modelToolRuns: [String] = []
 
     private func locked<T>(_ body: () -> T) -> T {
         self.lock.lock()

@@ -62,9 +62,34 @@ public enum ProviderFailureKind: String, Error, Sendable, Equatable {
     case unsupportedGenerationGuide
     case unsupportedLanguageOrLocale
     case rateLimited
+    /// The account's allowance for the model is used up until a reset
+    /// (Private Cloud Compute's `quotaLimitReached`; A2).
+    case quotaExceeded
+    /// The request never reached the model, or its answer never came
+    /// back, because the network failed (A2).
+    case networkUnavailable
+    /// The model's service is down or refusing work for now (A2).
+    case serviceUnavailable
     case timedOut
     case invalidOutput
     case unknown
+
+    // MARK: Public
+
+    /// Whether the failure says the model can't serve requests right
+    /// now, rather than anything about the request (A2). Another model
+    /// can answer the same request, so a fallback should take it; an
+    /// overflow, a refusal or a bad guide would fail there too, or
+    /// needs the request changed instead.
+    public var isOutage: Bool {
+        switch self {
+        case .providerUnavailable, .assetsUnavailable, .rateLimited, .quotaExceeded,
+             .networkUnavailable, .serviceUnavailable, .timedOut:
+            true
+        default:
+            false
+        }
+    }
 }
 
 // MARK: - ProviderFailure
@@ -76,11 +101,13 @@ public struct ProviderFailure: Sendable, Equatable {
     public init(
         kind: ProviderFailureKind,
         message: String,
-        underlying: ErrorBox? = nil
+        underlying: ErrorBox? = nil,
+        retryAfter: Date? = nil
     ) {
         self.kind = kind
         self.message = message
         self.underlying = underlying
+        self.retryAfter = retryAfter
     }
 
     // MARK: Public
@@ -88,6 +115,19 @@ public struct ProviderFailure: Sendable, Equatable {
     public let kind: ProviderFailureKind
     public let message: String
     public let underlying: ErrorBox?
+    /// When the provider said it will take requests again, for a rate
+    /// limit or a used-up quota; `nil` when it didn't say (A2).
+    public let retryAfter: Date?
+}
+
+extension AgentError {
+    /// The provider failure this error carries, if it is one.
+    public var providerFailure: ProviderFailure? {
+        if case let .providerRejected(failure) = self {
+            return failure
+        }
+        return nil
+    }
 }
 
 // MARK: - ErrorBox

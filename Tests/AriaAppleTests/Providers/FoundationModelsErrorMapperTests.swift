@@ -152,6 +152,58 @@
                     )
                 }
             }
+
+            /// A2: Private Cloud Compute's failures are outages, with the
+            /// reset date kept, and a rate limit keeps its reset too.
+            @available(iOS 27.0, macOS 27.0, visionOS 27.0, watchOS 27.0, *)
+            func testPrivateCloudErrorsMapToOutages() throws {
+                guard #available(iOS 27.0, macOS 27.0, visionOS 27.0, watchOS 27.0, *) else {
+                    throw XCTSkip("Requires iOS 27 / macOS 27 runtime")
+                }
+                let reset = Date(timeIntervalSinceNow: 3600)
+                let cases: [OutageCase] = [
+                    OutageCase(
+                        error: PrivateCloudComputeLanguageModel.Error.quotaLimitReached(.init(
+                            resetDate: reset,
+                            debugDescription: "quota"
+                        )),
+                        kind: .quotaExceeded,
+                        reset: reset
+                    ),
+                    OutageCase(
+                        error: PrivateCloudComputeLanguageModel.Error.networkFailure(.init(debugDescription: "offline")),
+                        kind: .networkUnavailable,
+                        reset: nil
+                    ),
+                    OutageCase(
+                        error: PrivateCloudComputeLanguageModel.Error.serviceUnavailable(.init(debugDescription: "down")),
+                        kind: .serviceUnavailable,
+                        reset: nil
+                    ),
+                    OutageCase(
+                        error: LanguageModelError.rateLimited(.init(resetDate: reset, debugDescription: "slow down")),
+                        kind: .rateLimited,
+                        reset: reset
+                    ),
+                ]
+                for outage in cases {
+                    let mapped = FoundationModelsErrorMapper.map(outage.error)
+                    guard case let .providerRejected(failure) = mapped else {
+                        XCTFail("Expected a provider rejection, got \(mapped)")
+                        continue
+                    }
+                    XCTAssertEqual(failure.kind, outage.kind)
+                    XCTAssertTrue(failure.kind.isOutage)
+                    XCTAssertEqual(failure.retryAfter, outage.reset)
+                }
+                XCTAssertEqual(
+                    FoundationModelsErrorMapper.mapPrivateCloudAvailability(
+                        PrivateCloudComputeLanguageModel.Availability.unavailable(.deviceNotEligible)
+                    )?.failureKind,
+                    .providerUnavailable
+                )
+                XCTAssertNil(FoundationModelsErrorMapper.mapPrivateCloudAvailability(.available))
+            }
         #endif
     }
 
@@ -162,6 +214,12 @@
             }
             return failure.kind
         }
+    }
+
+    private struct OutageCase {
+        let error: any Error
+        let kind: ProviderFailureKind
+        let reset: Date?
     }
 
     private enum TestError: Error {

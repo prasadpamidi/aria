@@ -103,7 +103,7 @@ public enum ConversationRunner {
                 turnIndex: index,
                 threadId: threadId,
                 provider: provider,
-                model: Self.model(playing: provider, for: turn, in: script),
+                model: Self.model(playing: provider, for: turn, in: script, probe: probe),
                 tools: tools,
                 probe: probe
             )
@@ -262,7 +262,8 @@ public enum ConversationRunner {
     private static func model(
         playing provider: MockLLMProvider,
         for turn: ConversationTurn,
-        in script: ConversationScript
+        in script: ConversationScript,
+        probe: ConversationProbe
     ) -> any LLMProvider {
         if turn.runsAway > 0 || turn.runsAwayAfterTools {
             return RunawayScriptedProvider(provider, runaways: turn.runsAway, afterTools: turn.runsAwayAfterTools)
@@ -272,6 +273,15 @@ public enum ConversationRunner {
             : AnswersWithoutToolsModel(provider)
         guard let call = turn.failsOnCall else {
             return script.reportsUsage ? UsageReportingModel(model) : model
+        }
+        if turn.failure.isOutage {
+            return CloudOutageModel(
+                model,
+                call: call,
+                failure: turn.failure.error,
+                afterTools: script.providerRunsTools,
+                probe: probe
+            )
         }
         return FailingOnceModel(
             model,
