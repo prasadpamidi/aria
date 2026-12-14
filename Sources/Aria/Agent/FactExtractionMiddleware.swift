@@ -62,14 +62,20 @@ public struct FactExtractionMiddleware: AgentMiddleware {
     ///     read the message from the second argument, because the
     ///     state's list may no longer contain it. The gate adds
     ///     `source = "auto_extracted"` automatically.
+    ///   - backlog: Where a turn that may not extract (a hot phone,
+    ///     D2, or no model call left, D1) leaves its message, so a
+    ///     later turn extracts it. Hold one for the app's life, as
+    ///     agents are rebuilt per send. `nil` drops such a message.
     public init(
         gate: any MemoryGate,
         extractor: @escaping @Sendable (Message) async throws -> [String],
-        extraMetadata: @escaping @Sendable (AgentState, Message) -> [String: JSONValue]
+        extraMetadata: @escaping @Sendable (AgentState, Message) -> [String: JSONValue],
+        backlog: FactExtractionBacklog? = nil
     ) {
         self.gate = gate
         self.extractor = extractor
         self.extraMetadata = extraMetadata
+        self.backlog = backlog
     }
 
     /// - Parameters:
@@ -79,9 +85,15 @@ public struct FactExtractionMiddleware: AgentMiddleware {
     public init(
         gate: any MemoryGate,
         extractor: @escaping @Sendable (Message) async throws -> [String],
-        extraMetadata: @escaping @Sendable (AgentState) -> [String: JSONValue] = { _ in [:] }
+        extraMetadata: @escaping @Sendable (AgentState) -> [String: JSONValue] = { _ in [:] },
+        backlog: FactExtractionBacklog? = nil
     ) {
-        self.init(gate: gate, extractor: extractor, extraMetadata: { state, _ in extraMetadata(state) })
+        self.init(
+            gate: gate,
+            extractor: extractor,
+            extraMetadata: { state, _ in extraMetadata(state) },
+            backlog: backlog
+        )
     }
 
     // MARK: Public
@@ -112,46 +124,94 @@ public struct FactExtractionMiddleware: AgentMiddleware {
             return state
         }
 
-        // A turn with no model call left (D1) skips extraction, as if
-        // the extractor had failed.
+        // A turn that may not extract (D1, D2) leaves the message for
+        // a later one, then the earlier ones left this way are caught up.
         guard TurnBudget.current?.admitHidden("extract") ?? true else {
+            self.backlog?.defer(source, threadId: newState.threadId)
             return newState
         }
-        let facts: [String]
-        do {
-            facts = try await self.extractor(source)
-        } catch {
-            // Fail-open at the extraction stage: extractor failure
-            // shouldn't break the user-visible turn.
-            return newState
-        }
-
-        guard !facts.isEmpty else {
-            return newState
-        }
-
-        let metadata = self.extraMetadata(newState, source)
-        for fact in facts {
-            do {
-                _ = try await self.gate.propose(
-                    fact: fact,
-                    source: .autoExtracted,
-                    metadata: metadata
-                )
-            } catch {
-                // Per-fact gate failures are logged at the gate
-                // level; propose throws only for unrecoverable store
-                // errors and even then we want to try the next fact.
+        await self.extract(from: source, state: newState)
+        for pending in self.backlog?.take(threadId: newState.threadId, limit: Self.catchUpPerTurn) ?? [] {
+            guard TurnBudget.current?.admitHidden("extract") ?? true else {
+                self.backlog?.defer(pending, threadId: newState.threadId)
                 continue
             }
+            await self.extract(from: pending, state: newState)
         }
-
         return newState
     }
+
+    // MARK: Internal
+
+    /// Messages left in the backlog extracted on one turn, at most.
+    static let catchUpPerTurn = 3
 
     // MARK: Private
 
     private let gate: any MemoryGate
     private let extractor: @Sendable (Message) async throws -> [String]
     private let extraMetadata: @Sendable (AgentState, Message) -> [String: JSONValue]
+    private let backlog: FactExtractionBacklog?
+
+    private func extract(from source: Message, state: AgentState) async {
+        guard let facts = try? await self.extractor(source), !facts.isEmpty else {
+            // Fail-open: an extractor failure shouldn't break the
+            // user-visible turn.
+            return
+        }
+        let metadata = self.extraMetadata(state, source)
+        for fact in facts {
+            // Per-fact gate failures are logged at the gate level;
+            // propose throws only for unrecoverable store errors, and
+            // even then the next fact is still worth trying.
+            _ = try? await self.gate.propose(fact: fact, source: .autoExtracted, metadata: metadata)
+        }
+    }
+}
+
+// MARK: - FactExtractionBacklog
+
+/// Messages whose facts are still to be extracted, by thread (D2).
+///
+/// A hot phone or a turn out of model calls leaves its message here
+/// instead of losing what the user said; the next turn that may extract
+/// catches up. In memory: a relaunch drops what is left.
+public final class FactExtractionBacklog: @unchecked Sendable {
+    // MARK: Lifecycle
+
+    public init(capacity: Int = 20) {
+        self.capacity = max(1, capacity)
+    }
+
+    // MARK: Public
+
+    /// Messages waiting in `threadId`.
+    public func pending(threadId: String) -> [Message] {
+        self.lock.withLock { self.messages[threadId] ?? [] }
+    }
+
+    // MARK: Internal
+
+    func `defer`(_ message: Message, threadId: String) {
+        self.lock.withLock {
+            var queue = self.messages[threadId] ?? []
+            queue.append(message)
+            // The oldest go first when it is full.
+            self.messages[threadId] = Array(queue.suffix(self.capacity))
+        }
+    }
+
+    func take(threadId: String, limit: Int) -> [Message] {
+        self.lock.withLock {
+            let queue = self.messages[threadId] ?? []
+            self.messages[threadId] = Array(queue.dropFirst(limit))
+            return Array(queue.prefix(limit))
+        }
+    }
+
+    // MARK: Private
+
+    private let capacity: Int
+    private let lock = NSLock()
+    private var messages: [String: [Message]] = [:]
 }

@@ -129,6 +129,20 @@ public struct ContextBudget: Sendable, Equatable {
         let usable = self.total - self.reservedForOutput
         return max(0, usable - Int(Double(usable) * self.safetyMargin))
     }
+
+    /// The same budget over a window `scale` times as large, keeping
+    /// every share (D2: a device short of memory sends a shorter
+    /// prompt).
+    public func scaled(by scale: Double) -> ContextBudget {
+        ContextBudget(
+            total: Int(Double(self.total) * scale),
+            reservedForOutput: self.reservedForOutput,
+            maxTools: self.maxTools,
+            maxToolShare: self.maxToolShare,
+            maxToolResultShare: self.maxToolResultShare,
+            safetyMargin: self.safetyMargin
+        )
+    }
 }
 
 // MARK: - ContextAllocation

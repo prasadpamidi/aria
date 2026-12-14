@@ -27,7 +27,9 @@ public struct AgentConfig: Sendable {
         toolGate: ToolGate? = nil,
         toolAudit: (any ToolAuditLog)? = nil,
         guardrails: Guardrails? = nil,
-        turnLimits: TurnLimits = .standard
+        turnLimits: TurnLimits = .standard,
+        deviceConditions: (any DeviceConditionsReading)? = nil,
+        deviceAdaptation: DeviceAdaptation = .standard
     ) {
         self.provider = provider
         self.tools = tools
@@ -47,6 +49,8 @@ public struct AgentConfig: Sendable {
         self.toolAudit = toolAudit
         self.guardrails = guardrails
         self.turnLimits = turnLimits
+        self.deviceConditions = deviceConditions
+        self.deviceAdaptation = deviceAdaptation
     }
 
     // MARK: Public
@@ -80,6 +84,15 @@ public struct AgentConfig: Sendable {
     /// output tokens, wall clock, repeated failing calls (D1). See
     /// `TurnLimits`.
     public let turnLimits: TurnLimits
+
+    /// Where the device's conditions are read at the start of each turn
+    /// (D2). Pass one for an on-device model; `nil` reads none and the
+    /// turn runs as configured.
+    public let deviceConditions: (any DeviceConditionsReading)?
+
+    /// How the conditions change the turn: limits, context budget, and
+    /// refusing when critically hot. See `DeviceAdaptation`.
+    public let deviceAdaptation: DeviceAdaptation
 
     /// When `true` and the provider supports it, multiple tool calls
     /// from a single step run concurrently via `TaskGroup`.

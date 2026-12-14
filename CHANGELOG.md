@@ -9,6 +9,20 @@ and Aria adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- **Device conditions shape each turn (D2).** New `DeviceConditions`
+  (thermal, Low Power, available memory, network, foreground) read once a
+  turn through `AgentConfig.deviceConditions`, and `DeviceAdaptation`
+  (`AgentConfig.deviceAdaptation`): serious heat or Low Power means
+  384-token replies and at most 4 calls; serious heat also defers fact
+  extraction (`TurnLimits.deferredHiddenCalls`) to a new
+  `FactExtractionBacklog` that a later turn catches up; new
+  `TurnLimits.hiddenCalls` caps hidden calls; critical heat refuses the turn before anything is saved
+  (`providerUnavailable`) so the app can use the cloud; low memory shrinks
+  the context budget (`ContextBudget.scaled(by:)`).
+  `TurnBudget.conditions` exposes them to middleware. `AriaApple`'s
+  `SystemDeviceConditions` reads the real ones. New D2 eval hypothesis
+  and `hot-phone` script.
+
 - **Turn limits: a turn ends at its budget with an answer (D1).** New
   `TurnLimits` (`AgentConfig.turnLimits`): model calls per turn with the
   hidden ones (summary, extraction, validation) counted, output tokens

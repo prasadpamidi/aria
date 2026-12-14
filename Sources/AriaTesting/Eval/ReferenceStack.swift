@@ -87,6 +87,12 @@ public struct ReferenceStackConfiguration: Sendable {
         /// (D1). Avyra sets none today, so it gets
         /// `TurnLimits.standard`.
         case turnLimits
+        /// The agent reads each turn's scripted `conditions` and adapts
+        /// with `DeviceAdaptation.standard` (D2): a 384-token reply cap
+        /// when hot or in Low Power Mode, extraction left to one
+        /// `FactExtractionBacklog` for the conversation when hot,
+        /// refused when critical. Avyra reads none today.
+        case deviceConditions
     }
 
     public struct Summarization: Sendable {
@@ -152,6 +158,11 @@ public struct ReferenceStackConfiguration: Sendable {
     /// `providerRunsTools`. Applied by `system(...)` only.
     public var providerToolPath: ProviderToolPath
     public var candidates: Set<CandidateFix>
+    /// Where `agent(...)` reads the device's conditions when the arm has
+    /// `.deviceConditions` and the caller passes none: the device runner
+    /// sets a fixed or the real reader here. `system(...)` reads each
+    /// turn's scripted conditions instead.
+    public var deviceConditions: (any DeviceConditionsReading)?
 
     /// A copy with some fields changed, for building variant arms.
     public func with(_ change: (inout Self) -> Void) -> Self {
@@ -199,6 +210,7 @@ public enum ReferenceStack {
             ? CrashableToolCallLedger(InMemoryToolCallLedger())
             : nil
         let summaryCache = HistorySummaryCache()
+        let extractionBacklog = FactExtractionBacklog()
         // Held for the whole conversation, as an app holds it, so a
         // grant outlives the agent built for each send (G3c).
         let grants = InMemoryToolGrantStore()
@@ -226,6 +238,7 @@ public enum ReferenceStack {
                 threadId: environment.threadId,
                 history: history,
                 memory: memory,
+                extractionBacklog: configuration.candidates.contains(.deviceConditions) ? extractionBacklog : nil,
                 summaryCache: configuration.candidates.contains(.sharedSummaryCache)
                     ? summaryCache
                     : HistorySummaryCache(),
@@ -238,6 +251,9 @@ public enum ReferenceStack {
                     ? ProbedToolAuditLog(audit, probe: environment.probe)
                     : nil,
                 guardrails: configuration.candidates.contains(.guardrails) ? .standard : nil,
+                deviceConditions: configuration.candidates.contains(.deviceConditions)
+                    ? environment.script.turns[environment.turnIndex].conditions.map(FixedDeviceConditions.init)
+                    : nil,
                 probe: environment.probe
             )
         }
@@ -281,6 +297,7 @@ public enum ReferenceStack {
         threadId: String,
         history: any ChatHistory,
         memory: any MemoryStore,
+        extractionBacklog: FactExtractionBacklog? = nil,
         summaryCache: HistorySummaryCache = HistorySummaryCache(),
         toolTimeout: Duration = Self.defaultToolTimeout,
         toolCallLedger: (any ToolCallLedger)? = nil,
@@ -288,6 +305,7 @@ public enum ReferenceStack {
         toolAudit: (any ToolAuditLog)? = nil,
         guardrails: Guardrails? = nil,
         turnLimits: TurnLimits? = nil,
+        deviceConditions: (any DeviceConditionsReading)? = nil,
         probe: ConversationProbe
     ) -> Agent {
         let namespace = ["user"]
@@ -298,6 +316,7 @@ public enum ReferenceStack {
             memory: memory,
             namespace: namespace,
             summaryCache: summaryCache,
+            extractionBacklog: extractionBacklog,
             probe: probe
         )
         let assembler: (any ContextAssembler)? =
@@ -325,7 +344,9 @@ public enum ReferenceStack {
             toolAudit: toolAudit,
             guardrails: guardrails,
             // The candidate's limits unless the caller passes its own.
-            turnLimits: turnLimits ?? (configuration.candidates.contains(.turnLimits) ? .device : .standard)
+            turnLimits: turnLimits ?? (configuration.candidates.contains(.turnLimits) ? .device : .standard),
+            deviceConditions: deviceConditions
+                ?? (configuration.candidates.contains(.deviceConditions) ? configuration.deviceConditions : nil)
         ))
     }
 
@@ -398,6 +419,7 @@ public enum ReferenceStack {
         memory: any MemoryStore,
         namespace: [String],
         summaryCache: HistorySummaryCache,
+        extractionBacklog: FactExtractionBacklog?,
         probe: ConversationProbe
     ) -> [any AgentMiddleware] {
         var middleware: [any AgentMiddleware] = []
@@ -448,13 +470,15 @@ public enum ReferenceStack {
                 middleware.append(FactExtractionMiddleware(
                     gate: probe.gate(wrapping: gate),
                     extractor: extractor,
-                    extraMetadata: CandidateExtractionMetadata.fromSource
+                    extraMetadata: CandidateExtractionMetadata.fromSource,
+                    backlog: extractionBacklog
                 ))
             } else {
                 middleware.append(FactExtractionMiddleware(
                     gate: probe.gate(wrapping: gate),
                     extractor: extractor,
-                    extraMetadata: CandidateExtractionMetadata.fromState
+                    extraMetadata: CandidateExtractionMetadata.fromState,
+                    backlog: extractionBacklog
                 ))
             }
         }

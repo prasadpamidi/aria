@@ -699,6 +699,32 @@
             try Self.publish(runs)
         }
 
+        /// D2 on device: a 40-turn chat with recall probes, as if cool,
+        /// as if in Low Power Mode, and as the Mac really is
+        /// (`SystemDeviceConditions`), interleaved. Low Power should
+        /// spend less per turn and recall the same. The real conditions
+        /// are printed first.
+        func testDeviceConditionsOnDevice() async throws {
+            let system = SystemDeviceConditions()
+            print("D2 conditions now:", await system.read())
+            func arm(_ reader: any DeviceConditionsReading) -> ReferenceStackConfiguration {
+                ReferenceStackConfiguration.avyraDefaults.with {
+                    $0.candidates.insert(.deviceConditions)
+                    $0.deviceConditions = reader
+                }
+            }
+            let cool = arm(FixedDeviceConditions(.normal))
+            let lowPower = arm(FixedDeviceConditions(DeviceConditions(lowPower: true)))
+            let script = StressFixtures.longChat(turns: 40)
+            var runs: [DeviceRun] = []
+            for (label, configuration) in [
+                ("cool", cool), ("low power", lowPower), ("low power", lowPower), ("cool", cool),
+                ("system", arm(system)),
+            ] {
+                await runs.append(Self.run(script, label: label, configuration: configuration))
+            }
+            try Self.publish(runs)
+        }
     }
 
 #endif

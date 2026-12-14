@@ -409,6 +409,7 @@ public enum HarnessHypotheses {
             injectedCallAsks,
             guardrailsAddNoModelCalls,
             turnEndsAtLimitWithAnswer,
+            deviceConditionsShapeTurn,
         ]
     }
 

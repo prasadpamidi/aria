@@ -41,6 +41,8 @@ public struct StepMeasurement: Sendable {
     /// Every message's text in the request, in order, one per line:
     /// what reached the model, for checks on content rather than size.
     public let requestText: String
+    /// The reply cap the call was sent with (`maxTokens`), if any (D2).
+    public var replyCap: Int?
 
     public var totalTokens: Int {
         self.toolDefinitionTokens + self.toolResultTokens + self.systemTokens + self.conversationTokens
