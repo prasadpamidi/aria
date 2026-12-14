@@ -135,6 +135,8 @@ public struct ToolGate: Sendable {
             return Decision(allowed: true, decider: .user, reason: "the user allowed it for this conversation")
         case let .deny(reason):
             return Decision(allowed: false, decider: .user, reason: reason ?? "the user did not allow it")
+        case .noAnswer:
+            return Decision(allowed: false, decider: .unanswered, reason: "the user did not answer in time")
         }
     }
 }
@@ -173,6 +175,9 @@ public enum ToolApproval: Sendable, Equatable {
     case allowForThread
     /// Don't run it; `reason` is what the model reads.
     case deny(reason: String?)
+    /// No one answered: the ask timed out, or the run ended while it
+    /// waited (G4). The call does not run.
+    case noAnswer
 }
 
 // MARK: - ToolGrantStore
@@ -184,6 +189,28 @@ public protocol ToolGrantStore: Sendable {
     func isGranted(toolName: String, threadId: String) async throws -> Bool
     func grant(toolName: String, threadId: String) async throws
     func revoke(toolName: String, threadId: String) async throws
+    /// The grants on `threadId`, or on every thread when `nil`, oldest
+    /// first: what a Settings screen lists for the user to revoke (G4).
+    func grants(threadId: String?) async throws -> [ToolGrant]
+}
+
+// MARK: - ToolGrant
+
+/// One tool the user allowed on one thread without asking again.
+public struct ToolGrant: Sendable, Equatable, Codable {
+    // MARK: Lifecycle
+
+    public init(toolName: String, threadId: String, grantedAt: Date) {
+        self.toolName = toolName
+        self.threadId = threadId
+        self.grantedAt = grantedAt
+    }
+
+    // MARK: Public
+
+    public let toolName: String
+    public let threadId: String
+    public let grantedAt: Date
 }
 
 // MARK: - InMemoryToolGrantStore
@@ -197,23 +224,25 @@ public actor InMemoryToolGrantStore: ToolGrantStore {
     // MARK: Public
 
     public func isGranted(toolName: String, threadId: String) -> Bool {
-        self.granted.contains(Key(threadId: threadId, toolName: toolName))
+        self.granted.contains { $0.toolName == toolName && $0.threadId == threadId }
     }
 
     public func grant(toolName: String, threadId: String) {
-        self.granted.insert(Key(threadId: threadId, toolName: toolName))
+        guard !self.isGranted(toolName: toolName, threadId: threadId) else {
+            return
+        }
+        self.granted.append(ToolGrant(toolName: toolName, threadId: threadId, grantedAt: Date()))
     }
 
     public func revoke(toolName: String, threadId: String) {
-        self.granted.remove(Key(threadId: threadId, toolName: toolName))
+        self.granted.removeAll { $0.toolName == toolName && $0.threadId == threadId }
+    }
+
+    public func grants(threadId: String?) -> [ToolGrant] {
+        self.granted.filter { threadId == nil || $0.threadId == threadId }
     }
 
     // MARK: Private
 
-    private struct Key: Hashable {
-        let threadId: String
-        let toolName: String
-    }
-
-    private var granted: Set<Key> = []
+    private var granted: [ToolGrant] = []
 }

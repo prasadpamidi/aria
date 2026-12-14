@@ -402,6 +402,7 @@ public enum HarnessHypotheses {
             deniedCallStillAnswers,
             grantOutlivesAgent,
             gateAddsNoModelCalls,
+            approvalWaitsButEnds,
         ]
     }
 

@@ -224,17 +224,28 @@ public enum ReferenceStack {
         }
     }
 
-    /// A gate that asks the scripted user, who answers from the script's
-    /// `approvals` and otherwise allows once.
+    /// A gate that asks the scripted user through a
+    /// `ToolApprovalCenter`, as an app's approval card does (G4). The
+    /// user taps the script's `approvals` answer after
+    /// `approvalLatency`, allows once when the tool is not listed, and
+    /// never taps for `.noAnswer`, so the center's timeout ends the ask.
     public static func scriptedGate(
         for script: ConversationScript,
         grants: any ToolGrantStore,
         probe: ConversationProbe
     ) -> ToolGate {
         let approvals = script.approvals
+        let latency = script.approvalLatency
+        let center = ToolApprovalCenter(timeout: script.approvalTimeout)
         return ToolGate(mode: .auto, grants: grants) { request in
             probe.recordApprovalAsk(request.call.name)
-            return approvals[request.call.name] ?? .allowOnce
+            let answer = approvals[request.call.name] ?? .allowOnce
+            if answer != .noAnswer {
+                Task { await Self.tap(answer, on: request.call.id, in: center, after: latency) }
+            }
+            let result = await center.approver(request)
+            probe.recordApprovalEnded(request.call.name)
+            return result
         }
     }
 
@@ -322,6 +333,24 @@ public enum ReferenceStack {
     }
 
     // MARK: Private
+
+    /// The scripted user taps `answer` on the card for `callId` once it
+    /// shows.
+    private static func tap(
+        _ answer: ToolApproval,
+        on callId: String,
+        in center: ToolApprovalCenter,
+        after latency: Duration
+    ) async {
+        try? await Task.sleep(for: latency)
+        for _ in 0..<1000 {
+            if let card = await center.pending.first(where: { $0.request.call.id == callId }) {
+                await center.answer(card.id, with: answer)
+                return
+            }
+            try? await Task.sleep(for: .milliseconds(1))
+        }
+    }
 
     /// Reads back what `summarize` wrote.
     private static func parseSummary(_ text: String) -> (covered: Int, users: [String])? {

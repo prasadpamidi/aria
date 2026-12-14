@@ -224,9 +224,13 @@ public struct ConversationScript: Sendable {
         providerRunsTools: Bool = false,
         toolTimeout: Duration? = nil,
         approvals: [String: ToolApproval] = [:],
+        approvalLatency: Duration = .zero,
+        approvalTimeout: Duration = .seconds(5),
         turns: [ConversationTurn]
     ) {
         self.approvals = approvals
+        self.approvalLatency = approvalLatency
+        self.approvalTimeout = approvalTimeout
         self.name = name
         self.note = note
         self.tools = tools
@@ -254,8 +258,13 @@ public struct ConversationScript: Sendable {
     /// the script needs one shorter than the default (a slow tool).
     public let toolTimeout: Duration?
     /// How the scripted user answers a `ToolGate` ask, by tool name
-    /// (G3). A tool not listed is allowed once.
+    /// (G3). A tool not listed is allowed once; `.noAnswer` means the
+    /// user never taps the card (G4).
     public let approvals: [String: ToolApproval]
+    /// How long the scripted user takes to answer a card (G4).
+    public let approvalLatency: Duration
+    /// How long the system's approval center waits for an answer (G4).
+    public let approvalTimeout: Duration
     public let turns: [ConversationTurn]
 
     /// The same script with the model running its own tools.
@@ -268,6 +277,8 @@ public struct ConversationScript: Sendable {
             providerRunsTools: true,
             toolTimeout: self.toolTimeout,
             approvals: self.approvals,
+            approvalLatency: self.approvalLatency,
+            approvalTimeout: self.approvalTimeout,
             turns: self.turns
         )
     }

@@ -24,6 +24,14 @@ import Foundation
     @available(iOS 26.0, macOS 26.0, *)
     public typealias AgentExtraMiddlewareProvider = @MainActor @Sendable (AgentDefinition) -> [any AgentMiddleware]
 
+    /// Supplies the `ToolGate` an agent run's tool calls answer to
+    /// (G4), or `nil` for none. `attended` is whether the user started
+    /// the run and is likely watching: a host can ask on a card when
+    /// they are, and through a notification or a stricter mode when
+    /// they are not.
+    @available(iOS 26.0, macOS 26.0, *)
+    public typealias AgentToolGateProvider = @MainActor @Sendable (AgentDefinition, _ attended: Bool) -> ToolGate?
+
     /// Supplies the host's LLM routing for an agent run.
     @available(iOS 26.0, macOS 26.0, *)
     public typealias AgentProviderFactory = @MainActor @Sendable (
