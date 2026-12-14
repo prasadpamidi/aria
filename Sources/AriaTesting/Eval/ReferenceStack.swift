@@ -238,7 +238,6 @@ public enum ReferenceStack {
                     ? ProbedToolAuditLog(audit, probe: environment.probe)
                     : nil,
                 guardrails: configuration.candidates.contains(.guardrails) ? .standard : nil,
-                turnLimits: configuration.candidates.contains(.turnLimits) ? .device : .standard,
                 probe: environment.probe
             )
         }
@@ -288,7 +287,7 @@ public enum ReferenceStack {
         toolGate: ToolGate? = nil,
         toolAudit: (any ToolAuditLog)? = nil,
         guardrails: Guardrails? = nil,
-        turnLimits: TurnLimits = .standard,
+        turnLimits: TurnLimits? = nil,
         probe: ConversationProbe
     ) -> Agent {
         let namespace = ["user"]
@@ -325,7 +324,8 @@ public enum ReferenceStack {
             toolGate: toolGate,
             toolAudit: toolAudit,
             guardrails: guardrails,
-            turnLimits: turnLimits
+            // The candidate's limits unless the caller passes its own.
+            turnLimits: turnLimits ?? (configuration.candidates.contains(.turnLimits) ? .device : .standard)
         ))
     }
 
