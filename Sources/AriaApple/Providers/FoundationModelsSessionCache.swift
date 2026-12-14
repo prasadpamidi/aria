@@ -129,8 +129,9 @@
                 return "C|" + calls.map { "\($0.toolName):\($0.arguments.jsonString)" }.joined(separator: ";")
             case let .toolOutput(output):
                 return "O|\(output.toolName)|" + Self.text(output.segments)
-            @unknown default:
-                // Never matches, so the request builds a new session.
+            default:
+                // A kind added in a later SDK: never matches, so the
+                // request builds a new session.
                 return "?|" + UUID().uuidString
             }
         }
@@ -140,7 +141,8 @@
                 switch segment {
                 case let .text(text): text.content
                 case let .structure(structure): structure.content.jsonString
-                @unknown default: UUID().uuidString
+                // Attachments (iOS 27) and later kinds: never match.
+                default: UUID().uuidString
                 }
             }.joined()
         }
@@ -159,7 +161,7 @@
             cache?.keep(
                 session,
                 modelIdentifier: self.capabilities.modelIdentifier,
-                requirements: requirements.rawValue
+                requirements: Int(requirements.rawValue)
             )
         }
 
@@ -176,7 +178,7 @@
             let kept = cache?.take(FoundationModelsSessionCache.Key(
                 entries: FoundationModelsSessionCache.entryKeys(transcript),
                 modelIdentifier: self.capabilities.modelIdentifier,
-                requirements: requirements.rawValue
+                requirements: Int(requirements.rawValue)
             ))
             return try kept ?? self.sessionFactory.makeSession(
                 tools: tools,
