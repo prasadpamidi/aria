@@ -16,11 +16,14 @@ struct SessionTests {
         let model = MockLLMProvider(scenes: [.text("first reply"), .text("second reply")])
         let session = Self.session(provider: SlowProvider(model, delay: .milliseconds(80)))
 
-        async let first = Self.answer(session.send(.user("first")))
-        async let second = Self.answer(session.send(.user("second")))
-        let answers = try await [first, second]
+        let first = Task { try await Self.answer(session.send(.user("first"))) }
+        // The second is sent while the first turn is still running.
+        for _ in 0..<200 where await !(session.state().isRunning) {
+            try await Task.sleep(for: .milliseconds(1))
+        }
+        let second = try await Self.answer(session.send(.user("second")))
 
-        #expect(answers.sorted() == ["first reply", "second reply"])
+        #expect(try await [first.value, second] == ["first reply", "second reply"])
         let saved = try await session.parts.history.messages(threadId: "t")
         #expect(saved.map(\.textContent) == ["first", "first reply", "second", "second reply"])
         // The second turn's request saw the whole first turn.
