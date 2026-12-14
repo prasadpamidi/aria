@@ -426,7 +426,9 @@
         /// `tools` as the session gets them: results bounded by the
         /// policy, each description the assembler's when it sent a
         /// shorter one (a `ToolCard`, S15), and each call marking the
-        /// attempt's progress for the runaway guard (S15b).
+        /// attempt's progress for the runaway guard (S15b). The tools
+        /// share one result allowance, so the results of one attempt
+        /// fit the result share together (S13c).
         private func sessionTools(
             _ tools: [any FoundationModels.Tool],
             selection: [AnyTool],
@@ -437,13 +439,15 @@
                 selection.map { ($0.name, $0.definition.description) },
                 uniquingKeysWith: { first, _ in first }
             )
+            let allowance = ToolResultAllowance(policy: self.toolResultPolicy)
             return tools.map { tool in
                 boundingResults(
                     of: tool,
                     policy: self.toolResultPolicy,
                     readerAvailable: readerAvailable,
                     description: descriptions[tool.name],
-                    progress: progress
+                    progress: progress,
+                    allowance: allowance
                 )
             }
         }

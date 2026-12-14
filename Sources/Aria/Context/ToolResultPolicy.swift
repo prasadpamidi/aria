@@ -166,6 +166,34 @@ public actor InMemoryToolResultStore: ToolResultStore {
 enum ToolResultDigest {
     // MARK: Internal
 
+    /// What stands in for a result there is no room to show: which
+    /// tool returned it, and how to get it back (the saved reference
+    /// when the result is a digest that offers the reader, otherwise
+    /// calling the tool again). Keeps the call id, so the result still
+    /// answers its call.
+    static func leftOutNote(for result: Message, toolName: String?) -> Message {
+        let name = toolName ?? "the tool"
+        var text = "(\(name)'s result left out to fit the window"
+        if let reference = Self.readerReference(in: result.textContent) {
+            text += "; it is saved as \(reference): read it with \(ReadToolResultTool.name) if the answer needs it.)"
+        } else {
+            text += ". Call \(name) again if the answer needs it.)"
+        }
+        return .tool(callId: result.toolCallId ?? "", text: text, metadata: result.metadata)
+    }
+
+    /// The saved reference a digest offers the reader, if it offers one.
+    static func readerReference(in text: String) -> String? {
+        guard let start = text.range(of: "call \(ReadToolResultTool.name) with id \"") else {
+            return nil
+        }
+        let rest = text[start.upperBound...]
+        guard let end = rest.firstIndex(of: "\"") else {
+            return nil
+        }
+        return String(rest[..<end])
+    }
+
     /// The result as a person would read it: a JSON string's contents
     /// rather than its escaped literal, so logs keep their lines and an
     /// offset into the stored copy means the same thing as an offset
@@ -234,6 +262,44 @@ enum ToolResultDigest {
             }
         }
         return header + String(characters[0..<low]) + footer(shown: low)
+    }
+
+    /// `digest`, a digest `make` built, cut to about `limit` tokens: the
+    /// header and footer stay, the opening gets shorter, and the footer's
+    /// range and offset follow it, so reading on starts where the
+    /// shorter opening stops. `nil` when `digest` isn't one.
+    static func shrink(_ digest: String, to limit: Int, tokenCounter: any TokenCounter) -> String? {
+        guard digest.hasPrefix("["),
+              let headerEnd = digest.range(of: " Only the start is shown here.]\n"),
+              let footerStart = digest.range(of: "\n[Showing characters 0–", options: .backwards),
+              headerEnd.upperBound <= footerStart.lowerBound else {
+            return nil
+        }
+        let header = String(digest[..<headerEnd.upperBound])
+        let opening = Array(digest[headerEnd.upperBound..<footerStart.lowerBound])
+        let footerText = String(digest[footerStart.lowerBound...])
+        let shownText = Self.grouped(opening.count)
+        func footer(shown: Int) -> String {
+            footerText
+                .replacingOccurrences(of: "0–\(shownText) of", with: "0–\(Self.grouped(shown)) of")
+                .replacingOccurrences(of: "offset \(opening.count);", with: "offset \(shown);")
+        }
+        let frame = tokenCounter.count(text: header) + tokenCounter.count(text: footer(shown: opening.count))
+        let room = limit - frame
+        guard room > 0 else {
+            return header + footer(shown: 0)
+        }
+        var low = 0
+        var high = opening.count
+        while low < high {
+            let middle = (low + high + 1) / 2
+            if tokenCounter.count(text: String(opening[0..<middle])) <= room {
+                low = middle
+            } else {
+                high = middle - 1
+            }
+        }
+        return header + String(opening[0..<low]) + footer(shown: low)
     }
 
     // MARK: Private

@@ -24,13 +24,19 @@
     /// `RunawayGuard` knows the turn is making progress (S15b). When the
     /// turn is out of tool calls the tool tells the model so instead of
     /// running.
+    ///
+    /// `allowance`, when given, bounds each result to what the
+    /// attempt's earlier results left of the share instead of the whole
+    /// share, so a turn that fetches several large results stays within
+    /// one share (S13c). Give every tool of one attempt the same one.
     @available(iOS 26.0, macOS 26.0, *)
     func boundingResults(
         of tool: any FoundationModels.Tool,
         policy: ToolResultPolicy,
         readerAvailable: Bool,
         description: String? = nil,
-        progress: RunawayGuard.Progress? = nil
+        progress: RunawayGuard.Progress? = nil,
+        allowance: ToolResultAllowance? = nil
     ) -> any FoundationModels.Tool {
         let shorter = description.flatMap { $0.count < tool.description.count ? $0 : nil }
         let bounds = policy.maxTokens < .max && tool.name != ReadToolResultTool.name
@@ -43,7 +49,8 @@
                 policy: bounds ? policy : .unbounded,
                 readerAvailable: readerAvailable,
                 descriptionOverride: shorter,
-                progress: progress
+                progress: progress,
+                allowance: bounds ? allowance : nil
             )
         }
         return wrap(tool)
@@ -62,6 +69,7 @@
         let readerAvailable: Bool
         var descriptionOverride: String?
         var progress: RunawayGuard.Progress?
+        var allowance: ToolResultAllowance?
 
         var name: String { self.base.name }
         var description: String { self.descriptionOverride ?? self.base.description }
@@ -87,6 +95,13 @@
             }
             defer { self.progress?.markFinished() }
             let output = try await self.base.call(arguments: arguments)
+            if let allowance = self.allowance {
+                return await allowance.bound(
+                    Self.text(of: output),
+                    toolName: self.name,
+                    readerAvailable: self.readerAvailable
+                )
+            }
             return await self.policy.bound(
                 Self.text(of: output),
                 toolName: self.name,

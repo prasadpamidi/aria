@@ -63,6 +63,18 @@ and Aria adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- **A turn's tool results fit one result share together (S13c).** Each
+  result was bounded to the share (25% of the window) on its own, so a turn
+  that fetched four large results cost four shares in its own answer and in
+  every later request; on the Mac two digests in one turn overflowed the
+  window. `DefaultContextAssembler` now splits the share between a turn's
+  results (equal parts, leftovers to the larger ones, floor
+  `minimumResultShare`), shrinking digests with `ToolResultDigest.shrink` so
+  their read-on offset still matches; past what the floor allows, the oldest
+  results become notes that name the tool and the saved reference. `FoundationModelsProvider` bounds the
+  tools of one attempt with a shared `ToolResultAllowance`. New S13c stress
+  hypothesis and `stress-turn-results-50kb` scripts; the peak request in the
+  quick stress tier went from 2,554 to 1,424 tokens.
 - **Runaway turns end in an answer instead of an error (S15b).** On
   FoundationModels about one tool turn in six to twenty generated for 66–90 s
   and then failed at 4,096 tokens, from a start under 700. Most called a tool

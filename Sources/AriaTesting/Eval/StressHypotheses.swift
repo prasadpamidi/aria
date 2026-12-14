@@ -27,10 +27,14 @@ public enum StressHypotheses {
         let results = StressFixtures.largeResultChats(scale)
         let deviceShape = StressFixtures.providerToolChats(scale)
         let longTurn = StressFixtures.longTurn(lookups: 8)
+        let longLargeTurn = StressFixtures.longLargeTurn(lookups: 8, kilobytes: 50)
         return [
             Self.historyAtScale(chats + deviceShape),
             Self.tokensFlat(chats),
-            Self.fitsWindow(chats + tools + verbose + results),
+            Self.fitsWindow(
+                chats + tools + verbose + results + StressFixtures
+                    .severalResultsPerTurn(kilobytes: 50) + [longLargeTurn]
+            ),
             Self.toolResultsKeepTheirCall(chats + tools + results + deviceShape + [longTurn]),
             Self.requestsStartAtUserTurn(chats + tools + results + deviceShape + [longTurn]),
             Self.turnKeepsItsResults([longTurn]),
@@ -46,6 +50,7 @@ public enum StressHypotheses {
             Self.resultSurvivesFollowUp(results),
             Self.questionSurvivesResult(results),
             Self.historyHoldsDigests(results),
+            Self.turnResultsFitTheirShare(StressFixtures.severalResultsPerTurn(kilobytes: 50) + [longLargeTurn]),
         ]
     }
 
