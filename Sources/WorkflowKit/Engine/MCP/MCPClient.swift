@@ -8,10 +8,12 @@ import MCP
 // MARK: - MCPClient
 
 /// MCP (Model Context Protocol) client bound to a single server
-/// endpoint. One instance is constructed per call site; the workflow
-/// compiler instantiates it per-step rather than pooling, which keeps
-/// the engine stateless and matches MCP's session-per-call model for
-/// read-mostly tool invocations.
+/// endpoint. The value is a cheap handle: the connection lives in
+/// `MCPSessionPool`, one session per server, credential and client
+/// identity, so building a client per call site reuses the live
+/// session instead of running a handshake per call (D5). It used to
+/// connect for every call on the grounds that this matched "MCP's
+/// session-per-call model"; MCP has no such model.
 ///
 /// Backed by the official `modelcontextprotocol/swift-sdk`
 /// (`HTTPClientTransport` over Streamable HTTP). We hand-rolled this
@@ -37,15 +39,45 @@ public struct MCPClient: Sendable {
         serverURL: URL,
         credential: MCPCredential? = nil,
         clientName: String = "Avyra",
-        clientVersion: String = "1.0"
+        clientVersion: String = "1.0",
+        reusesSession: Bool = true
+    ) {
+        self.init(
+            serverURL: serverURL,
+            credential: credential,
+            clientName: clientName,
+            clientVersion: clientVersion,
+            pool: reusesSession ? .shared : nil,
+            makeTransport: { Self.makeTransport(endpoint: serverURL, credential: credential) }
+        )
+    }
+
+    /// For tests: `pool` keeps sessions (`nil` connects per call, as
+    /// before D5) and `makeTransport` builds each connection.
+    init(
+        serverURL: URL,
+        credential: MCPCredential?,
+        clientName: String,
+        clientVersion: String,
+        pool: MCPSessionPool?,
+        makeTransport: @escaping @Sendable () -> any Transport
     ) {
         self.serverURL = serverURL
         self.credential = credential
         self.clientName = clientName
         self.clientVersion = clientVersion
+        self.pool = pool
+        self.makeTransport = makeTransport
     }
 
     // MARK: Public
+
+    /// Close every pooled session. Call when the app goes to the
+    /// background: a connection held across a suspension is found dead
+    /// on return, and reopening then is cheaper than mid-turn.
+    public static func closeAllSessions() async {
+        await MCPSessionPool.shared.closeAll()
+    }
 
     /// Invoke `name` with the supplied arguments and return the
     /// concatenated text-content blocks — the canonical textual tool
@@ -81,11 +113,16 @@ public struct MCPClient: Sendable {
     /// `isError` — the caller inspects `result.isError` and the error
     /// content itself, since an erroring tool may still return a
     /// useful body.
+    ///
+    /// A call is sent again on a new session only when it cannot have
+    /// reached the server (the session had closed or expired, or the
+    /// host was unreachable), so a call that changes something never
+    /// runs twice.
     public func callToolDetailed(
         name: String,
         arguments: [String: JSONValue]
     ) async throws -> MCPCallResult {
-        try await self.withConnectedClient { client in
+        try await self.withConnectedClient(retry: .ifNotSent) { client in
             let (content, isError) = try await client.callTool(
                 name: name,
                 arguments: Self.toValueMap(arguments)
@@ -103,7 +140,7 @@ public struct MCPClient: Sendable {
     /// advertises no tools — distinct from a transport failure, which
     /// throws `MCPError`.
     public func listTools() async throws -> [MCPToolDescriptor] {
-        try await self.withConnectedClient { client in
+        try await self.withConnectedClient(retry: .onConnectionFailure) { client in
             var collected: [MCP.Tool] = []
             var cursor: String?
             repeat {
@@ -121,11 +158,13 @@ public struct MCPClient: Sendable {
     private let credential: MCPCredential?
     private let clientName: String
     private let clientVersion: String
+    private let pool: MCPSessionPool?
+    private let makeTransport: @Sendable () -> any Transport
 
     private static func makeTransport(
         endpoint: URL,
         credential: MCPCredential?
-    ) -> MCP.HTTPClientTransport {
+    ) -> any Transport {
         let authorization = Self.authorizationHeader(for: credential)
         return MCP.HTTPClientTransport(
             endpoint: endpoint,
@@ -264,21 +303,54 @@ public struct MCPClient: Sendable {
         return MCPError.networkFailure(error.localizedDescription)
     }
 
-    /// Stand up a fresh SDK client + transport, run the
-    /// initialize handshake, hand the connected client to `body`, then
-    /// tear everything down — on both the success and failure paths so
-    /// the transport's resources don't leak. SDK errors are normalised
-    /// into our `MCPError` so callers see one error taxonomy.
+    /// Distinguishes credentials without putting a secret in a key.
+    /// A collision costs one needless reconnect.
+    private static func fingerprint(_ credential: MCPCredential?) -> Int {
+        var hasher = Hasher()
+        switch credential {
+        case .none:
+            hasher.combine(0)
+        case let .bearer(token):
+            hasher.combine(1)
+            hasher.combine(token)
+        case let .basic(username, password):
+            hasher.combine(2)
+            hasher.combine(username)
+            hasher.combine(password)
+        }
+        return hasher.finalize()
+    }
+
+    /// Run `body` on a connected client: the pooled session for this
+    /// server (D5), or without a pool a new connection torn down after
+    /// the call. SDK errors are normalised into `MCPError` so callers
+    /// see one taxonomy.
     private func withConnectedClient<T: Sendable>(
-        _ body: (MCP.Client) async throws -> T
+        retry: MCPSessionPool.Retry,
+        _ body: @Sendable (MCP.Client) async throws -> T
     ) async throws -> T {
-        let client = MCP.Client(name: self.clientName, version: self.clientVersion)
-        let transport = Self.makeTransport(
+        guard let pool else {
+            return try await self.withOneOffClient(body)
+        }
+        let key = MCPSessionKey(
             endpoint: self.serverURL,
-            credential: self.credential
+            credentialFingerprint: Self.fingerprint(self.credential),
+            clientName: self.clientName,
+            clientVersion: self.clientVersion
         )
         do {
-            _ = try await client.connect(transport: transport)
+            return try await pool.withClient(key: key, retry: retry, makeTransport: self.makeTransport, body: body)
+        } catch {
+            throw Self.mapError(error)
+        }
+    }
+
+    private func withOneOffClient<T: Sendable>(
+        _ body: @Sendable (MCP.Client) async throws -> T
+    ) async throws -> T {
+        let client = MCP.Client(name: self.clientName, version: self.clientVersion)
+        do {
+            _ = try await client.connect(transport: self.makeTransport())
             let result = try await body(client)
             await client.disconnect()
             return result

@@ -9,6 +9,17 @@ and Aria adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- **One MCP session per server, and offline turns (D5).** `MCPClient`
+  keeps its session in a new `MCPSessionPool` (one per server,
+  credential and client identity, closed after 3 minutes idle or by
+  `MCPClient.closeAllSessions()`) instead of a handshake per call; a
+  call is resent on a new session only when it cannot have reached the
+  server. `MCPClient(reusesSession: false)` keeps the old behaviour. New
+  `ToolDefinition.requiresNetwork`; offline, an agent with device
+  conditions leaves such tools out and says why
+  (`DeviceAdaptation.withholdsNetworkToolsOffline`). New D5 eval
+  hypothesis and `offline-turns` script.
+
 - **Real token counts (A1).** `FoundationModelsProvider` reports each
   request's input and reply tokens from the model's own tokenizer, and
   `ProviderCapabilities.foundationModelsDefault` takes its window from
