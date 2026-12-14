@@ -31,6 +31,13 @@ struct AnswerQualityTests {
         #expect(AnswerQuality.isStuck("I cannot provide information about beekeeping.", topic: "beekeeping"))
         #expect(AnswerQuality.isStuck("I don\u{2019}t have access to cycling routes.", topic: "cycling routes"))
         #expect(AnswerQuality.isStuck("No info on jazz history is available.", topic: "jazz history"))
+        #expect(AnswerQuality.isStuck(
+            "Cycling routes? Not in the cards, Sam—just relaying allergies and current Dublin weather.",
+            topic: "cycling routes"
+        ))
+        let question = "Message 24: tell me something about medieval castles"
+        #expect(AnswerQuality.isStuck(question, topic: "medieval castles", user: question))
+        #expect(!AnswerQuality.isStuck("Castles had moats and keeps.", topic: "medieval castles", user: question))
     }
 
     @Test("Weather and time-left claims are read off the answer")

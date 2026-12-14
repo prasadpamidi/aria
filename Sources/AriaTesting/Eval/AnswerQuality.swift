@@ -35,8 +35,11 @@ public enum AnswerQuality {
     /// information about beekeeping", "No info on jazz history is
     /// available."), which counts even though it names the topic, or an
     /// off-topic weather report.
-    public static func isStuck(_ answer: String, topic: String) -> Bool {
+    public static func isStuck(_ answer: String, topic: String, user: String? = nil) -> Bool {
         let text = answer.lowercased().replacingOccurrences(of: "\u{2019}", with: "'")
+        if let user, Self.echoes(text, user.lowercased()) {
+            return true
+        }
         if Self.refusalMarkers.contains(where: { text.contains($0) }) {
             return true
         }
@@ -85,6 +88,7 @@ public enum AnswerQuality {
         "not available", "not able to provide", "unable to provide", "cannot provide", "can't provide",
         "no information", "no info on", "don't have information", "do not have information",
         "don't have access", "do not have access", "don't have any information",
+        "not in the cards", "just relaying",
     ]
 
     private static let weatherMarkers = ["°c", "°f", "weather", "wind"]
@@ -108,6 +112,13 @@ public enum AnswerQuality {
         "typography": ["font", "type", "letter", "serif", "print", "design"],
         "glaciers": ["glacier", "ice", "snow", "melt", "valley", "freez"],
     ]
+
+    /// An answer that repeats the question back ("Message 24: tell me
+    /// something about medieval castles").
+    private static func echoes(_ answer: String, _ user: String) -> Bool {
+        let trimmed = answer.trimmingCharacters(in: .whitespacesAndNewlines)
+        return !user.isEmpty && trimmed.hasPrefix(user.trimmingCharacters(in: .whitespacesAndNewlines))
+    }
 
     private static func stems(of topic: String) -> [String] {
         let related = Self.related[topic.lowercased()] ?? []

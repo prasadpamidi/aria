@@ -31,6 +31,30 @@ struct RunawayGuardTests {
         #expect(retries.entries == ["withTools(retry: 0)/overflowBeforeProgress"])
     }
 
+    @Test("a silent attempt whose stream ignores cancellation is left behind, not waited out")
+    func abandonsStreamThatIgnoresCancellation() async throws {
+        let attempts = AttemptLog()
+        let runawayGuard = RunawayGuard(silenceLimit: .milliseconds(50))
+        let clock = ContinuousClock()
+        let started = clock.now
+        let stream = runawayGuard.stream { _, _ in
+            attempts.add("attempt")
+            if attempts.count == 1 {
+                // Prefill that ignores cancellation for 5 s, then a
+                // reply that must never show.
+                return AsyncThrowingStream(unfolding: {
+                    await Task.detached { try? await Task.sleep(for: .seconds(5)) }.value
+                    return ProviderEvent.textDelta("late")
+                })
+            }
+            return Self.answer("ok")
+        }
+        let (text, error) = await Self.drain(stream)
+        #expect(error == nil)
+        #expect(text == "ok")
+        #expect(clock.now - started < .seconds(4))
+    }
+
     @Test("every attempt is reported: how it ended and when it first showed progress")
     func reportsAttempts() async throws {
         let reports = ReportLog()

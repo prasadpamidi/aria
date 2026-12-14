@@ -54,6 +54,12 @@ private struct Driver: Sendable {
 
     typealias Ending = AttemptEnding
 
+    /// How long a stopped attempt's stream gets to end once cancelled
+    /// before the guard moves on without it. On a loaded Mac a Foundation
+    /// Models stream stuck in prefill ignored cancellation for 293 s after
+    /// the guard stopped it at 30 s; the turn waited all of it (S17 run).
+    static let abandonAfter: Duration = .seconds(1)
+
     let settings: RunawayGuard
     let onRetry: (@Sendable (RunawayGuard.Retry) -> Void)?
     let attempt: @Sendable (RunawayGuard.Attempt, RunawayGuard.Progress) -> AsyncThrowingStream<
@@ -103,24 +109,26 @@ private struct Driver: Sendable {
     // MARK: Private
 
     /// The watchdog: stop the attempt when it goes quiet or runs out of
-    /// tool calls, until text shows or it ends.
-    private static func patrol(_ watch: AttemptWatch, limit: Duration, reader: Task<Ending, Never>) async {
+    /// tool calls, until text shows or it ends. `true` when it stopped
+    /// the attempt.
+    private static func patrol(_ watch: AttemptWatch, limit: Duration, reader: Task<Ending, Never>) async -> Bool {
         let tick = min(limit / 5, .seconds(1))
         while !Task.isCancelled {
             try? await Task.sleep(for: tick)
             guard !Task.isCancelled else {
-                return
+                return false
             }
             switch watch.check(limit: limit) {
             case .keepWatching:
                 continue
             case .stop:
                 reader.cancel()
-                return
+                return true
             case .done:
-                return
+                return false
             }
         }
+        return false
     }
 
     private static func read(
@@ -206,20 +214,41 @@ private struct Driver: Sendable {
     ) async -> Ending {
         let watch = AttemptWatch(watched: watched, maxToolCalls: self.settings.maxToolCalls)
         let attempt = self.attempt
+        let race = EndingRace()
         let reader = Task {
-            await Self.read(current, watched: watched, watch: watch, attempt: attempt, continuation: continuation)
+            let ending = await Self.read(
+                current,
+                watched: watched,
+                watch: watch,
+                attempt: attempt,
+                continuation: continuation
+            )
+            race.settle(ending)
+            return ending
         }
         var watchdog: Task<Void, Never>?
         if watched {
             let limit = self.settings.silenceLimit
             watchdog = Task {
-                await Self.patrol(watch, limit: limit, reader: reader)
+                guard await Self.patrol(watch, limit: limit, reader: reader) else {
+                    return
+                }
+                // A stream that ignores cancellation is left behind: the
+                // watch drops anything it sends from now on.
+                try? await Task.sleep(for: Self.abandonAfter)
+                if let stopped = watch.stopAfterEnd() {
+                    race.settle(stopped)
+                }
             }
         }
         let ending = await withTaskCancellationHandler {
-            await reader.value
+            await race.value
         } onCancel: {
             reader.cancel()
+            Task {
+                try? await Task.sleep(for: Self.abandonAfter)
+                race.settle(.finished(error: AgentError.cancelled))
+            }
         }
         watchdog?.cancel()
         self.settings.report?(RunawayGuard.AttemptReport(
@@ -271,6 +300,15 @@ private final class AttemptWatch: @unchecked Sendable {
     func admit(_ event: ProviderEvent) -> Bool {
         let marked = self.progress.isMarked
         return self.locked {
+            if self.stop != nil {
+                // Stopped: nothing more of this attempt shows, even from
+                // a stream the guard has moved on from. A call it still
+                // ran is kept for the answer from results.
+                if case let .toolCallExecuted(call, result) = event {
+                    self.executed.append(RunawayGuard.ExecutedCall(call: call, result: result))
+                }
+                return false
+            }
             if marked, self.first == nil {
                 self.note("mark")
             }
@@ -386,6 +424,55 @@ private final class AttemptWatch: @unchecked Sendable {
             self.first = (kind, now - self.started)
         }
     }
+
+    private func locked<T>(_ body: () -> T) -> T {
+        self.lock.lock()
+        defer { self.lock.unlock() }
+        return body()
+    }
+}
+
+// MARK: - EndingRace
+
+/// The first of an attempt's endings: its stream's own, or the guard's
+/// once it gives up waiting on a stream that ignores cancellation.
+private final class EndingRace: @unchecked Sendable {
+    // MARK: Internal
+
+    var value: AttemptEnding {
+        get async {
+            await withCheckedContinuation { waiter in
+                let ready: AttemptEnding? = self.locked {
+                    if let result = self.result {
+                        return result
+                    }
+                    self.waiter = waiter
+                    return nil
+                }
+                if let ready {
+                    waiter.resume(returning: ready)
+                }
+            }
+        }
+    }
+
+    func settle(_ ending: AttemptEnding) {
+        let waiter: CheckedContinuation<AttemptEnding, Never>? = self.locked {
+            guard self.result == nil else {
+                return nil
+            }
+            self.result = ending
+            defer { self.waiter = nil }
+            return self.waiter
+        }
+        waiter?.resume(returning: ending)
+    }
+
+    // MARK: Private
+
+    private let lock = NSLock()
+    private var result: AttemptEnding?
+    private var waiter: CheckedContinuation<AttemptEnding, Never>?
 
     private func locked<T>(_ body: () -> T) -> T {
         self.lock.lock()

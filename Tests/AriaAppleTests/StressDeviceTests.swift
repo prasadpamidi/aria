@@ -676,8 +676,11 @@
                     continue
                 }
                 topics += 1
-                onTopic += AnswerQuality.isOnTopic(turn.answer, topic: topic) ? 1 : 0
-                stuck += AnswerQuality.isStuck(turn.answer, topic: topic) ? 1 : 0
+                // A refusal or an echo names the topic too, so on topic
+                // means on topic and not stuck.
+                let isStuck = AnswerQuality.isStuck(turn.answer, topic: topic, user: turn.user)
+                stuck += isStuck ? 1 : 0
+                onTopic += !isStuck && AnswerQuality.isOnTopic(turn.answer, topic: topic) ? 1 : 0
             }
             let madeUp = turns.filter {
                 !AnswerQuality.madeUpTemperatures(in: $0.answer, returned: ["20"]).isEmpty
