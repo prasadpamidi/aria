@@ -29,7 +29,8 @@ public struct StepMeasurement: Sendable {
     public let firstConversationRole: Message.Role?
     /// Tool results in the request whose call is not in it.
     public let orphanedToolResults: Int
-    /// Call ids of the tool results in the request, in order.
+    /// Call ids of the tool results in the request, in order, leaving
+    /// out results replaced by a "left out to fit the window" note.
     public let toolResultCallIds: [String]
     /// Tool result tokens in the request, summed by the turn whose call
     /// produced them (from the scripted call ids, `t<turn>c<call>`).

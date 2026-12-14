@@ -270,9 +270,9 @@ before it becomes a fix.
 `Tests/AriaTests/Eval/KnownIssueRegressionTests.swift` pins confirmed bugs as
 Swift Testing `withKnownIssue` tests. They pass while the bug exists and fail
 the moment it is fixed, which is the signal to delete the wrapper and keep the
-test as a regression guard. Open today: R2b, and from the stress tier
-S12c (`StressKnownIssueTests.swift`). S12, S12b and S9b are unwrapped
-guards since the S12 fix, and S9 since tool result digests. The R1, R1d, F1 and R2 tests
+test as a regression guard. Open today: R2b. S12, S12b and S9b in
+`StressKnownIssueTests.swift` are unwrapped guards since the S12 fix, S9
+since tool result digests, and S12c since its fix. The R1, R1d, F1 and R2 tests
 are now unwrapped guards; F1 adds two: a multi-step tool turn extracts
 exactly once, and extraction reads the turn's message after a window trims
 it. R2's guard also checks the model read the real tool's name and that the
@@ -303,6 +303,12 @@ compared.
 
 Same arms as the main baseline. The quick and full tiers give identical
 verdicts, so none of these depend on size within the ranges tested.
+The S12c fix turned S12c from fails to holds on both Avyra arms: the
+message cap no longer cuts into the turn in progress, so the 8-lookup turn
+answers with 8 of 8 results in view (7 before). New probe S12d, the same
+turn with eight 50 KB logs, sees 4 of 8 in full and 4 as notes on both
+Avyra arms: the result share holds four at the 160-token floor (S13c). No
+other verdict moved, in the eval or the stress tier.
 S13c is new with the turn result allowance. Its scripts
 (`stress-turn-results-50kb` and its device shape) fetch four 50 KB results
 in turn 1 and three in turn 4; `stress-long-large-turn-8x50kb` fetches
@@ -337,7 +343,8 @@ digest from, and is unchanged by design.
 | S15b | tools | A turn whose model call runs away, before showing anything or after running its tool, still gets its answer, and its tool exactly once. | fails | holds | holds |
 | S12 | context | Every tool result in a request arrives with the call that produced it. | holds | holds | holds |
 | S12b | context | Every request's conversation starts at a user message. | holds | holds | holds |
-| S12c | context | The step that answers a turn still sees every result that turn fetched. | holds | fails | fails |
+| S12c | context | The step that answers a turn still sees every result that turn fetched. | holds | holds | holds |
+| S12d | context | A turn that fetched many large results answers with part of every one in view, not a note. | holds | fails | fails |
 | S4 | recall | Hundreds of turns after a fact changes, asking about it recalls the latest value and not the old ones. | inconclusive | fails | fails |
 | S5 | recall | Facts stated in the first turns are still recalled hundreds of turns later. | inconclusive | holds | holds |
 | T3 | tools | With 50–200 tools whose names overlap, the tool a turn needs is offered. | holds | holds | fails |
@@ -719,10 +726,17 @@ the time (R1d, R2b, S12c). Device runs on FoundationModels:
   test (`testTokenizeIsolationOnDevice`) should now pass every stack for 30
   turns. If the window or summarization stacks still fail, the trigger was
   not only the orphaned result.
-- **S12c fix candidates** (not tried): count a turn's own results against
-  a separate allowance instead of the history cap, or replace an old
-  in-turn result with a one-line digest rather than dropping it (the
-  roadmap's result digests).
+- **S12c** (fixed in the deterministic tier): `HistoryWindowMiddleware`'s
+  message cap is for history, so it no longer cuts into the turn in
+  progress (one that ends in a question or a result). Over the token cap,
+  the turn's oldest results are first replaced by notes that keep the call,
+  name the tool and give a digest's saved reference; whole call-and-result
+  pieces go only if the notes still don't fit.
+- **S12d** (probed, fails by design today): a turn with eight 50 KB logs
+  answers with four in view and four as notes, since the result share holds
+  four digests at the 160-token floor. Open: is four digests and four
+  notes better than eight thinner digests? A device run comparing answers
+  would tell.
 - **S13b** (device, measured once, before digests): even with results
   bounded, 2 of 8 large result turns overflowed and turns took 10–17 s. The
   bound then priced results at four characters a token; digests price them

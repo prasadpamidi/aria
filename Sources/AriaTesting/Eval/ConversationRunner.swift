@@ -330,11 +330,20 @@ public enum ConversationRunner {
             latestUserText: invocation.messages.last { $0.role == .user }?.textContent,
             firstConversationRole: invocation.messages.first { $0.role != .system }?.role,
             orphanedToolResults: Self.orphanedToolResults(in: invocation.messages),
-            toolResultCallIds: invocation.messages.filter { $0.role == .tool }.compactMap(\.toolCallId),
+            toolResultCallIds: Self.resultsInView(invocation.messages),
             toolResultTokensByTurn: Self.resultTokensByTurn(invocation.messages, counter: counter),
             lastToolResult: invocation.messages.last { $0.role == .tool }?.textContent,
             requestText: invocation.messages.map(\.textContent).joined(separator: "\n")
         )
+    }
+
+    /// Call ids of the tool results a request shows, leaving out
+    /// results replaced by a "left out to fit the window" note: the
+    /// call is still there, the result is not.
+    private static func resultsInView(_ messages: [Message]) -> [String] {
+        messages
+            .filter { $0.role == .tool && !$0.textContent.contains("left out to fit the window") }
+            .compactMap(\.toolCallId)
     }
 
     private static func count(_ expect: TurnExpectation) -> Int {

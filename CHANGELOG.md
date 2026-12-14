@@ -63,6 +63,13 @@ and Aria adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- **A long turn keeps the results it fetched (S12c).**
+  `HistoryWindowMiddleware`'s message cap cut call-and-result pieces from
+  the middle of a turn with more steps than the cap, so the answer missed
+  results fetched moments ago. The cap now leaves the turn in progress
+  whole; over the token cap its oldest results become notes that keep the
+  call and a digest's saved reference before any piece is removed. New S12d
+  stress probe (a turn of eight 50 KB results).
 - **A turn that fails still keeps what the user said (R1d).**
   `HistoryMiddleware` saved a run's input with the first step that finished,
   so a turn whose model failed before replying lost the user's message. The
