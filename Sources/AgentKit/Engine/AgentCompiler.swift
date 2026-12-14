@@ -38,29 +38,27 @@ import WorkflowKit
         let makeToolGate: AgentToolGateProvider
         let makeProvider: AgentProviderFactory
 
-        func compile(
-            definition: AgentDefinition,
-            runID: UUID,
-            threadId: String,
-            history: any ChatHistory,
-            recorder: SessionRecorder,
-            attended: Bool,
-            approvalSink: AgentApprovalSink,
-            onCheckpoint: @escaping @Sendable (_ checkpointID: String, _ step: Int) -> Void
-        ) -> Agent {
+        /// The configuration of one turn of a run, on the run's session
+        /// (H1): history, ledger, audit and calibration come from the
+        /// session's parts, so an agent run journals, audits and counts
+        /// with the same ones as the chat on its thread, whichever model
+        /// the host routes it to.
+        func config(_ run: AgentRunSetup, turn: SessionTurn) -> AgentConfig {
+            let definition = run.definition
             var kits = CapabilityToolKitBuilder.makeKits(
                 for: definition,
                 broker: self.broker,
-                attended: attended
+                attended: run.attended
             )
             kits.append(contentsOf: self.extraTools(definition))
             if case let .proposeThenConfirm(actions) = definition.approvalPolicy {
-                kits.append(ProposeToolKitBuilder.makeKit(sink: approvalSink, allowedKinds: actions))
+                kits.append(ProposeToolKitBuilder.makeKit(sink: run.approvalSink, allowedKinds: actions))
             }
 
             let systemPrompt = self.systemPrompt(for: definition)
             let provider = self.makeProvider(definition, kits.map(\.factory), systemPrompt)
             let tools = provider.capabilities.supportsToolUse ? kits.map(\.anyTool) : []
+            let parts = turn.parts
 
             // Extras are inserted between HistoryMiddleware and
             // HistoryWindowMiddleware so summarization sees the full
@@ -69,29 +67,35 @@ import WorkflowKit
             // are time-based not state-pipeline-based), but summarization
             // strictly does — it has to compress older turns BEFORE the
             // window middleware drops them.
-            var middleware: [any AgentMiddleware] = [HistoryMiddleware(history: history)]
+            var middleware: [any AgentMiddleware] = [
+                HistoryMiddleware(history: parts.history, toolCallLedger: parts.toolCallLedger),
+            ]
             middleware.append(contentsOf: self.extraMiddleware(definition))
             let tail: [any AgentMiddleware] = [
                 HistoryWindowMiddleware(maxTurns: Self.windowMaxTurns, maxTokens: Self.windowMaxTokens),
                 CheckpointMiddleware(
                     checkpointer: self.checkpointer,
-                    runID: runID,
+                    runID: run.runID,
                     runStore: self.runStore,
-                    onCheckpoint: onCheckpoint
+                    onCheckpoint: run.onCheckpoint
                 ),
-                RecordingMiddleware(recorder: recorder),
+                RecordingMiddleware(recorder: run.recorder),
             ]
             middleware.append(contentsOf: tail)
 
-            return Agent(config: AgentConfig(
+            return AgentConfig(
                 provider: provider,
                 tools: tools,
                 systemPrompt: systemPrompt.isEmpty ? nil : systemPrompt,
-                threadId: threadId,
+                threadId: parts.threadId,
                 middleware: middleware,
                 maxSteps: definition.maxSteps,
-                toolGate: self.makeToolGate(definition, attended)
-            ))
+                toolCallLedger: parts.toolCallLedger,
+                toolGate: self.makeToolGate(definition, run.attended),
+                toolAudit: parts.audit,
+                deviceConditions: turn.conditions.map(FixedDeviceConditions.init),
+                tokenCalibration: parts.calibration
+            )
         }
 
         // MARK: Private
@@ -184,6 +188,20 @@ import WorkflowKit
                 allowedSkillIDs: definition.enabledSkillIDs
             )
         }
+    }
+
+    // MARK: - AgentRunSetup
+
+    /// What one agent run brings to each of its turns besides the
+    /// session's parts.
+    @available(iOS 26.0, macOS 26.0, *)
+    struct AgentRunSetup: Sendable {
+        let definition: AgentDefinition
+        let runID: UUID
+        let recorder: SessionRecorder
+        let attended: Bool
+        let approvalSink: AgentApprovalSink
+        let onCheckpoint: @Sendable (_ checkpointID: String, _ step: Int) -> Void
     }
 
 #endif
