@@ -38,12 +38,15 @@ final class MLXProofTests: XCTestCase {
             "",
             "Model \(id), \(rounds) rounds, arms interleaved.",
             "",
-            "| Arm | Round | First token ms (turns 1-6) | Reply chars | Chars/s | Chat ms | Peak MB | Tool called | Stop ms | After stop | Errors |",
-            "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+            "| Arm | Round | First token ms (turns 1-\(Self.chat.count)) | Reply chars | Chars/s | Chat ms | Prefix reused / prefilled | Peak MB | Tool called | Stop ms | After stop | Errors |",
+            "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
         ]
         var problems: [String] = []
         for round in 1...rounds {
-            let order: [Arm] = round.isMultiple(of: 2) ? [.apple, .aria] : [.aria, .apple]
+            // Rotate the three arms so none always runs first.
+            let arms: [Arm] = [.aria, .apple, .ariaNoReuse]
+            let shift = (round - 1) % arms.count
+            let order = Array(arms[shift...] + arms[..<shift])
             for arm in order {
                 let result = await Self.run(arm, id: id, entry: entry, store: store)
                 lines.append("| \(arm.rawValue) | \(round) | \(result.cells) |")
@@ -65,6 +68,7 @@ final class MLXProofTests: XCTestCase {
     private enum Arm: String {
         case aria = "AriaMLX MLXProvider"
         case apple = "Apple MLXLanguageModel"
+        case ariaNoReuse = "AriaMLX, no prefix reuse"
     }
 
     private struct RunResult {
@@ -74,14 +78,26 @@ final class MLXProofTests: XCTestCase {
 
     private static let systemPrompt = "You are a concise, helpful assistant."
 
-    private static let chat = [
+    private static let chatScript = [
         "Hi! I'm planning a weekend in Lisbon.",
         "What are three neighbourhoods worth walking?",
         "Which of those is best for a sunset view?",
         "Suggest a simple dinner plan near there.",
         "How do I get there from the airport?",
         "Summarize the plan in two sentences.",
+        "Add a museum for Saturday morning.",
+        "What should I pack for the weather?",
+        "Is a day trip to Sintra realistic?",
+        "Which day suits Sintra best?",
+        "Give me a budget for the weekend.",
+        "Summarize the whole weekend as a list.",
     ]
+
+    /// MLX_ARIA_PROOF_TURNS (6 by default, 12 at most): how long the chat runs.
+    private static let chat: [String] = {
+        let turns = ProcessInfo.processInfo.environment["MLX_ARIA_PROOF_TURNS"].flatMap(Int.init) ?? 6
+        return Array(chatScript.prefix(max(1, min(turns, chatScript.count))))
+    }()
 
     private static func provider(
         _ arm: Arm,
@@ -91,7 +107,7 @@ final class MLXProofTests: XCTestCase {
         kit: FoundationModelsToolKit
     ) -> any LLMProvider {
         switch arm {
-        case .aria:
+        case .aria, .ariaNoReuse:
             // Same reply cap as the Apple arm (FoundationModelsProvider's
             // default), so chat time compares engines, not answer lengths.
             // MLX_ARIA_PROOF_UNCAPPED=1 restores the A5 first-run setup.
@@ -103,7 +119,8 @@ final class MLXProofTests: XCTestCase {
                 capabilities: entry,
                 store: store,
                 defaultInstructions: Self.systemPrompt,
-                generationParameters: parameters
+                generationParameters: parameters,
+                reusesPromptPrefix: arm == .aria
             )
         case .apple:
             // The A6 factory, so this run also checks it builds.
@@ -153,6 +170,9 @@ final class MLXProofTests: XCTestCase {
             }
         }
         let chatMs = Self.ms(clock.now - chatStarted)
+        // H4: prompt tokens the chat skipped (cache) and paid (prefill).
+        let totals = (provider as? MLXProvider)?.promptPrefixTotals
+        let prefix = totals.map { "\($0.reused) / \($0.prefilled)" } ?? "-"
         let charsPerSecond = generating > .zero ? Double(chars) / Self.seconds(generating) : 0
 
         // Tool: a turn that has to call the note tool.
@@ -177,6 +197,7 @@ final class MLXProofTests: XCTestCase {
             "\(chars)",
             String(format: "%.0f", charsPerSecond),
             "\(chatMs)",
+            prefix,
             peak,
             notes.count > 0 ? "yes (\(notes.count))" : "no",
             "\(stop.stopMs)",

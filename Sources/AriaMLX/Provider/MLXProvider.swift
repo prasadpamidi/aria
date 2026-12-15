@@ -34,8 +34,10 @@
             capabilities: MLXModelCapabilities,
             store: MLXModelStore,
             defaultInstructions: String? = nil,
-            generationParameters: GenerateParameters = GenerateParameters()
+            generationParameters: GenerateParameters = GenerateParameters(),
+            reusesPromptPrefix: Bool = true
         ) {
+            self.prefixCache = reusesPromptPrefix ? MLXPrefixCache() : nil
             self.modelCapabilities = capabilities
             self.store = store
             self.defaultInstructions = defaultInstructions
@@ -56,6 +58,11 @@
         // MARK: Public
 
         public let capabilities: ProviderCapabilities
+
+        /// Prefill tokens skipped and paid by this provider so far (H4).
+        public var promptPrefixTotals: (reused: Int, prefilled: Int) {
+            self.prefixCache?.totals ?? (0, 0)
+        }
 
         public func stream(
             messages: [Aria.Message],
@@ -120,6 +127,10 @@
         private let store: MLXModelStore
         private let defaultInstructions: String?
         private let generationParameters: GenerateParameters
+        /// H4: the last prompt's KV cache, so a follow-up request
+        /// prefills only its new suffix. One per provider, so one per
+        /// chat when each chat has its own provider.
+        private let prefixCache: MLXPrefixCache?
 
         /// Default path used for every non-Gemma-4 model: hand
         /// `mlx-swift-lm` `Chat.Message`s and let its
@@ -541,14 +552,48 @@
                 promptTokens=\(lmInput.text.tokens.size, privacy: .public)
                 """
             )
-            let generation = try await container.generate(
-                input: lmInput,
-                parameters: parameters
-            )
-            try await self.consume(
-                generation: generation,
-                continuation: continuation
-            )
+            guard let prefixCache = self.prefixCache, self.modelCapabilities.kind == .textOnly else {
+                let generation = try await container.generate(
+                    input: lmInput,
+                    parameters: parameters
+                )
+                try await self.consume(
+                    generation: generation,
+                    continuation: continuation,
+                    reusedPromptTokens: nil
+                )
+                return
+            }
+            // H4: prefill only what the last prompt didn't already hold.
+            let (generation, checkout) = try await container.perform(nonSendable: lmInput) { context, lmInput in
+                let checkout = prefixCache.checkOut(input: lmInput, context: context, parameters: parameters)
+                let stream = try MLXLMCommon.generate(
+                    input: checkout?.input ?? lmInput,
+                    cache: checkout?.cache,
+                    parameters: parameters,
+                    context: context
+                )
+                return (stream, checkout.map(SendableCheckout.init))
+            }
+            do {
+                try await self.consume(
+                    generation: generation,
+                    continuation: continuation,
+                    reusedPromptTokens: checkout?.value.reused
+                )
+            } catch {
+                if checkout != nil {
+                    prefixCache.release()
+                }
+                throw error
+            }
+            if let checkout {
+                if Task.isCancelled {
+                    prefixCache.release()
+                } else {
+                    prefixCache.checkIn(checkout.value)
+                }
+            }
         }
 
         /// Pump events from `mlx-swift-lm`'s `Generation` stream into
@@ -560,7 +605,8 @@
         /// text. Currently covered: Gemma 4, Llama 3.x.
         private func consume(
             generation: AsyncStream<Generation>,
-            continuation: AsyncThrowingStream<ProviderEvent, any Error>.Continuation
+            continuation: AsyncThrowingStream<ProviderEvent, any Error>.Continuation,
+            reusedPromptTokens: Int?
         ) async throws {
             let messageId = UUID().uuidString
             continuation.yield(.messageStart(messageId: messageId))
@@ -585,6 +631,16 @@
 
             for await event in generation {
                 try Task.checkCancellation()
+                if let reused = reusedPromptTokens, case let .info(info) = event {
+                    // H4: the prefill ran over the suffix only; report the
+                    // whole prompt and how much of it the cache held.
+                    continuation.yield(.usage(TokenUsage(
+                        inputTokens: info.promptTokenCount + reused,
+                        outputTokens: info.generationTokenCount,
+                        cacheReadTokens: reused
+                    )))
+                    continue
+                }
                 self.handle(
                     event: event,
                     gemma4Parser: &gemma4Parser,
