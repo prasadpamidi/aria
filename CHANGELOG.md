@@ -9,6 +9,10 @@ and Aria adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- **H5: built-in `ask_user` and `update_plan` (`BuiltInTools`), off unless added to `AgentConfig.tools`.**
+  - `ask_user` ends the turn on its question. The question is saved with its suggested answers under `BuiltInTools.askedQuestionKey`, so it survives backgrounding and relaunch. The user's next message is the answer, and no call is repeated. This works for agent-run tools and for provider-run ones (Foundation Models).
+  - `update_plan` records a numbered plan of steps with their status.
+  - Both are read-only for `ToolGate`.
 - **H4: MLX chats prefill only what's new.** `MLXProvider` keeps the last prompt's KV cache and trims it to the prefix the next prompt shares (`MLXPrefixCache`, `MLXPrefixPlan`; opt out with `reusesPromptPrefix: false`). Usage reports `cacheReadTokens`. On a Mac with Qwen2.5 1.5B, turn-12 first-token latency was 0.26–0.87 s against 1.4–2.0 s without reuse and 1.7–1.8 s on Apple's `MLXLanguageModel`. Decode speed was the same and replies stayed coherent. The mlx-swift-lm minimum is now 3.33.0.
 - **A6: MLX models can run on Apple's `MLXLanguageModel` (ADR 0006).**
   - `AppleMLX.provider(entry:store:typedTools:)` runs an AriaMLX catalog entry through mlx-swift-lm's `MLXLanguageModel` and `FoundationModelsProvider` (iOS/macOS 27). It uses the same `MLXModelStore` weights.

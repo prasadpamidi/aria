@@ -78,16 +78,37 @@ struct BuiltInToolsTests {
         #expect(asked == "Which city do you mean?")
     }
 
+    @Test("Provider-run ask_user (Foundation Models shape) also ends the turn on the question")
+    func providerRunAskUserEndsTheTurn() async throws {
+        let call = ToolCall(id: "q1", name: BuiltInTools.askUserName, arguments: ["question": "Which city?"])
+        let provider = MockLLMProvider(scenes: [
+            MockLLMProvider.Scene([
+                .messageStart(messageId: "m"),
+                .toolCallExecuted(
+                    call: call,
+                    result: ToolExecutionResult(output: .object(["asked": .string("Which city?")]))
+                ),
+                .textDelta("I need a little more detail."),
+                .messageStop(.endTurn),
+            ]),
+        ])
+        let history = InMemoryChatHistory()
+        let (text, finish) = try await Self.run(Self.agent(provider, history: history), "Weather?")
+        #expect(text == "I need a little more detail.Which city?")
+        #expect(finish == .endTurn)
+        let saved = try await history.messages(threadId: "t")
+        #expect(saved.map(\.role) == [.user, .assistant, .tool, .assistant])
+        #expect(saved.last?.metadata[BuiltInTools.askedQuestionKey] == .array([]))
+    }
+
     @Test("update_plan returns the plan as numbered steps")
     func updatePlanRenders() async throws {
-        let result = try await BuiltInTools.updatePlan.invoke(
-            ["steps": [
-                ["title": "Find flights", "status": "done"],
-                ["title": "Book hotel", "status": "in_progress"],
-                ["title": "Plan dinner", "status": "pending"],
-            ]],
-            ToolContext()
-        )
+        let steps: JSONValue = [
+            ["title": "Find flights", "status": "done"],
+            ["title": "Book hotel", "status": "in_progress"],
+            ["title": "Plan dinner", "status": "pending"],
+        ]
+        let result = try await BuiltInTools.updatePlan.invoke(["steps": steps], ToolContext())
         #expect(result == .object(["plan": .string("1. [x] Find flights\n2. [~] Book hotel\n3. [ ] Plan dinner")]))
         #expect(BuiltInTools.updatePlan.definition.effect == .readOnly)
         #expect(BuiltInTools.askUser.definition.effect == .readOnly)

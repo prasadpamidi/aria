@@ -305,6 +305,30 @@ If `provider.capabilities.supportsToolUse == false`, the agent uses a fallback s
 
 If `provider.capabilities.supportsParallelToolCalls == false` and `config.parallelToolCalls == true`, the agent silently serializes (config asks for parallel; provider doesn't allow; serialize).
 
+## Built-in tools: ask_user and update_plan (H5)
+
+`BuiltInTools.askUser` and `BuiltInTools.updatePlan` are ordinary
+`AnyTool`s that the loop understands. They are off unless the app adds them
+to `AgentConfig.tools` (`BuiltInTools.all` adds both). A run without them
+offers the same tools and pays the same tokens as before. Both declare
+`effect: .readOnly`, so a `ToolGate` never asks about them.
+
+- **`ask_user(question, options?)`**: once the call has run, the step ends
+  the turn on the question. No model call follows.
+  - The question is the turn's last assistant message. Its
+    `BuiltInTools.askedQuestionKey` metadata holds the suggested answers.
+  - The user's next message is the answer.
+  - Because the question is saved like any reply, it survives
+    backgrounding, a kill and a relaunch with nothing waiting in memory.
+  - This applies to both shapes:
+    - agent-run tools;
+    - provider-run tools (Foundation Models runs the call itself and may
+      go on writing; the turn still ends on the question).
+  - A failed or denied call (no `"asked"` result) does not end the turn.
+- **`update_plan(steps)`**: echoes the whole plan as numbered steps
+  (`[ ]`, `[~]` and `[x]`). The latest plan is the last result of the tool
+  in history. An app shows it from the tool events.
+
 ## Subagents
 
 An agent is a `Runnable<AgentInput, AgentEvent>`. To use one agent inside another, wrap it as a tool:

@@ -1217,6 +1217,34 @@ Open, from H3:
   again, and `finishCutTurn()` for threads whose `state().awaitsReply`
   after a relaunch.
 
+## Questions and plans (H5)
+
+**Hypothesis H5:** an ambiguous request can park on a question and pick up
+again from the answer. The answer resumes the run with no repeated call and
+nothing held in memory. With the built-ins off, the tool cost doesn't change
+(T4).
+
+Tested in `Tests/AriaTests/Agent/BuiltInToolsTests.swift` (deterministic,
+Linux):
+
+- `ask_user` ends the turn after one model call. The saved turn is
+  user → assistant(call) → tool → assistant(question, with options).
+- A new agent over the same history, as after a relaunch, reads the
+  question and then the answer. It calls the real tool once, and
+  `ask_user` is not called again.
+- In the provider-run shape (Foundation Models), the turn still ends on the
+  question.
+- A malformed `ask_user` is a failed call, and the turn goes on.
+- Off by default: the offered tool list is unchanged.
+
+Linux eval, stress, session and background reports show no change apart
+from known noise (baselines in project files harness-evals/h5/).
+
+Open:
+- **H5b:** a device probe. Does the on-device model call `ask_user` on an
+  ambiguous request, and how often does it ask when it shouldn't?
+- **H5c:** `update_plan` is not yet shown in Avyra (W2 batch).
+
 ## MLX prompt reuse (H4)
 
 **Hypothesis H4:** a chat on an MLX model shouldn't prefill its whole
