@@ -65,16 +65,39 @@
             }
         }
 
+        /// Builds a provider for `entry` with no typed tools. On Apple's
+        /// path the model then gets no tools, so `.automatic` keeps a
+        /// tool-using model on `MLXProvider`.
+        public static func make(
+            entry: MLXModelCapabilities,
+            store: MLXModelStore,
+            defaultInstructions: String? = nil,
+            engine: MLXEngine = .automatic
+        ) -> any LLMProvider {
+            #if canImport(MLXFoundationModels) && canImport(FoundationModels) && compiler(>=6.4)
+                if self.resolve(engine, entry: entry, hasTypedTools: false) == .apple,
+                   #available(iOS 27.0, macOS 27.0, visionOS 27.0, *) {
+                    return AppleMLX.provider(
+                        entry: entry,
+                        store: store,
+                        defaultInstructions: defaultInstructions
+                    )
+                }
+            #endif
+            return MLXProvider(capabilities: entry, store: store, defaultInstructions: defaultInstructions)
+        }
+
         #if canImport(MLXFoundationModels) && canImport(FoundationModels) && compiler(>=6.4)
             /// Builds a provider for `entry` on the chosen engine.
             /// `typedTools` reach the model only on Apple's path;
             /// `MLXProvider` reads the agent's tool definitions instead.
+            @available(iOS 26.0, macOS 26.0, *)
             public static func make(
                 entry: MLXModelCapabilities,
                 store: MLXModelStore,
                 defaultInstructions: String? = nil,
                 engine: MLXEngine = .automatic,
-                typedTools: [FoundationModelsToolFactory] = [],
+                typedTools: [FoundationModelsToolFactory],
                 generationParameters: GenerateParameters = GenerateParameters()
             ) -> any LLMProvider {
                 let chosen = self.resolve(engine, entry: entry, hasTypedTools: !typedTools.isEmpty)
@@ -92,17 +115,6 @@
                     defaultInstructions: defaultInstructions,
                     generationParameters: generationParameters
                 )
-            }
-        #else
-            /// Builds a provider for `entry`. Without the iOS/macOS 27
-            /// SDK only `MLXProvider` exists.
-            public static func make(
-                entry: MLXModelCapabilities,
-                store: MLXModelStore,
-                defaultInstructions: String? = nil,
-                engine _: MLXEngine = .automatic
-            ) -> any LLMProvider {
-                MLXProvider(capabilities: entry, store: store, defaultInstructions: defaultInstructions)
             }
         #endif
     }
