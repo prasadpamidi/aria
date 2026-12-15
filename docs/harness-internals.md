@@ -172,6 +172,9 @@ provider's own session does:
    an argument the tool's schema requires does not run; the model reads
    that it should ask the user instead (the on-device model called a
    weather tool with no city and reported a made-up place).
+   On device, give FoundationModels typed arguments
+   (`SchemaBridgeTool`, G1g): a tool that takes its arguments as one
+   JSON string is sent `{}` by the on-device model in most wordings.
 3. **Gate (G3).** Modes always / auto / only / never; tools declare an
    effect (read-only, side-effecting, destructive; undeclared counts as
    destructive). Grants are kept across turns. An ask becomes an
