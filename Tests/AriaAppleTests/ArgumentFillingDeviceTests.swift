@@ -76,7 +76,7 @@
                             }
                         }
                         if samples.count < 4 * Shape.allCases.count,
-                           samples.filter({ $0.hasPrefix("- \(shape.rawValue)") }).count < 4 {
+                           samples.filter({ $0.hasPrefix("- \(shape.rawValue)") }).count < 3 {
                             samples.append("- \(shape.rawValue) · \(question.city): \(seen) → \(answer.prefix(80))")
                         }
                     }
@@ -87,6 +87,7 @@
                         + "| \(tally.noCall) of \(tally.turns) | \(mean) |"
                 )
             }
+            lines += ["", "Tool card description: \(Weather.cardDescription.debugDescription)"]
             lines += ["", "Samples (arguments the tool received → answer):", ""] + samples
             let markdown = lines.joined(separator: "\n")
             print("\n" + markdown + "\n")
@@ -136,6 +137,10 @@
     private enum Shape: String, CaseIterable {
         case freeString = "free string, test guide"
         case freeStringExample = "free string, Avyra guide + example"
+        case avyraGuidePlain = "Avyra guide, plain description"
+        case avyraGuideCard = "Avyra guide, tool card description"
+        case testGuideCard = "test guide, tool card description"
+        case testGuideSchema = "test guide, Avyra description"
         case dynamicSchema = "typed at run time (DynamicGenerationSchema)"
         case generable = "typed at compile time (@Generable)"
 
@@ -147,6 +152,14 @@
                 FreeStringWeather(calls: calls, description: Weather.description)
             case .freeStringExample:
                 FreeStringExampleWeather(calls: calls, description: Weather.avyraDescription)
+            case .avyraGuidePlain:
+                AvyraGuideWeather(calls: calls, description: Weather.description)
+            case .avyraGuideCard:
+                AvyraGuideWeather(calls: calls, description: Weather.cardDescription)
+            case .testGuideCard:
+                FreeStringWeather(calls: calls, description: Weather.cardDescription)
+            case .testGuideSchema:
+                FreeStringWeather(calls: calls, description: Weather.avyraDescription)
             case .dynamicSchema:
                 DynamicWeather(calls: calls)
             case .generable:
@@ -164,6 +177,14 @@
         Send argumentsJSON as a JSON object with "city" (required). Example: {"city": "Tokyo"}
         """
         static let result = "{\"text\":\"Clear, 20°C, wind 10 km/h.\"}"
+        /// What the assembler sends when tools don't fit their share.
+        static let cardDescription = ToolCard.compact(
+            ToolDefinition(
+                name: name,
+                description: avyraDescription,
+                inputSchema: .object(properties: ["city": .string(description: "The city")], required: ["city"])
+            )
+        ).description
     }
 
     // MARK: - Recorder
@@ -217,6 +238,28 @@
             @Guide(
                 description: "The tool's arguments as a JSON object string. Send {} when the tool takes no "
                     + "arguments. Example: {\"city\": \"Tokyo\"}"
+            )
+            var argumentsJSON: String
+        }
+
+        let calls: Recorder
+        let description: String
+
+        var name: String { Weather.name }
+
+        func call(arguments: Arguments) async throws -> String {
+            self.calls.record(arguments.argumentsJSON)
+            return Weather.result
+        }
+    }
+
+    /// The guide Avyra's bridge and `StressPassthroughTool` use.
+    @available(iOS 26.0, macOS 26.0, *)
+    private struct AvyraGuideWeather: FoundationModels.Tool {
+        @Generable
+        struct Arguments {
+            @Guide(
+                description: "Arguments encoded as a JSON object matching the input schema in this tool's description. Send {} when the tool takes no arguments. Example: {\"city\": \"Tokyo\"}."
             )
             var argumentsJSON: String
         }
