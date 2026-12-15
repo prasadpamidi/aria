@@ -414,6 +414,57 @@ final class AnswersWithoutToolsModel: LLMProvider, @unchecked Sendable {
     private let base: MockLLMProvider
 }
 
+// MARK: - RepeatingOnceModel
+
+/// `base`, whose first call repeats instead of answering (S17): the last
+/// plain assistant reply in the request, or the user's message when
+/// there is none. It consumes nothing, so a second call plays the turn
+/// as scripted.
+final class RepeatingOnceModel: LLMProvider, @unchecked Sendable {
+    // MARK: Lifecycle
+
+    init(_ base: any LLMProvider) {
+        self.base = base
+    }
+
+    // MARK: Internal
+
+    var capabilities: ProviderCapabilities {
+        self.base.capabilities
+    }
+
+    func stream(
+        messages: [Message],
+        tools: [ToolDefinition],
+        options: GenerationOptions
+    ) -> AsyncThrowingStream<ProviderEvent, any Error> {
+        let first: Bool = self.lock.withLock {
+            defer { self.calls += 1 }
+            return self.calls == 0
+        }
+        guard first else {
+            return self.base.stream(messages: messages, tools: tools, options: options)
+        }
+        let earlier = messages.last { $0.role == .assistant && $0.toolCalls.isEmpty && !$0.textContent.isEmpty }
+        let copy = earlier?.textContent ?? messages.last { $0.role == .user }?.textContent ?? ""
+        return AsyncThrowingStream { continuation in
+            continuation.yield(.messageStart(messageId: "repeat"))
+            // In pieces, as a model streams it.
+            for word in copy.split(separator: " ", omittingEmptySubsequences: false).enumerated() {
+                continuation.yield(.textDelta((word.offset == 0 ? "" : " ") + word.element))
+            }
+            continuation.yield(.messageStop(.endTurn))
+            continuation.finish()
+        }
+    }
+
+    // MARK: Private
+
+    private let base: any LLMProvider
+    private let lock = NSLock()
+    private var calls = 0
+}
+
 // MARK: - FailingOnceModel
 
 /// `base`, whose `call`-th model call fails once with `failure` (D3).

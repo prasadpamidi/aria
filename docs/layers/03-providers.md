@@ -280,6 +280,21 @@ cancelled; one that ignores cancellation (a Foundation Models stream stuck
 in prefill on a loaded Mac held a turn 323 s) is left behind, and nothing
 it sends later shows.
 
+### Repeat guard (S17)
+
+The system model falls into loops in long chats: one reply copies an
+earlier answer to a different question, or echoes the question, and every
+later request shows it more of the same until a tool result changes the
+context. `RepeatGuard` holds a reply's text while it still reads as the
+start of such a candidate and releases it the moment it differs; a reply
+that ends as a whole repeat is sent once more without the turns that gave
+that answer and with a note to answer the latest message, and the second
+reply shows whatever it says. Replies after this turn's tool results, to
+the same question asked again, or under 12 characters are never
+candidates. `FoundationModelsProvider` takes one (`repeatGuard`, off by
+default: on device the second attempt usually copied again or refused);
+`RepeatGuardedProvider` wraps any other provider.
+
 ### Tools the provider runs (`ToolInvocationPipeline`)
 
 FoundationModels calls tools inside its own session and feeds their

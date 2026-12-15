@@ -134,6 +134,14 @@
         /// conversation, or keep the provider.
         public var sessionCache: FoundationModelsSessionCache?
 
+        /// Catches a reply that only repeats an earlier answer to another
+        /// question, or echoes the question, and asks again before it
+        /// shows (S17). Off by default (`nil`): on device it caught
+        /// copies, but the second attempt usually copied again or refused
+        /// (about 4 fixed in 31), and most stuck answers are refusals and
+        /// meta answers it doesn't match. Set one to try it.
+        public var repeatGuard: RepeatGuard?
+
         public func stream(
             messages: [Message],
             tools _: [ToolDefinition],
@@ -702,6 +710,21 @@
         func streamCore(
             messages: [Message],
             executableTools: [AnyTool],
+            honourSelection: Bool,
+            options: Aria.GenerationOptions
+        ) -> AsyncThrowingStream<ProviderEvent, any Error> {
+            guard let repeatGuard = self.repeatGuard else {
+                return self.guardedStream(messages, executableTools, honourSelection: honourSelection, options: options)
+            }
+            return repeatGuard.stream(messages: messages) { sent in
+                self.guardedStream(sent, executableTools, honourSelection: honourSelection, options: options)
+            }
+        }
+
+        /// One request under `runawayGuard`.
+        private func guardedStream(
+            _ messages: [Message],
+            _ executableTools: [AnyTool],
             honourSelection: Bool,
             options: Aria.GenerationOptions
         ) -> AsyncThrowingStream<ProviderEvent, any Error> {

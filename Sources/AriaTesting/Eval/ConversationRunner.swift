@@ -280,6 +280,9 @@ public enum ConversationRunner {
         in script: ConversationScript,
         probe: ConversationProbe
     ) -> any LLMProvider {
+        if turn.repeatsOnce {
+            return RepeatingOnceModel(AnswersWithoutToolsModel(provider))
+        }
         if turn.runsAway > 0 || turn.runsAwayAfterTools {
             return RunawayScriptedProvider(provider, runaways: turn.runsAway, afterTools: turn.runsAwayAfterTools)
         }

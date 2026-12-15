@@ -113,20 +113,34 @@ public struct ReferenceStackConfiguration: Sendable {
         /// window and summary trigger scaled to it. Avyra runs every turn
         /// on device today.
         case routing
+        /// A `RepeatGuard` in front of the model: a reply that only
+        /// repeats an earlier answer to another question, or echoes the
+        /// question, is asked again before it shows (S17). Avyra has none
+        /// today.
+        case repeatGuard
     }
 
     public struct Summarization: Sendable {
         // MARK: Lifecycle
 
-        public init(triggerAfterTurns: Int, keepRecentTurns: Int) {
+        /// - Parameter summarizer: Writes the summary; `nil` uses the
+        ///   deterministic `ReferenceStack.summarize`. Device runs pass a
+        ///   model summarizer, as Avyra's chat uses one (S17).
+        public init(
+            triggerAfterTurns: Int,
+            keepRecentTurns: Int,
+            summarizer: (@Sendable ([Message]) async throws -> String)? = nil
+        ) {
             self.triggerAfterTurns = triggerAfterTurns
             self.keepRecentTurns = keepRecentTurns
+            self.summarizer = summarizer
         }
 
         // MARK: Public
 
         public let triggerAfterTurns: Int
         public let keepRecentTurns: Int
+        public let summarizer: (@Sendable ([Message]) async throws -> String)?
     }
 
     /// Avyra's chat as of avyra 8f41248: `AvyraSettings` defaults and
@@ -163,7 +177,8 @@ public struct ReferenceStackConfiguration: Sendable {
             .deviceConditions,
             .tokenCalibration,
             .cloudFallback,
-            .routing
+            .routing,
+            .repeatGuard
         ]
         $0.ragMinimumScore = 0.3
     }
@@ -540,7 +555,8 @@ public enum ReferenceStack {
             stack.summarization = stack.summarization.map { summary in
                 ReferenceStackConfiguration.Summarization(
                     triggerAfterTurns: summary.triggerAfterTurns * scale,
-                    keepRecentTurns: summary.keepRecentTurns * scale
+                    keepRecentTurns: summary.keepRecentTurns * scale,
+                    summarizer: summary.summarizer
                 )
             }
         }
@@ -565,9 +581,10 @@ public enum ReferenceStack {
         let model = CrashableProvider(scripted)
         let guarded: any LLMProvider = configuration.runawayGuard
             .map { RunawayGuardedProvider(model, guard: $0) } ?? model
-        return configuration.candidates.contains(.cloudFallback)
+        let tiered: any LLMProvider = configuration.candidates.contains(.cloudFallback)
             ? TieredLLMProvider.withFallback(primary: guarded, fallback: guarded)
             : guarded
+        return configuration.candidates.contains(.repeatGuard) ? RepeatGuardedProvider(tiered) : tiered
     }
 
     // MARK: Private
@@ -622,7 +639,7 @@ public enum ReferenceStack {
                 triggerAfterTurns: summarization.triggerAfterTurns,
                 keepRecentTurns: summarization.keepRecentTurns,
                 cache: summaryCache,
-                summarizer: probe.counting("summarize") { messages in Self.summarize(messages) }
+                summarizer: Self.summarizer(summarization, probe: probe)
             ))
         }
         if configuration.windowMaxTurns != nil || configuration.windowMaxTokens != nil {
@@ -703,4 +720,20 @@ struct ProbedToolAuditLog: ToolAuditLog {
 
     private let inner: any ToolAuditLog
     private let probe: ConversationProbe
+}
+
+extension ReferenceStack {
+    /// The stack's summarizer, counted: the configuration's own, or the
+    /// deterministic `summarize`.
+    static func summarizer(
+        _ summarization: ReferenceStackConfiguration.Summarization,
+        probe: ConversationProbe
+    ) -> @Sendable ([Message]) async throws -> String {
+        probe.counting("summarize") { messages in
+            if let summarizer = summarization.summarizer {
+                return try await summarizer(messages)
+            }
+            return Self.summarize(messages)
+        }
+    }
 }
