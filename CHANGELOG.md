@@ -7,6 +7,10 @@ and Aria adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Documentation
+
+- **Architecture and harness internals.** `docs/architecture.md` now covers the harness layer (`Harness`, `Session`), context assembly, the tool pipeline, routing, device conditions, the MLX engines and a Mobile adaptations section. New `docs/harness-internals.md` follows one chat turn on a phone end to end, naming the hypothesis behind each piece.
+
 ### Added
 
 - **H7 (core): `ApprovalInbox` for unattended runs.**

@@ -1,6 +1,8 @@
 # Architecture
 
-Aria is organized as six strictly-layered components plus a platform-specific implementation module. This document describes the layers, the dependency graph, and the Swift Package layout.
+Aria is organized as six strictly-layered components, a harness layer that holds a conversation across turns, and platform-specific implementation modules. This document describes the layers, the dependency graph, and the Swift Package layout.
+
+For what happens inside one turn on a phone, and why each piece exists, read [harness-internals.md](harness-internals.md).
 
 ## The six layers
 
@@ -50,6 +52,8 @@ The model and tool boundary.
 - `Tool` protocol, `AnyTool` (type-erased), `ToolContext`
 - `Embedder` protocol
 - `Tokenizer` protocol
+- `ModelRouter`, `ModelRoute`, `ModelTier` (on device → Private Cloud Compute → cloud), `TieredLLMProvider` with cooldown
+- Stream guards: `RunawayGuard` (runaway tool arguments, stalls), `RepeatGuard` (replies that only repeat)
 
 See [layers/03-providers.md](layers/03-providers.md).
 
@@ -69,11 +73,30 @@ See [layers/04-memory.md](layers/04-memory.md).
 The orchestrator.
 
 - `AgentConfig`, `AgentState`, `AgentInput`
-- `AgentMiddleware` protocol
+- `AgentMiddleware` protocol and the standard middleware: history, rolling summary, history window, RAG recall, fact extraction
 - `Agent` actor (conforms to `Runnable<AgentInput, AgentEvent>`)
-- The tool-calling control loop
+- The tool-calling control loop, with one smaller resend on overflow
+- `ToolInvocationPipeline`: the one path every tool call takes, with `ToolGate`, `ToolApprovalCenter`, `ApprovalInbox`, `ToolCallLedger`, `ToolAuditLog` and `Guardrails`
+- `TurnLimits`, `DeviceConditions` and `DeviceAdaptation`
+- Built-in tools: `ask_user`, `update_plan`, `delegate`
 
 See [layers/05-agent.md](layers/05-agent.md).
+
+### Context assembly (used by Layer 5)
+The last step before a request reaches the provider: the only place that sees the whole request.
+
+- `ContextAssembler`, `ContextBudget` (tool, result and reply shares)
+- `ToolCard` (compact tool definitions), tool selectors and the working set
+- `ToolResultPolicy`, `ToolResultAllowance`, `ReadToolResultTool` (digests of large results)
+- `TokenCounter`, `TokenCalibration` (fits estimates to the model's own counts)
+
+### Harness — Session
+Holds one conversation for as long as the app talks in it.
+
+- `Harness` (one `Session` per thread), `SessionReference`
+- `Session` actor: one turn at a time, device conditions and routing per turn, `suspend`/`wake` for backgrounding
+- `SessionParts` (history, summary cache, ledger, grants, approvals or inbox, audit, calibration, cooldown, extraction backlog)
+- `SessionBlueprint` and `SessionBlueprint.standard(_:)`
 
 ### Layer 6 — StateGraph
 Optional graph orchestration for branching, multi-node workflows.
@@ -122,30 +145,26 @@ The repository is a single Swift Package with multiple targets. Targets map to l
 aria/
 ├── Package.swift
 ├── Sources/
-│   ├── Aria/                    ← Layers 1–6, platform-agnostic (Linux-buildable)
+│   ├── Aria/                    ← Layers 1–6 + harness, platform-agnostic (Linux-buildable)
 │   │   ├── Foundation/
-│   │   ├── Runnable/
-│   │   ├── Providers/           (protocols only)
+│   │   ├── Providers/           (protocols, router, tiers, stream guards)
 │   │   ├── Memory/              (protocols + in-memory defaults)
-│   │   ├── Agent/               (Aria.Agent loop + middleware protocol)
+│   │   ├── Context/             (assembler, budget, tool cards, result digests, calibration)
+│   │   ├── Agent/               (loop, middleware, tool pipeline, gate, ledger, audit,
+│   │   │                         guardrails, turn limits, device conditions, built-ins)
+│   │   ├── Session/             (Harness, Session, parts, blueprints, backgrounding)
+│   │   ├── Observability/       (metrics, session recorder)
 │   │   └── StateGraph/
 │   │
-│   ├── AriaTesting/             ← Mocks, fixtures, SessionReplayer
-│   │   ├── MockLLMProvider.swift
-│   │   ├── RecordingObserver.swift
-│   │   └── TestTools.swift
+│   ├── AriaTesting/             ← Mocks, fixtures, SessionReplayer, the harness eval (Eval/)
 │   │
 │   ├── AriaApple/               ← Apple-platform implementations (Apple-only)
-│   │   ├── Providers/
-│   │   │   └── FoundationModelsProvider.swift
-│   │   ├── Memory/
-│   │   │   ├── GRDBChatHistory.swift
-│   │   │   ├── GRDBCheckpointer.swift
-│   │   │   └── GRDBVectorStore.swift
-│   │   ├── Embedders/
-│   │   │   └── NLEmbeddingEmbedder.swift
-│   │   └── Observability/
-│   │       └── OSLogObserver.swift
+│   │   ├── Providers/           (FoundationModelsProvider, PrivateCloudComputeProvider,
+│   │   │                         session cache, transcript, tool-result wrapping)
+│   │   ├── Memory/              (GRDB history, checkpointer, vectors, ledger, audit,
+│   │   │                         grants; NLEmbedding embedders)
+│   │   ├── Device/              (SystemDeviceConditions: thermal, Low Power, memory, network)
+│   │   └── Approvals/           (approval cards as notifications)
 │   │
 │   ├── AriaTools/               ← Cross-platform tool implementations
 │   │   ├── HTTPTool.swift       (uses injected HTTPClient)
@@ -159,7 +178,8 @@ aria/
 │   │   └── PluginManifest.swift
 │   │
 │   ├── AriaVoice/               ← Speech.framework STT + AVSpeech TTS
-│   ├── AriaMLX/                 ← MLX-backed LLMProvider (trait: `MLX`)
+│   ├── AriaMLX/                 ← MLX models (trait: `MLX`): `MLXProvider` with prompt-prefix
+│   │                              reuse, `AppleMLX` over Apple's MLXLanguageModel (iOS/macOS 27)
 │   ├── AriaVoiceKokoro/         ← Kokoro 82M TTS (trait: `VoiceKokoro`)
 │   │
 │   ├── WorkflowKit/             ← Recipes-you-write runtime
@@ -194,7 +214,7 @@ aria/
 | `AriaTools` | `Aria` | Linux, macOS, iOS |
 | `AriaToolsJS` | `Aria`, JavaScriptCore | Apple-only |
 | `AriaVoice` | `Aria`, Speech, AVFoundation | Apple-only |
-| `AriaMLX` (trait) | `Aria`, `AriaApple`, mlx-swift-lm | Apple Silicon |
+| `AriaMLX` (trait) | `Aria`, `AriaApple` (Apple platforms), mlx-swift-lm ≥ 3.33 incl. `MLXFoundationModels` | Apple Silicon |
 | `AriaVoiceKokoro` (trait) | `Aria`, kokoro-ios | Apple Silicon |
 | `WorkflowKit` | `Aria`, `AriaApple` (GRDB), `AriaTools` | Apple-only |
 | `AgentKit` | `Aria`, `AriaApple`, `WorkflowKit` | Apple-only (iOS 26+) |
@@ -214,9 +234,24 @@ platform implementations of `LLMProvider`, `ChatHistory`,
 | Test target | Runs on | Tests what |
 |---|---|---|
 | `AriaTests` | Linux CI + Apple CI | Layers 1–6 using `MockLLMProvider`, in-memory memory, fixture tools |
-| `AriaAppleTests` | Apple CI only | FoundationModels, MLX, SwiftData, sqlite-vec, Core ML |
+| `AriaAppleTests` | Apple only | FoundationModels, Private Cloud Compute mapping, GRDB stores, device conditions |
+| `AriaMLXTests` | Apple Silicon, `MLX` trait | MLX engines, prefix-cache planning |
+| Harness eval (`Tests/AriaTests/Eval`) | Linux + Apple | Every harness hypothesis in [evals.md](evals.md), three arms each |
+| Stress + device tier | Mac (`harness_stress`) | The eval at scale, and on the real on-device model |
+
+Every Apple test also runs on the iOS simulator through the `package_tests_ios` lane.
 
 The Linux build of `AriaTests` is the **mechanical enforcement** of the platform boundary. If anyone introduces an Apple-only import into `Aria`, the Linux CI breaks.
+
+## Mobile adaptations
+
+Avyra ships on iPhone, so the harness is shaped by the phone: a 4K on-device window, heat, Low Power Mode, memory pressure, backgrounding and kills, flaky networks, and nobody watching while a task runs. Each adaptation and the hypothesis that proves it is in [harness-internals.md](harness-internals.md#the-phone-is-the-design-constraint). In short:
+
+- **Fit the window**: budgeted assembly, tool cards and a working set, result digests with a per-turn allowance, whole-turn trimming, a shared rolling summary, calibrated token counts.
+- **Survive the model**: runaway and repeat guards, turn limits that always end in an answer, one smaller resend on overflow.
+- **Respect the device**: conditions read once a turn; caps and deferral when hot or in Low Power Mode; refusal when critical, so the router can move the turn to Private Cloud Compute or a cloud model.
+- **Survive the app lifecycle**: stop at a safe point when backgrounded, journal open tool calls, finish the turn on wake or relaunch.
+- **Work unattended**: a gate with persistent grants, approval cards, and an inbox that parks calls until the user answers.
 
 ## Why this layout
 
