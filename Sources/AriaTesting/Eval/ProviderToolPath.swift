@@ -98,7 +98,8 @@ final class ProviderRunsToolsModel: LLMProvider, @unchecked Sendable {
             let invocation = await pipeline.invoke(
                 call,
                 effect: tool.definition.effect,
-                descriptorHash: tool.definition.descriptorHash
+                descriptorHash: tool.definition.descriptorHash,
+                inputSchema: tool.definition.inputSchema
             ) {
                 try await .json(tool.invoke(call.arguments, ToolContext(runId: UUID())))
             }

@@ -72,6 +72,52 @@ public enum ToolFailure {
             + "If none fits, answer the user without a tool."
     }
 
+    /// What the model reads when its call left out arguments the tool
+    /// requires (G1e): the tool did not run, and the user, not a guess,
+    /// supplies the value.
+    public static func missingArguments(_ names: [String], toolName: String) -> String {
+        let list = names.map { "\"\($0)\"" }.joined(separator: ", ")
+        return "\(toolName) needs \(list), and the call gave none, so it did not run. "
+            + "Do not guess a value or answer as if it ran. Ask the user for \(list) in one short question."
+    }
+
+    /// Required top-level arguments `arguments` leaves out or leaves
+    /// blank (an empty string or null), by `schema`'s `required` list.
+    ///
+    /// A bridge tool that takes its arguments as one JSON string (an
+    /// `argumentsJSON` field the schema doesn't declare, as Avyra's MCP
+    /// bridge does on device) is read through that string, so
+    /// `{"argumentsJSON": "{\"city\":\"Dublin\"}"}` has its city.
+    public static func missingArguments(in arguments: JSONValue, schema: JSONSchema) -> [String] {
+        guard case let .object(properties, required, _, _) = schema, !required.isEmpty else {
+            return []
+        }
+        var fields: [String: JSONValue] =
+            if case let .object(fields) = arguments {
+                fields
+            } else {
+                [:]
+            }
+        if fields.count == 1, let (name, value) = fields.first, properties[name] == nil,
+           case let .string(payload) = value {
+            fields =
+                switch ToolArgumentDecoder.decode(payload, for: schema) {
+                case let .success(decoded): decoded.arguments
+                case .failure: [:]
+                }
+        }
+        return required.filter { name in
+            switch fields[name] {
+            case nil, .null?:
+                true
+            case let .string(text)?:
+                text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            default:
+                false
+            }
+        }
+    }
+
     /// Render a result for the model, appending guidance on failure.
     public static func render(_ result: ToolExecutionResult) -> String {
         let body: String =

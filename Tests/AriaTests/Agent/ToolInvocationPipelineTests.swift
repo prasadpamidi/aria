@@ -11,6 +11,48 @@ import Testing
 struct ToolInvocationPipelineTests {
     // MARK: Internal
 
+    @Test("G1e: a call missing a required argument does not run; a complete one does")
+    func missingRequiredArgumentDoesNotRun() async {
+        let pipeline = ToolInvocationPipeline(timeout: .seconds(1))
+        let schema = JSONSchema.object(
+            properties: ["city": .string(), "units": .string()],
+            required: ["city"]
+        )
+        let ran = Counter()
+        for arguments: JSONValue in [[:], ["city": ""], ["city": .null], ["units": "c"]] {
+            let invocation = await pipeline.invoke(
+                ToolCall(id: "c", name: "get_weather", arguments: arguments),
+                inputSchema: schema
+            ) {
+                ran.increment()
+                return .text("Clear, 20°C")
+            }
+            #expect(invocation.result.isError)
+            #expect(invocation.text.contains("\"city\"") && invocation.text.contains("Ask the user"))
+        }
+        let complete = await pipeline.invoke(
+            ToolCall(id: "c", name: "get_weather", arguments: ["city": "Lisbon"]),
+            inputSchema: schema
+        ) {
+            ran.increment()
+            return .text("Clear, 20°C")
+        }
+        #expect(!complete.result.isError)
+        #expect(ran.value == 1)
+    }
+
+    @Test("G1e: arguments sent as one JSON string are read through it")
+    func wrappedArgumentsAreRead() {
+        let schema = JSONSchema.object(properties: ["city": .string()], required: ["city"])
+        #expect(ToolFailure.missingArguments(in: ["argumentsJSON": "{\"city\":\"Dublin\"}"], schema: schema).isEmpty)
+        #expect(ToolFailure.missingArguments(in: ["argumentsJSON": "{}"], schema: schema) == ["city"])
+        #expect(ToolFailure.missingArguments(in: ["argumentsJSON": "{\"city\":\" \"}"], schema: schema) == ["city"])
+        #expect(ToolFailure.missingArguments(in: ["argumentsJSON": "not json"], schema: schema) == ["city"])
+        // A declared string field is never read as a payload.
+        let declared = JSONSchema.object(properties: ["query": .string(), "city": .string()], required: ["city"])
+        #expect(ToolFailure.missingArguments(in: ["query": "{\"city\":\"Dublin\"}"], schema: declared) == ["city"])
+    }
+
     @Test("A tool that ignores cancellation still ends at the timeout")
     func timeoutDoesNotWaitOnStuckTool() async {
         let pipeline = ToolInvocationPipeline(timeout: .milliseconds(100))

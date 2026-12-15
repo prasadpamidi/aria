@@ -51,6 +51,7 @@
                 allowance: allowance,
                 effect: definition?.effect,
                 descriptorHash: definition?.descriptorHash,
+                inputSchema: definition?.inputSchema,
                 binding: binding
             )
         }
@@ -134,6 +135,9 @@
         /// The definition's descriptor hash, which grants are bound to
         /// (G6).
         var descriptorHash: String?
+        /// The definition's arguments, so a call that leaves out a
+        /// required one does not run (G1e).
+        var inputSchema: JSONSchema?
         /// When set, the request the session is serving now: its
         /// pipeline, progress and allowance replace the ones above, so a
         /// kept session's tools answer to the request continuing it (H2).
@@ -179,7 +183,8 @@
                 allowance: bound?.allowance ?? self.allowance,
                 progress: bound?.progress ?? self.progress,
                 effect: self.effect,
-                descriptorHash: self.descriptorHash
+                descriptorHash: self.descriptorHash,
+                inputSchema: self.inputSchema
             ) {
                 try await .text(Self.text(of: base.call(arguments: arguments)))
             }
