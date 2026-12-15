@@ -970,6 +970,26 @@ before it becomes a fix.
   extra call on right repeats); no other verdict moved. Not covered: the
   refusal style on Avyra's stack ("I cannot provide information about
   beekeeping"), which differs turn to turn.
+- **S17 on device, with the guard** (1baf534, 2 runs × 4 arms of 100
+  turns): the guard asked again 31 times and about 4 came back with a
+  real answer; the rest copied again (shown, by design) or refused. Stuck
+  by eye: guard off 51.5 of 81, on 30.5, within the bouts' swing. It
+  ships off by default.
+- **Harness artifacts** (468efcc, `testHarnessArtifactsOnDevice`, 2 runs,
+  guard off). Stuck by eye, run 1 + run 2, of 81: scripted summary +
+  "Message N:" 22 + 65; model summary + numbered 42 + 74; scripted +
+  plain 29 + 7; model + plain 31 + 0. The "Message N:" numbering roughly
+  triples stuck answers (seeding "there is no message 64", "Message 39
+  was not scheduled", echoes), so device chats now ask plain questions;
+  bouts of 29–31 still happen without it, so S17 is real. Avyra's model
+  summary keeps the moves (6 of 12 post-move probes vs 0 of 12; the capped
+  scripted summary drops them) but turns grow from about 2.7 to 11 s, as
+  avyra-today writes a new summary every send (R6; the shared
+  `HistorySummaryCache` is in the W2 Avyra batch).
+- **S18** (new, not probed): the model contradicts the user's own move
+  ("You live in Dublin, not Austin.", "Sam lives in Dublin, not
+  Denver.") in 3 of 4 arms, with either summary and outside any bout:
+  a stored or summarized fact outranks the latest message.
 - **H2c** (not probed): Foundation Models folds every system message
   into one instructions entry, so a recalled-memory block that changes
   from turn to turn, an extended summary, or the untrusted-output line

@@ -42,7 +42,7 @@
         func testLongChatOnDevice() async throws {
             let environment = ProcessInfo.processInfo.environment
             let turns = environment["ARIA_STRESS_DEVICE_TURNS"].flatMap(Int.init) ?? 200
-            let run = await Self.run(StressFixtures.longChat(turns: turns))
+            let run = await Self.run(StressFixtures.longChat(turns: turns, numbered: false))
             try Self.publish([run])
         }
 
@@ -59,7 +59,7 @@
             var runs: [DeviceRun] = []
             for variant in order {
                 runs.append(await Self.run(
-                    StressFixtures.longChat(turns: turns),
+                    StressFixtures.longChat(turns: turns, numbered: false),
                     label: variant.name,
                     systemPrompt: variant.prompt
                 ))
@@ -229,7 +229,7 @@
                 let counter = RepeatCounter()
                 let label = guarded ? "repeat guard on" : "repeat guard off"
                 runs.append(await Self.run(
-                    StressFixtures.longChat(turns: turns),
+                    StressFixtures.longChat(turns: turns, numbered: false),
                     label: label,
                     repeatGuard: guarded,
                     repeats: counter
@@ -272,7 +272,7 @@
                 let cache = keeps ? FoundationModelsSessionCache() : nil
                 let label = "\(name), " + (keeps ? "kept sessions" : "session per turn")
                 runs.append(await Self.run(
-                    StressFixtures.longChat(turns: turns),
+                    StressFixtures.longChat(turns: turns, numbered: false),
                     label: label,
                     configuration: configuration,
                     sessionCache: cache
@@ -295,7 +295,7 @@
         /// user, a result whose call was cut (S12). Kept as the check
         /// that a fix makes every stack pass.
         func testTokenizeIsolationOnDevice() async throws {
-            let script = StressFixtures.longChat(turns: 30)
+            let script = StressFixtures.longChat(turns: 30, numbered: false)
             let base = ReferenceStackConfiguration.bare
             let configurations: [(String, ReferenceStackConfiguration)] = [
                 ("history only", base),
@@ -558,7 +558,7 @@
             configuration base: ReferenceStackConfiguration = .avyraDefaults,
             results: ToolResults = .digest,
             sessionCache: FoundationModelsSessionCache? = nil,
-            repeatGuard: Bool = true,
+            repeatGuard: Bool = false,
             repeats: RepeatCounter? = nil
         ) async -> DeviceRun {
             let history = InMemoryChatHistory()
@@ -1024,7 +1024,7 @@
             }
             let cool = arm(FixedDeviceConditions(.normal))
             let lowPower = arm(FixedDeviceConditions(DeviceConditions(lowPower: true)))
-            let script = StressFixtures.longChat(turns: 40)
+            let script = StressFixtures.longChat(turns: 40, numbered: false)
             var runs: [DeviceRun] = []
             for (label, configuration) in [
                 ("cool", cool), ("low power", lowPower), ("low power", lowPower), ("cool", cool),

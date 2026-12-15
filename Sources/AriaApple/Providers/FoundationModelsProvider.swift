@@ -136,12 +136,11 @@
 
         /// Catches a reply that only repeats an earlier answer to another
         /// question, or echoes the question, and asks again before it
-        /// shows (S17). On by default: the system model falls into such
-        /// loops in long chats and stays there until a tool result
-        /// changes the context. `nil` turns it off.
-        public var repeatGuard: RepeatGuard? = RepeatGuard(onRepeat: { _ in
-            fmLog.error("reply repeated an earlier answer; asking again")
-        })
+        /// shows (S17). Off by default (`nil`): on device it caught
+        /// copies, but the second attempt usually copied again or refused
+        /// (about 4 fixed in 31), and most stuck answers are refusals and
+        /// meta answers it doesn't match. Set one to try it.
+        public var repeatGuard: RepeatGuard?
 
         public func stream(
             messages: [Message],

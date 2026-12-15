@@ -291,8 +291,9 @@ that ends as a whole repeat is sent once more without the turns that gave
 that answer and with a note to answer the latest message, and the second
 reply shows whatever it says. Replies after this turn's tool results, to
 the same question asked again, or under 12 characters are never
-candidates. `FoundationModelsProvider` applies it by default
-(`repeatGuard`); `RepeatGuardedProvider` wraps any other provider.
+candidates. `FoundationModelsProvider` takes one (`repeatGuard`, off by
+default: on device the second attempt usually copied again or refused);
+`RepeatGuardedProvider` wraps any other provider.
 
 ### Tools the provider runs (`ToolInvocationPipeline`)
 
