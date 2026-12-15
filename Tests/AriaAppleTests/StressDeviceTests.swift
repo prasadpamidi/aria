@@ -193,6 +193,35 @@
             try Self.publish(runs)
         }
 
+        /// S18 / F2 on device: the long chat with Avyra's model summary and
+        /// plain questions, the memory gate without and with
+        /// `FactSupersession.standard`, interleaved (off, on, on, off). Read
+        /// "Old value in answers": the model answering with, or correcting
+        /// the user to, a city they have left.
+        func testFactSupersessionOnDevice() async throws {
+            let turns = ProcessInfo.processInfo.environment["ARIA_STRESS_DEVICE_TURNS"].flatMap(Int.init) ?? 100
+            var runs: [DeviceRun] = []
+            for (label, supersedes) in [("gate dedups", false), ("gate supersedes", true), ("gate supersedes", true), ("gate dedups", false)] {
+                let configuration = ReferenceStackConfiguration.avyraDefaults.with {
+                    $0.summarization = ReferenceStackConfiguration.Summarization(
+                        triggerAfterTurns: 8,
+                        keepRecentTurns: 4,
+                        summarizer: { try await Self.avyraSummary($0) }
+                    )
+                    if supersedes {
+                        $0.candidates.insert(.factSupersession)
+                    }
+                }
+                runs.append(await Self.run(
+                    StressFixtures.longChat(turns: turns, numbered: false),
+                    label: label,
+                    configuration: configuration,
+                    repeatGuard: false
+                ))
+            }
+            try Self.publish(runs)
+        }
+
         /// Avyra's summarizer (avyra ChatScreen.summarizeMessages): the
         /// system model, its prompt word for word.
         static func avyraSummary(_ messages: [Message]) async throws -> String {
