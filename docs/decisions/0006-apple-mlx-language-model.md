@@ -130,3 +130,10 @@ reply was uncapped. A6 fixes this.
   Apple's prompt reuse already give, before Aria builds its own KV cache.
 - `MLXProvider`'s `Generation` switch now ignores reasoning, rejected tool
   calls and steering, until A6 decides its future.
+
+## Addendum (H4, 2026-12-15)
+
+Apple's executor prefills the whole transcript on every turn. H4 added prompt reuse to `MLXProvider` instead. By turn 12, its first token was 2–6× faster than either Apple's path or `MLXProvider` without reuse (see docs/evals.md, "MLX prompt reuse (H4)").
+
+`MLXEngine.automatic` still prefers Apple's path on 27 when typed tools are given. For long chats with no tools, `.aria` is now the faster engine. Revisit `.automatic` if Apple's path gains reuse, or make reuse the deciding factor.
+
