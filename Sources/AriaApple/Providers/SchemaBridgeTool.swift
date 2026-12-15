@@ -63,7 +63,7 @@
         /// `definition`'s input schema as a FoundationModels schema, or
         /// the one-string fallback when it can't be built.
         public static func generationSchema(for definition: ToolDefinition) -> GenerationSchema {
-            let root = Self.dynamicSchema(
+            let root = Self.argumentsSchema(
                 for: Self.objectRoot(definition.inputSchema),
                 name: Self.typeName(definition.name)
             )
@@ -128,6 +128,32 @@
             return value
         }
 
+        /// The top-level arguments, every one optional to the model.
+        ///
+        /// A required field the model must fill is filled with a guess
+        /// when the user gave nothing: asked the weather with no city,
+        /// the device model sent "New York" 16 of 16 times (G1g). Left
+        /// optional, with a line saying not to guess, the model can
+        /// leave it out; `ToolInvocationPipeline` still refuses the
+        /// call for the missing argument and tells the model to ask
+        /// (G1e).
+        static func argumentsSchema(for schema: JSONSchema, name: String) -> DynamicGenerationSchema {
+            guard case let .object(properties, required, description, _) = schema else {
+                return self.dynamicSchema(for: schema, name: name)
+            }
+            let fields = properties.keys.sorted().map { key in
+                let property = properties[key] ?? .null
+                let note = required.contains(key) ? Self.requiredNote : Self.optionalNote
+                return DynamicGenerationSchema.Property(
+                    name: key,
+                    description: [Self.description(of: property), note].compactMap(\.self).joined(separator: " "),
+                    schema: Self.dynamicSchema(for: property, name: name + "_" + Self.typeName(key)),
+                    isOptional: true
+                )
+            }
+            return DynamicGenerationSchema(name: name, description: description, properties: fields)
+        }
+
         /// `schema` as a `DynamicGenerationSchema`. Object and choice
         /// types are named from `name`, which must be unique within the
         /// tool, so nested names follow the property path.
@@ -169,6 +195,10 @@
         }
 
         // MARK: Private
+
+        private static let requiredNote =
+            "Required. Use only a value the user gave; if they haven't, leave it out and do not guess."
+        private static let optionalNote = "Optional. Leave it out unless the user gave it."
 
         private let tool: AnyTool
         private let yieldEvent: @Sendable (ProviderEvent) -> Void
