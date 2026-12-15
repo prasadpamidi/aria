@@ -198,6 +198,13 @@ flips to holds on avyra+fixes (max 2, 1 before the answer). On a Session,
 avyra-today's M5 also holds (its summaries are reused), so the H1
 comparison now lists M5 beside R6 and H2. No other verdict moved.
 
+On the Mac (ca199f8, nominal thermals against main's fair): device-limit
+rows ran 20–35% faster than on main with no added retries (long turn 2.6
+→ 2.1 s, tools-50 last tenth 2.2 → 1.6 s with the right tool 6 → 8 of
+13, 50 KB results 16.5 → 10.7 s); device conditions 0 errors, old value
+0 of 7 in every arm. One Low Power arm answered "I'm an AI developed by
+Apple." to 35 of 40 turns, which the stuck check now counts.
+
 ### Previous change (F2 fact supersession)
 
 `ValidatingMemoryGate(supersession:)` takes a `FactSupersession`: a rule,
@@ -1038,7 +1045,13 @@ before it becomes a fix.
   turns): the guard asked again 31 times and about 4 came back with a
   real answer; the rest copied again (shown, by design) or refused. Stuck
   by eye: guard off 51.5 of 81, on 30.5, within the bouts' swing. It
-  ships off by default.
+  shipped off by default.
+- **S17 default on** (closeout, main 5f901cf, `testRepeatGuardOnDevice`,
+  plain questions): guard on, stuck 0 of 81 in both runs with 1 and 2
+  replies asked again; guard off, 7 and 50 of 81 (29 made-up °C in the
+  bad run). Better in every run so far, at one or two extra model calls a
+  chat, so `FoundationModelsProvider.repeatGuard` now defaults to
+  `RepeatGuard()`; `nil` turns it off.
 - **Harness artifacts** (468efcc, `testHarnessArtifactsOnDevice`, 2 runs,
   guard off). Stuck by eye, run 1 + run 2, of 81: scripted summary +
   "Message N:" 22 + 65; model summary + numbered 42 + 74; scripted +

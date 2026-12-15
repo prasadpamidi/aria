@@ -7,6 +7,10 @@ and Aria adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- **S17: the repeat guard is on by default.** `FoundationModelsProvider.repeatGuard` defaults to `RepeatGuard()`. Device, 100-turn chats with plain questions: stuck 0 of 81 with it in both runs, 7 and 50 of 81 without. Set `nil` to turn it off.
+
 ### Added
 
 - **M5: at most one hidden model call before the answer, two in all.** New `TurnLimits.hiddenCallsBeforeAnswer`; `TurnLimits.device` now sets `hiddenCalls: 2, hiddenCallsBeforeAnswer: 1`. Extraction's reservations no longer take the summary's slot. When the check is out of budget, `ValidatingMemoryGate` keeps an auto-extracted fact grounded in the user's words, marked `metadata["validated"] = false`. Eval: M5 holds on avyra+fixes; new M5c holds (2 hidden calls, 4 of 4 facts kept).

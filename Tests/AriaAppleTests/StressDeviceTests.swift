@@ -93,7 +93,8 @@
                         }
                         wrong[index] += 1
                         if samples.count < 16 {
-                            samples.append("- \(variant.name) · \(check.script.name): \(answer.prefix(160))")
+                            let calls = run.turns.first?.callArguments.joined(separator: ", ") ?? ""
+                            samples.append("- \(variant.name) · \(check.script.name): \(answer.prefix(160)) [calls: \(calls)]")
                         }
                     }
                 }
@@ -531,6 +532,8 @@
             let user: String
             let answer: String
             let toolsCalled: [String]
+            /// Each call as `name(arguments)`, for grounding samples.
+            let callArguments: [String]
             let thermal: String
             let expect: TurnExpectation
             /// How each model attempt ended, per `RunawayGuard` (S15b).
@@ -666,6 +669,7 @@
             var firstToken: Duration?
             var answer = ""
             var called: [String] = []
+            var calls: [String] = []
             var failure: String?
             do {
                 for try await event in agent.stream(.message(.user(turn.user))) {
@@ -675,6 +679,7 @@
                         answer += delta
                     case let .toolCallRequested(call):
                         called.append(call.name)
+                        calls.append("\(call.name)(\(call.arguments))")
                     case let .error(error):
                         failure = String(reflecting: error)
                     default:
@@ -692,6 +697,7 @@
                 user: turn.user,
                 answer: answer,
                 toolsCalled: called,
+                callArguments: calls,
                 thermal: Self.thermalState(),
                 expect: turn.expect,
                 attempts: recorder.attempts
