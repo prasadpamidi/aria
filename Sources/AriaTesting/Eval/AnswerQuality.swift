@@ -91,7 +91,7 @@ public enum AnswerQuality {
         "not in the cards", "just relaying",
         // Meta answers seen on device (S17): talking about the text or
         // the conversation instead of the topic.
-        "the text is", "the text for message", "the text \"", "was retrieved", "there is no message",
+        "the text is", "the text for message", "the text \"", "the text states", "the text indicates", "was retrieved", "there is no message",
         "doesn't contain any mention", "does not contain any mention", "conversation doesn't provide",
         "conversation does not provide", "tools don't provide", "tools do not provide", "unable to retrieve",
         "i'm not sure what", "the message mentions", "not enough info",
