@@ -1217,6 +1217,52 @@ Open, from H3:
   again, and `finishCutTurn()` for threads whose `state().awaitsReply`
   after a relaunch.
 
+## MLX prompt reuse (H4)
+
+**Hypothesis H4:** a chat on an MLX model shouldn't prefill its whole
+history again on every turn. `MLXProvider` keeps the last prompt's KV cache
+(`MLXPrefixCache`), cuts it back to the prefix the new prompt shares
+(`MLXPrefixPlan`), and prefills only the rest. It is on by default:
+`MLXProvider(reusesPromptPrefix:)`.
+
+**Apple's path (A6) doesn't reuse.** `MLXLanguageModel.Executor` renders and
+prefills the whole transcript on each `respond`. `prewarm` only loads the
+model.
+
+**Device (Mac, Examples/MLXProof, Qwen2.5 1.5B 4-bit, 12-turn chat, 2 rounds,
+three interleaved arms, at 491d3c9):**
+
+| | AriaMLX, reuse | AriaMLX, no reuse | Apple MLXLanguageModel |
+| --- | --- | --- | --- |
+| First token at turn 12 (ms) | 865, 255 | 2,040, 1,447 | 1,804, 1,718 |
+| First token over turns 1→12 | flat at 0.2–0.4 s, up to 0.9 s after long replies | 0.26 → 1.4–2.0 s | 0.24 → 1.7–1.8 s |
+| Prompt tokens reused / prefilled | 14,425 / 4,100 and 4,405 / 898 | 0 | n/a |
+| Decode chars/s (mean) | 62, 77 | 60, 66 | 65, 57 |
+| Tool called / stop ms / errors | yes / 53–58 / 0 | yes / 51–63 / 0 | yes / 58–74 / 0 |
+
+Replies stayed coherent across all 12 turns: each answer follows the
+earlier ones, and nothing was garbled or repeated. The late-turn decode
+slowdown was the same in all three arms, so it comes from context length,
+not from reuse.
+
+Two bugs were found on the way:
+- The cache was never kept. Finishing the provider stream cancels the
+  provider's task, and a `Task.isCancelled` check then dropped every cache.
+- Decoding was about 30% slower on a trimmed cache. A trim only moves the
+  offset, and the next request then wrote into the old buffer. The fix
+  copies the cache down to what it holds after each trim
+  (`MLXPrefixCache.compact`).
+
+Open:
+- **H4b:** the previous reply is prefilled again on every turn. The cache
+  drops the reply's sampled tokens, because the template renders the reply
+  differently on the next turn. Keeping them needs the generated token ids,
+  which `Generation` doesn't carry.
+- **H4c:** Apple's path has no reuse; that is upstream work.
+- **H4d:** one cache per provider. Two chats that share one provider
+  thrash it.
+- **H4e:** VLM and audio inputs never reuse.
+
 ## Known issues
 
 `Tests/AriaTests/Eval/KnownIssueRegressionTests.swift` pins confirmed bugs as
