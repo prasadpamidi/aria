@@ -18,6 +18,22 @@ and Aria adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- **Backgrounding (H3).** `Session.suspend(grace:toolWait:)` stops the
+  running turn at its next safe point (new core `TurnStop`): the model
+  call at its next event, never inside a tool call (the stop waits for it
+  to report, then starts no new call), and the reply the cut step had
+  streamed is saved as an interrupted reply the chat keeps and models
+  never read (`Message.isInterruptedReply`, filtered by
+  `HistoryMiddleware`). Sends wait while suspended. `wake()` writes the
+  cut step's calls back from the ledger and finishes the turn on the
+  same stream; after a kill, `SessionState.awaitsReply` and
+  `finishCutTurn()` answer the question without the user asking again.
+  `requestSuspend()` asks for the stop without waiting. New eval
+  `BackgroundEval` (H3) backgrounds a two-call turn at every point, in
+  both tool shapes, back or killed: today 39 model calls while away and 54
+  questions the user had to repeat; with `suspend`, none of either, no
+  side effect twice or unknown, and every started reply kept. New device
+  probe `BackgroundDeviceTests`.
 - **Repeat guard (S17).** `RepeatGuard` / `RepeatGuardedProvider` (core)
   hold a reply while it still reads as the start of an earlier answer to
   a different question, or of the question itself, and let it through the

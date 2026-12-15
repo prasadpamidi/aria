@@ -426,6 +426,20 @@ for try await event in session.send(.user(text)) { ... }
   and journals, audits and counts with the same ledger, audit and
   calibration (`boot(sessionParts:)`), whichever model the host routes it
   to.
+- **Backgrounding (H3).** `suspend(grace:toolWait:)` stops the running
+  turn at its next safe point (`TurnStop`): a model call at its next
+  event, so no token is made while away; never inside a tool call, which
+  is let finish (up to `toolWait`) so its result is kept; a call not yet
+  started is not started. Steps that finished are saved, the cut step's
+  calls are in the ledger, and the reply it had streamed is saved as an
+  interrupted reply (`Message.isInterruptedReply`) that the chat shows and
+  models never read. `grace` lets a turn finish first (zero for MLX, the
+  background task's time for FoundationModels); `requestSuspend()` asks
+  for the stop from a callback that can't wait. Sends made while
+  suspended wait. `wake()` writes the cut step's calls back and finishes
+  the turn on its own stream, without a new message; after a kill,
+  `state().awaitsReply` is true and `finishCutTurn()` answers the
+  thread's last question.
 - **`Harness`** hands out one session per thread, so the chat screen, a
   notification action and a background task share one queue and one set
   of parts. `SessionReference` (`Codable`) finds it again.

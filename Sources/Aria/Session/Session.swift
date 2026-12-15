@@ -18,6 +18,9 @@ import Foundation
 /// `state()` says what the conversation is waiting on: a running turn,
 /// approval cards (G4), calls an earlier run left open (G2).
 /// `resume()` writes those open calls back without sending anything.
+///
+/// `suspend(grace:toolWait:)` and `wake()` take the session through the
+/// app going to the background and back (H3).
 public actor Session {
     // MARK: Lifecycle
 
@@ -79,17 +82,7 @@ public actor Session {
         _ input: AgentInput,
         using blueprint: SessionBlueprint?
     ) -> AsyncThrowingStream<AgentEvent, any Error> {
-        AsyncThrowingStream { continuation in
-            let starter = Task {
-                let run = await self.enqueue(input, blueprint: blueprint, continuation: continuation)
-                await withTaskCancellationHandler {
-                    await run.value
-                } onCancel: {
-                    run.cancel()
-                }
-            }
-            continuation.onTermination = { _ in starter.cancel() }
-        }
+        self.send(input, using: blueprint, finishingCutTurn: false)
     }
 
     /// The tools offered from the next turn on (an MCP server added,
@@ -114,7 +107,7 @@ public actor Session {
         let pending = await self.parts.approvals?.pending
             .filter { $0.request.threadId == self.parts.threadId } ?? []
         let open = await (try? self.parts.toolCallLedger?.open(threadId: self.parts.threadId)) ?? []
-        return SessionState(
+        return await SessionState(
             threadId: self.parts.threadId,
             isRunning: self.running > 0,
             queuedSends: max(0, self.running - 1),
@@ -122,7 +115,10 @@ public actor Session {
             pendingApprovals: pending,
             interruptedCalls: open.filter { !$0.repaired },
             lastRoute: self.lastRoute?.tier,
-            lastConditions: self.lastConditions
+            lastConditions: self.lastConditions,
+            isSuspended: self.stop.isRequested,
+            hasCutTurn: self.phase == .parked,
+            awaitsReply: self.running == 0 ? self.awaitsReply() : false
         )
     }
 
@@ -146,6 +142,45 @@ public actor Session {
         return open.count
     }
 
+    // MARK: Internal
+
+    var running = 0
+    // Backgrounding (H3); see Session+Background.swift.
+
+    /// Stops the running turn at a safe point and holds new ones.
+    nonisolated let stop = TurnStop()
+    var phase = TurnPhase.idle
+    var consuming: Task<TurnEnding, Never>?
+    var parked: CheckedContinuation<Bool, Never>?
+    var held: [UUID: CheckedContinuation<Void, Never>] = [:]
+    var keptCutReply = false
+    var stoppedMidTool = false
+    var finishesCutTurn = true
+
+    /// Queue the turn behind the one before it. Runs on the actor, so the
+    /// order of calls is the order of turns.
+    func enqueue(
+        _ input: AgentInput,
+        blueprint: SessionBlueprint?,
+        finishingCutTurn: Bool,
+        continuation: AsyncThrowingStream<AgentEvent, any Error>.Continuation
+    ) -> Task<Void, Never> {
+        let previous = self.tail
+        self.running += 1
+        let run = Task {
+            await previous?.value
+            await self.run(
+                input,
+                blueprint: blueprint ?? self.blueprint,
+                finishingCutTurn: finishingCutTurn,
+                continuation: continuation
+            )
+            self.running -= 1
+        }
+        self.tail = run
+        return run
+    }
+
     // MARK: Private
 
     private let deviceConditions: (any DeviceConditionsReading)?
@@ -154,57 +189,109 @@ public actor Session {
     private var provider: any LLMProvider
     private var tools: [AnyTool]
     private var tail: Task<Void, Never>?
-    private var running = 0
     private var turnsSent = 0
     private var lastRoute: ModelRoute?
     private var lastConditions: DeviceConditions?
 
-    /// Queue the turn behind the one before it. Runs on the actor, so the
-    /// order of calls is the order of turns.
-    private func enqueue(
-        _ input: AgentInput,
-        blueprint: SessionBlueprint?,
-        continuation: AsyncThrowingStream<AgentEvent, any Error>.Continuation
-    ) -> Task<Void, Never> {
-        let previous = self.tail
-        self.running += 1
-        let run = Task {
-            await previous?.value
-            await self.run(input, blueprint: blueprint ?? self.blueprint, continuation: continuation)
-            self.running -= 1
-        }
-        self.tail = run
-        return run
-    }
-
+    /// Run one turn; a turn stopped for the background waits for
+    /// `wake()` and then finishes (H3).
     private func run(
         _ input: AgentInput,
         blueprint: SessionBlueprint,
+        finishingCutTurn: Bool,
         continuation: AsyncThrowingStream<AgentEvent, any Error>.Continuation
     ) async {
+        // A send made while suspended waits for `wake()`.
+        await self.waitWhileSuspended()
         guard !Task.isCancelled else {
             continuation.finish(throwing: CancellationError())
             return
         }
+        if finishingCutTurn, await !self.awaitsReply() {
+            continuation.finish()
+            return
+        }
+        var input = input
+        var first = true
+        while true {
+            let ending = await self.runAgent(input, blueprint: blueprint, counts: first, continuation: continuation)
+            first = false
+            switch ending {
+            case .finished:
+                continuation.finish()
+                return
+            case let .failed(error):
+                continuation.finish(throwing: error)
+                return
+            case .cut:
+                guard await self.park(), !Task.isCancelled else {
+                    continuation.yield(.error(.cancelled))
+                    continuation.finish(throwing: AgentError.cancelled)
+                    return
+                }
+                // Finish the turn: the thread holds its question, its
+                // saved steps and its calls; nothing new is said.
+                input = .messages([])
+            }
+        }
+    }
+
+    /// Run the turn's agent and forward its events. Ends `.cut` when the
+    /// session's stop ended it.
+    private func runAgent(
+        _ input: AgentInput,
+        blueprint: SessionBlueprint,
+        counts: Bool,
+        continuation: AsyncThrowingStream<AgentEvent, any Error>.Continuation
+    ) async -> TurnEnding {
         let turn = await self.makeTurn(input: input, systemPrompt: blueprint.systemPrompt)
-        self.turnsSent += 1
+        if counts {
+            self.turnsSent += 1
+        }
         let config = await blueprint.configure(turn)
         guard config.threadId == self.parts.threadId else {
             let error = AgentError.configurationInvalid(
                 "A session's turn must run on its thread \(self.parts.threadId), not \(config.threadId ?? "nil")"
             )
             continuation.yield(.error(error))
-            continuation.finish(throwing: error)
-            return
+            return .failed(error)
         }
-        do {
-            for try await event in Agent(config: config).stream(input) {
-                continuation.yield(event)
+        let stop = self.stop
+        let events = TurnStop.$current.withValue(stop) {
+            Agent(config: config).stream(input)
+        }
+        let consume = Task<TurnEnding, Never> {
+            var partial = ""
+            do {
+                for try await event in events {
+                    partial = Self.cutReply(partial, after: event)
+                    if stop.isRequested, case .error(.cancelled) = event {
+                        continue
+                    }
+                    continuation.yield(event)
+                }
+                // Cancelled from `suspend` past its tool wait: the loop
+                // ends without an error.
+                return Task.isCancelled && stop.isRequested ? .cut(partial) : .finished
+            } catch {
+                return stop.isRequested && Self.isCancellation(error) ? .cut(partial) : .failed(error)
             }
-            continuation.finish()
-        } catch {
-            continuation.finish(throwing: error)
         }
+        self.phase = .running
+        self.consuming = consume
+        let ending = await withTaskCancellationHandler {
+            await consume.value
+        } onCancel: {
+            consume.cancel()
+        }
+        self.consuming = nil
+        if case let .cut(partial) = ending {
+            await self.keepCutReply(partial)
+            self.phase = .parked
+        } else {
+            self.phase = .idle
+        }
+        return ending
     }
 
     /// Read the conditions once and route the turn.
@@ -254,4 +341,12 @@ public struct SessionState: Sendable {
     public let lastRoute: ModelTier?
     /// The conditions the last turn ran under.
     public let lastConditions: DeviceConditions?
+    /// Stopped for the background: sends wait for `wake()` (H3).
+    public let isSuspended: Bool
+    /// A turn stopped before it answered and waits for `wake()` (H3).
+    public let hasCutTurn: Bool
+    /// No turn runs and the thread's last question has no answer, as
+    /// after a relaunch that followed a stop or a kill:
+    /// `finishCutTurn()` answers it (H3).
+    public let awaitsReply: Bool
 }

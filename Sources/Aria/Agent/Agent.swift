@@ -163,6 +163,9 @@ public struct Agent: Sendable {
         // ends on a terminal step at the latest on step `maxSteps`.
         for stepIndex in 0..<self.config.maxSteps {
             try options.checkpoint()
+            // Asked to stop for the background (H3): before the next
+            // model call, once the step before it is saved.
+            try TurnStop.current?.checkpoint()
             let wrapUp = TurnBudget.current?.wrapUpReason(stepIndex: stepIndex)
             continuation.yield(.stepStart(stepIndex))
             let (newState, outcome) = try await self.runOneStep(
@@ -212,6 +215,7 @@ public struct Agent: Sendable {
             var localState = try await self.applyMiddleware(state) { mw, current in
                 try await mw.beforeStep(current)
             }
+            try TurnStop.current?.checkpoint()
             let outcome = try await self.runStep(
                 state: localState,
                 wrapUp: wrapUp,

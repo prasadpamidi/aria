@@ -98,10 +98,14 @@ extension Agent {
             options: options
         )
         var failure: (any Error)?
+        let stop = TurnStop.current
         do {
             for try await event in stream {
                 try Task.checkCancellation()
                 self.process(event: event, accumulator: &accumulator, continuation: continuation, span: span)
+                // Asked to stop (H3): at this token boundary, unless a
+                // tool the model runs itself has not reported yet.
+                try stop?.checkpoint()
             }
         } catch is CancellationError {
             throw CancellationError()
