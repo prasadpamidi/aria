@@ -11,6 +11,34 @@ import Testing
 struct ToolAuditLogTests {
     // MARK: Internal
 
+    @Test("G5c: audit rows keep arguments redacted and bounded")
+    func argumentsAreBounded() async throws {
+        let audit = InMemoryToolAuditLog()
+        let pipeline = ToolInvocationPipeline(
+            timeout: .milliseconds(50),
+            scope: ToolCallScope(threadId: "t", runId: "r", audit: audit)
+        )
+        let body = String(repeating: "Dear Sam, the plans changed. ", count: 40)
+        let key = "sk-" + String(repeating: "a", count: 24)
+        let call = ToolCall(
+            id: "c1",
+            name: "mail_send",
+            arguments: ["to": "sam@example.com", "body": .string(body), "headers": ["auth": .string(key)], "count": 2]
+        )
+        _ = await pipeline.invoke(call, effect: .sideEffecting) { .text("sent") }
+
+        let row = try #require(await audit.records(threadId: "t").first)
+        guard case let .object(fields) = row.arguments, case let .string(kept)? = fields["body"],
+              case let .object(headers)? = fields["headers"], case let .string(auth)? = headers["auth"] else {
+            Issue.record("arguments lost their shape: \(row.arguments)")
+            return
+        }
+        #expect(kept.count < 250 && kept.hasSuffix("(\(body.count) characters)"))
+        #expect(!auth.contains(key))
+        #expect(fields["to"] == "sam@example.com")
+        #expect(fields["count"] == 2)
+    }
+
     @Test("Each way a call ends is recorded with its decider")
     func outcomesAndDeciders() async throws {
         let audit = InMemoryToolAuditLog()

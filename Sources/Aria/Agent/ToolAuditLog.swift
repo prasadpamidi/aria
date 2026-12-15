@@ -44,10 +44,15 @@ public struct ToolAuditRecord: Sendable, Equatable, Codable {
 
     // MARK: Public
 
+    /// Characters an argument string keeps in the audit (G5c).
+    public static let argumentCharacters = 200
+
     public let callId: String
     public let threadId: String
     public let runId: String
     public let toolName: String
+    /// The call's arguments, bounded and redacted by the pipeline
+    /// (`bounded(_:)`).
     public let arguments: JSONValue
     /// What the tool declared it changes, when it declared it.
     public let effect: ToolEffect?
@@ -62,6 +67,28 @@ public struct ToolAuditRecord: Sendable, Equatable, Codable {
     /// The tool's descriptor as it was offered for this call (G6): which
     /// version of the tool ran.
     public let descriptorHash: String?
+
+    /// `arguments` as an audit row keeps them (G5c): every string with
+    /// secrets and card numbers redacted, then cut to
+    /// `argumentCharacters` with its full length noted. Arguments can
+    /// hold whatever the user typed (an email body); the audit is for who
+    /// allowed what, not a second copy of the conversation.
+    public static func bounded(_ arguments: JSONValue) -> JSONValue {
+        switch arguments {
+        case let .string(text):
+            let redacted = SecretRedaction.redactAll(text)
+            guard redacted.count > Self.argumentCharacters else {
+                return .string(redacted)
+            }
+            return .string(String(redacted.prefix(Self.argumentCharacters)) + "… (\(text.count) characters)")
+        case let .array(items):
+            return .array(items.map(Self.bounded))
+        case let .object(fields):
+            return .object(fields.mapValues(Self.bounded))
+        default:
+            return arguments
+        }
+    }
 }
 
 // MARK: - ToolCallOutcome

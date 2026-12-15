@@ -565,7 +565,7 @@ private struct AuditTrail {
             threadId: self.scope.threadId,
             runId: self.scope.runId,
             toolName: self.call.name,
-            arguments: self.call.arguments,
+            arguments: ToolAuditRecord.bounded(self.call.arguments),
             effect: self.effect,
             decision: decision,
             outcome: outcome,
