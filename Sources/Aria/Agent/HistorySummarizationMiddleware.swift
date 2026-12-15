@@ -203,6 +203,24 @@ public struct HistorySummarizationMiddleware: AgentMiddleware {
         return compacted(self.store(text, coveredKeys: Array(keys[..<pivot]), threadId: state.threadId))
     }
 
+    // MARK: Internal
+
+    /// Identifies a message by role and text, so a later history that
+    /// starts with the messages a summary covered can reuse it. Roles
+    /// are included so a user/assistant swap invalidates the cache.
+    ///
+    /// FNV-1a over the UTF-8 bytes, not `Hasher`: `Hasher` is seeded per
+    /// process, and a summary kept across a relaunch (R6c) must still
+    /// match the messages it covered.
+    static func key(_ message: Message) -> UInt64 {
+        var hash: UInt64 = 0xCBF2_9CE4_8422_2325
+        for byte in Array(message.role.rawValue.utf8) + [0x1F] + Array(message.textContent.utf8) {
+            hash ^= UInt64(byte)
+            hash = hash &* 0x0000_0100_0000_01B3
+        }
+        return hash
+    }
+
     // MARK: Private
 
     private let triggerAfterTurns: Int
@@ -212,20 +230,10 @@ public struct HistorySummarizationMiddleware: AgentMiddleware {
     private let summarizer: @Sendable ([Message]) async throws -> String
     private let cache: HistorySummaryCache
 
-    /// Identifies a message by role and text, so a later history that
-    /// starts with the messages a summary covered can reuse it. Roles
-    /// are included so a user/assistant swap invalidates the cache.
-    private static func key(_ message: Message) -> Int {
-        var hasher = Hasher()
-        hasher.combine(message.role.rawValue)
-        hasher.combine(message.textContent)
-        return hasher.finalize()
-    }
-
     /// How many leading messages of `keys` the summary already covers,
     /// or `nil` if the list doesn't continue from it.
     private static func coveredPrefix(
-        of keys: [Int],
+        of keys: [UInt64],
         by entry: HistorySummaryCache.Entry,
         resumed: Bool
     ) -> Int? {
@@ -240,7 +248,7 @@ public struct HistorySummarizationMiddleware: AgentMiddleware {
         return count
     }
 
-    private func store(_ text: String, coveredKeys: [Int], threadId: String) -> Message {
+    private func store(_ text: String, coveredKeys: [UInt64], threadId: String) -> Message {
         let summary = Message.system("\(Self.summaryPrefix)\n\(text)")
         self.cache.put(threadId: threadId, HistorySummaryCache.Entry(summary: summary, coveredKeys: coveredKeys))
         return summary
@@ -255,41 +263,121 @@ public struct HistorySummarizationMiddleware: AgentMiddleware {
 ///
 /// Hold one for as long as the conversation lives (an app-scoped
 /// object) and pass it to each middleware you build for it. One entry
-/// per thread: a newer summary replaces the older one. Kept in memory
-/// only; after a relaunch the first turn over the trigger summarizes
-/// again.
+/// per thread: a newer summary replaces the older one.
+///
+/// In memory only by default; after a relaunch the first turn over the
+/// trigger summarized the whole thread again (R6c). Give it a
+/// `HistorySummaryStore` (such as `FileHistorySummaryStore`) and each
+/// summary is saved as it is written and read back the first time a
+/// thread asks after a relaunch. The store is not the conversation: the
+/// history still holds every message, and a summary that no longer
+/// matches the history's first messages is not used.
 ///
 /// `@unchecked Sendable` because the lock guarantees serialized
 /// access; Swift 6's checker can't infer that from `NSLock`.
 public final class HistorySummaryCache: @unchecked Sendable {
     // MARK: Lifecycle
 
-    public init() { }
+    /// - Parameter store: Where summaries outlive the process. `nil`
+    ///   keeps them in memory.
+    public init(store: (any HistorySummaryStore)? = nil) {
+        self.store = store
+    }
 
-    // MARK: Internal
+    // MARK: Public
 
-    struct Entry {
-        let summary: Message
+    /// A thread's summary as a store keeps it.
+    public struct Entry: Sendable, Codable, Equatable {
+        // MARK: Lifecycle
+
+        public init(summary: Message, coveredKeys: [UInt64]) {
+            self.summary = summary
+            self.coveredKeys = coveredKeys
+        }
+
+        // MARK: Public
+
+        public let summary: Message
         /// One key per leading non-system message of the thread that
         /// the summary covers, to check a later history still starts
         /// with them.
-        let coveredKeys: [Int]
+        public let coveredKeys: [UInt64]
     }
+
+    // MARK: Internal
 
     func entry(threadId: String) -> Entry? {
         self.lock.lock()
+        if let entry = self.entries[threadId] {
+            self.lock.unlock()
+            return entry
+        }
+        self.lock.unlock()
+        // A store that can't be read is a cache miss: the thread is
+        // summarized again, as without a store.
+        guard let loaded = try? self.store?.load(threadId: threadId) else {
+            return nil
+        }
+        self.lock.lock()
         defer { self.lock.unlock() }
+        self.entries[threadId] = self.entries[threadId] ?? loaded
         return self.entries[threadId]
     }
 
     func put(threadId: String, _ entry: Entry) {
         self.lock.lock()
-        defer { self.lock.unlock() }
         self.entries[threadId] = entry
+        self.lock.unlock()
+        try? self.store?.save(entry, threadId: threadId)
     }
 
     // MARK: Private
 
+    private let store: (any HistorySummaryStore)?
     private let lock = NSLock()
     private var entries: [String: Entry] = [:]
+}
+
+// MARK: - HistorySummaryStore
+
+/// Where `HistorySummaryCache` keeps summaries across launches (R6c).
+public protocol HistorySummaryStore: Sendable {
+    func load(threadId: String) throws -> HistorySummaryCache.Entry?
+    func save(_ entry: HistorySummaryCache.Entry, threadId: String) throws
+}
+
+// MARK: - FileHistorySummaryStore
+
+/// One JSON file per thread in `directory`, written atomically.
+public struct FileHistorySummaryStore: HistorySummaryStore {
+    // MARK: Lifecycle
+
+    public init(directory: URL) {
+        self.directory = directory
+    }
+
+    // MARK: Public
+
+    public let directory: URL
+
+    public func load(threadId: String) throws -> HistorySummaryCache.Entry? {
+        let url = self.url(threadId)
+        guard FileManager.default.fileExists(atPath: url.path) else {
+            return nil
+        }
+        return try JSONDecoder().decode(HistorySummaryCache.Entry.self, from: Data(contentsOf: url))
+    }
+
+    public func save(_ entry: HistorySummaryCache.Entry, threadId: String) throws {
+        try FileManager.default.createDirectory(at: self.directory, withIntermediateDirectories: true)
+        try JSONEncoder().encode(entry).write(to: self.url(threadId), options: .atomic)
+    }
+
+    // MARK: Private
+
+    /// The thread id hex-encoded, so any id is a safe file name.
+    private func url(_ threadId: String) -> URL {
+        let name = threadId.utf8.map { String(format: "%02x", $0) }.joined()
+        return self.directory.appendingPathComponent("summary-\(name).json")
+    }
 }
