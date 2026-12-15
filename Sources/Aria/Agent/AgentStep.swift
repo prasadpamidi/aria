@@ -63,16 +63,9 @@ extension Agent {
         )
         workingState.messages.append(assistantMessage)
 
-        // Bounded the same way as results the agent runs itself. A
-        // provider that bounded the text it showed its model (see
-        // `FoundationModelsProvider`) used the same digest, so history
-        // records what the model read.
-        for entry in response.preExecuted {
-            let text = await self.boundToolResult(Self.renderResult(entry.result), toolName: entry.call.name)
-            workingState.messages.append(.tool(callId: entry.call.id, text: text))
+        if let ended = await self.recordProviderRun(response, into: &workingState, budget: budget, continuation) {
+            return ended
         }
-        budget?.recordToolCalls(response.preExecuted.map { ($0.call.name, $0.result.isError) })
-
         let modelWantsTools = !response.toolCalls.isEmpty
             && response.finishReason == .toolUse
         if !modelWantsTools {
@@ -94,11 +87,88 @@ extension Agent {
         try Task.checkCancellation()
         workingState.messages.append(contentsOf: toolMessages)
 
+        // H5: an answered `ask_user` ends the turn on its question. No
+        // model call follows; the user's next message is the answer.
+        if let ended = Self.endOnQuestion(response.toolCalls, toolMessages, workingState, response, continuation) {
+            return ended
+        }
+
         return StepOutcome(
             state: workingState,
             finishReason: response.finishReason,
             isTerminal: false
         )
+    }
+
+    /// Records the calls the provider ran itself, bounded the same way as
+    /// results the agent runs. A provider that bounded the text it
+    /// showed its model (see `FoundationModelsProvider`) used the same
+    /// digest, so history records what the model read. Returns the
+    /// step's end when one of them was an `ask_user` (H5): the provider
+    /// ran it and the model went on, and the turn ends there anyway.
+    private func recordProviderRun(
+        _ response: ProviderStreamResponse,
+        into state: inout AgentState,
+        budget: TurnBudget?,
+        _ continuation: AsyncThrowingStream<AgentEvent, any Error>.Continuation
+    ) async -> StepOutcome? {
+        for entry in response.preExecuted {
+            let text = await self.boundToolResult(Self.renderResult(entry.result), toolName: entry.call.name)
+            state.messages.append(.tool(callId: entry.call.id, text: text))
+        }
+        budget?.recordToolCalls(response.preExecuted.map { ($0.call.name, $0.result.isError) })
+        let ranHere = Array(state.messages.suffix(response.preExecuted.count))
+        return Self.endOnQuestion(response.preExecuted.map(\.call), ranHere, state, response, continuation)
+    }
+
+    /// Ends the step on the question of an `ask_user` call that ran
+    /// among `calls`, or returns nil. The question is shown unless the
+    /// model's own reply already holds it.
+    static func endOnQuestion(
+        _ calls: [ToolCall],
+        _ results: [Message],
+        _ state: AgentState,
+        _ response: ProviderStreamResponse,
+        _ continuation: AsyncThrowingStream<AgentEvent, any Error>.Continuation
+    ) -> StepOutcome? {
+        guard let question = askedQuestion(calls: calls, results: results) else {
+            return nil
+        }
+        if !response.assistantText.contains(question.text) {
+            continuation.yield(.textDelta(question.text))
+        }
+        var ended = state
+        ended.messages.append(Self.questionMessage(question))
+        return StepOutcome(state: ended, finishReason: .endTurn, isTerminal: true)
+    }
+
+    /// The turn's closing message: the question, marked so an app can
+    /// show the suggested answers.
+    static func questionMessage(_ question: BuiltInTools.Question) -> Message {
+        Message(
+            role: .assistant,
+            content: [.text(question.text)],
+            metadata: [BuiltInTools.askedQuestionKey: .array(question.options.map(JSONValue.string))]
+        )
+    }
+
+    /// The question of this step's first `ask_user` call that ran: its
+    /// result is the tool's own answer, not a failure, a gate denial or
+    /// a "not run" note.
+    static func askedQuestion(calls: [ToolCall], results: [Message]) -> BuiltInTools.Question? {
+        let resultText = Dictionary(
+            results.compactMap { message in message.toolCallId.map { ($0, message.textContent) } },
+            uniquingKeysWith: { first, _ in first }
+        )
+        for call in calls where call.name == BuiltInTools.askUserName {
+            guard let text = resultText[call.id], text.contains("\"asked\"") else {
+                continue
+            }
+            if let question = try? BuiltInTools.question(from: call.arguments) {
+                return question
+            }
+        }
+        return nil
     }
 
     /// Send one request for this step and count it against the turn.
