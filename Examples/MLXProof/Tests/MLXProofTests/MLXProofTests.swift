@@ -38,8 +38,8 @@ final class MLXProofTests: XCTestCase {
             "",
             "Model \(id), \(rounds) rounds, arms interleaved.",
             "",
-            "| Arm | Round | First token ms (turns 1-\(Self.chat.count)) | Reply chars | Chars/s | Chat ms | Prefix reused / prefilled | Peak MB | Tool called | Stop ms | After stop | Errors |",
-            "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+            "| Arm | Round | First token ms (turns 1-\(Self.chat.count)) | Reply chars | Chars/s | Chat ms | Prefix reused / prefilled | Chars/s per turn | Reused per turn | Peak MB | Tool called | Stop ms | After stop | Errors |",
+            "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
         ]
         var problems: [String] = []
         for round in 1...rounds {
@@ -159,12 +159,20 @@ final class MLXProofTests: XCTestCase {
         var firstTokens: [Int] = []
         var chars = 0
         var generating = Duration.zero
+        var turnRates: [String] = []
+        var turnReused: [String] = []
         let chatStarted = clock.now
         for message in Self.chat {
+            let reusedBefore = (provider as? MLXProvider)?.promptPrefixTotals.reused
             let turn = await Self.turn(chat.send(.user(message)), clock: clock)
             firstTokens.append(turn.firstTokenMs)
             chars += turn.text.count
             generating += turn.afterFirstToken
+            let rate = turn.afterFirstToken > .zero ? Double(turn.text.count) / Self.seconds(turn.afterFirstToken) : 0
+            turnRates.append(String(format: "%.0f", rate))
+            if let reusedBefore, let after = (provider as? MLXProvider)?.promptPrefixTotals.reused {
+                turnReused.append("\(after - reusedBefore)")
+            }
             if let error = turn.error {
                 errors.append("chat: \(error)")
             }
@@ -198,6 +206,8 @@ final class MLXProofTests: XCTestCase {
             String(format: "%.0f", charsPerSecond),
             "\(chatMs)",
             prefix,
+            turnRates.joined(separator: ", "),
+            turnReused.isEmpty ? "-" : turnReused.joined(separator: ", "),
             peak,
             notes.count > 0 ? "yes (\(notes.count))" : "no",
             "\(stop.stopMs)",
