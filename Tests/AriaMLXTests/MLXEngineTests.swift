@@ -6,7 +6,7 @@
         @testable import AriaMLX
 
         final class MLXEngineTests: XCTestCase {
-            private let tooled = MLXModelCatalog.qwen25Instruct1_5B4bit
+            private let tooled = MLXModelCapabilities.qwen25Instruct1_5B4bit
 
             func testAutomaticPicksAppleWhenTypedToolsAreGiven() {
                 XCTAssertTrue(tooled.supportsTools)
