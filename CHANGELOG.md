@@ -15,8 +15,6 @@ and Aria adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - **AriaMLX compiles against mlx-swift-lm 3.33.** The new `Generation` cases (reasoning, rejected tool call, steering) no longer break the exhaustive switch.
 
-### Fixed
-
 - **A stopped model attempt no longer holds the turn (S17 run).**
   `RunawayGuard` stopped a silent attempt at 30 s but then waited for its
   stream to end; a Foundation Models stream stuck in prefill ignored
