@@ -132,7 +132,7 @@ Definitions of terms used throughout Aria's documentation. Where a term has mult
 
 **Middleware** — See `AgentMiddleware`.
 
-**MLX** — Apple's machine learning framework optimized for Apple Silicon. Aria's `MLXProvider` lives in `AriaApple`.
+**MLX** — Apple's machine learning framework optimized for Apple Silicon. MLX models run through `AriaMLX` (the `MLX` trait). There are two engines (ADR 0006). `AppleMLX` uses mlx-swift-lm's `MLXLanguageModel` behind `FoundationModelsProvider` on iOS/macOS 27. AriaMLX's own `MLXProvider` is the fallback below 27. `MLXProviders.make(entry:store:engine:)` picks between them.
 
 ## N
 

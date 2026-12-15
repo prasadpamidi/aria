@@ -34,7 +34,7 @@ final class MLXProofTests: XCTestCase {
         _ = try await store.container(for: id)
 
         var lines = [
-            "## MLXLanguageModel beside AriaMLX (A5)",
+            "## MLXLanguageModel beside AriaMLX (A5/A6)",
             "",
             "Model \(id), \(rounds) rounds, arms interleaved.",
             "",
@@ -106,20 +106,11 @@ final class MLXProofTests: XCTestCase {
                 generationParameters: parameters
             )
         case .apple:
-            let model = MLXLanguageModel(
-                configuration: ModelConfiguration(id: id),
-                capabilities: entry.supportsTools ? [.toolCalling] : [],
-                weightsLocation: { _ in FileManager.default.temporaryDirectory },
-                load: { _, _ in try await store.container(for: id) }
-            )
-            return FoundationModelsProvider(
-                model: model,
+            // The A6 factory, so this run also checks it builds.
+            return AppleMLX.provider(
+                entry: entry,
+                store: store,
                 defaultInstructions: Self.systemPrompt,
-                capabilities: ProviderCapabilities(
-                    modelIdentifier: "apple-mlx.\(id)",
-                    supportsToolUse: entry.supportsTools,
-                    maxContextTokens: entry.contextWindow
-                ),
                 typedTools: [kit.factory]
             )
         }

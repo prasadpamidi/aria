@@ -1,6 +1,6 @@
 # ADR 0006 — Run MLX models through Apple's MLXLanguageModel
 
-**Status:** Proposed (A5 spike; the AriaMLX fallback question is open)
+**Status:** Accepted for A6, keeping `MLXProvider` as the fallback (the reversible default; Prasad can still choose to remove it)
 **Date:** 2026-12-15
 
 ## Context
@@ -62,7 +62,37 @@ The spike also found that `mlx-swift-lm` 3.33 added `Generation.reasoning`,
 a `default:` arm was added. This is the cost of owning the token-level
 mapping, and it will recur with every upstream release.
 
-## Decision (proposed)
+## A6 gate: same reply cap (004db85)
+
+Rerun with both arms capped at 768 tokens (same Mac and model; 3 rounds, interleaved):
+
+| | AriaMLX `MLXProvider` | Apple `MLXLanguageModel` |
+| --- | --- | --- |
+| Reply chars per round (mean) | 4,300 | 4,225 |
+| Chars/s (mean) | 72 | 76 |
+| Chat time per round (mean, s) | 64.0 | 58.7 |
+| First token, turn 1 → 6 (ms) | 243–379 → 787–1,040 | 247–263 → 666–914 |
+| Tool called / stop ms / errors | 3/3, 55–56, 0 | 3/3, 50–63, 0 |
+
+With the caps matched, A5's 2× chat-time gap and its first-token lead were
+answer length. The two engines are level within round-to-round noise:
+AriaMLX's round 3 is the only slow row. Both slipped on facts about the same
+amount, about two visible slips each.
+
+So the case for moving is **not speed**. It is maintenance and reach:
+
+- Apple's path takes the model's own tool-call protocol, reasoning channel
+  and guided generation from upstream. AriaMLX keeps four family parsers
+  and a `Generation` mapping that breaks with each upstream release.
+- MLX models gain the Foundation Models path's tooling: typed tools, the
+  `ToolInvocationPipeline`, `RunawayGuard`, result digests and H2 prewarm.
+- The model is evicted and prewarmed the same way as the system model.
+
+The rerun also showed that `MLXProvider` ignored the request's
+`GenerationOptions`. An agent's `maxTokens` never reached the model, so every
+reply was uncapped. A6 fixes this.
+
+## Decision
 
 1. On the 27 SDK, run MLX models through `MLXLanguageModel` +
    `FoundationModelsProvider` (A6). AriaMLX's per-family tool-call parsers,
@@ -71,9 +101,17 @@ mapping, and it will recur with every upstream release.
 2. Keep `MLXModelStore` (download, catalog, `ModelContainer` loading). It
    feeds `MLXLanguageModel`'s `load:` closure, so the catalog and on-disk
    layout do not change.
-3. **Open for Prasad:** remove `MLXProvider` outright, or keep it as the
-   fallback below the 27 SDK. The package floor is iOS 18 / macOS 15, and
-   `MLXFoundationModels` needs 27. Removing it means no MLX before 27.
+3. Keep `MLXProvider` as the fallback below the 27 SDK. The package floor
+   is iOS 18 / macOS 15, and `MLXFoundationModels` needs 27, so removing it
+   would mean no MLX before 27. This is the reversible default, chosen while
+   Prasad's answer is pending. Removing it later is a deletion PR.
+4. `MLXProviders.make(entry:store:engine:)` chooses the engine. `.automatic`
+   picks Apple's path on 27 when the model takes no tools or typed tools
+   were given. Tools given only as `ToolDefinition`s never run on a
+   Foundation Models path, so `.automatic` keeps those on `MLXProvider`.
+5. `AppleMLX.capabilities(for:)` declares `.reasoning` for reasoning
+   entries and `.vision` for vision entries, so Apple's executor doesn't
+   throw `unsupportedCapability`.
 
 ## Consequences
 
