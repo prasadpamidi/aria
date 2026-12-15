@@ -1245,6 +1245,31 @@ Open:
   ambiguous request, and how often does it ask when it shouldn't?
 - **H5c:** `update_plan` is not yet shown in Avyra (W2 batch).
 
+## Delegation (H6)
+
+**Hypothesis H6:** a research task with several large results shouldn't
+fill the parent's window. With `delegate`, the parent's requests stay under
+60% of a 4K window, the digest is ≤ 200 tokens, and the total calls stay
+within the turn's budget.
+
+`Tests/AriaTests/Agent/DelegationTests.swift` (deterministic, Linux), three
+fetches of about 4,000 characters each:
+
+| | Direct (control) | Delegated |
+| --- | --- | --- |
+| Parent's largest request (tokens, chars/4) | 3,014 (74% of 4K) | 210 (5%) |
+| Digest | n/a | 791 characters (≈198 tokens) |
+| Model calls (limit 8) | 4 | 6 (parent 2 + child 4) |
+
+With `TurnLimits(modelCalls: 4)`, the child gets 2 calls and its second is
+a wrap-up with no tools. The parent still answers.
+
+Open:
+- **H6b:** a device probe. Does the on-device model choose `delegate`,
+  and what does a child cost on a phone (latency, memory)?
+- **H6c:** the child's digest is its final answer, cut. A model that
+  rambles loses the end; a dedicated digest step would cost a call.
+
 ## MLX prompt reuse (H4)
 
 **Hypothesis H4:** a chat on an MLX model shouldn't prefill its whole

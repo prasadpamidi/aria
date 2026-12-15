@@ -329,32 +329,30 @@ offers the same tools and pays the same tokens as before. Both declare
   (`[ ]`, `[~]` and `[x]`). The latest plan is the last result of the tool
   in history. An app shows it from the tool events.
 
-## Subagents
+## Subagents: `delegate` (H6)
 
-An agent is a `Runnable<AgentInput, AgentEvent>`. To use one agent inside another, wrap it as a tool:
+`Delegation(provider:tools:)` vends a `delegate` tool (`delegation.tool`).
+The model uses it to hand a self-contained task to a child agent. It is off
+unless the app adds the tool.
 
-```swift
-struct ResearcherTool: Tool {
-    typealias Input = String
-    typealias Output = String
+- **Own window.** The child starts from the task alone, so its tool
+  results never enter the parent's context. The parent reads a digest of
+  at most `digestTokens` (200 by default), cut at a word.
+- **Tool subset.** The call may narrow the child's tools by name. It can't
+  add one, and `delegate` itself is never among them, so delegation is
+  one level deep. A nested call fails.
+- **Shared budget.** The child's `TurnLimits` are tightened to what the
+  parent's turn has left, keeping one model call for the parent's answer.
+  Its model calls and output tokens count against the parent's turn.
+- **Same governance.** The parent's `ToolGate`, audit and guardrails decide
+  the child's calls. The child keeps no ledger: after a crash, the whole
+  delegated task runs again.
+- **One at a time.** Children run in arrival order, even when the model
+  asks for two at once. A phone has one GPU.
 
-    let agent: Agent
-
-    static var name = "research"
-    static var description = "Research a topic via subagent"
-    static var inputSchema: JSONSchema = .string()
-
-    func call(_ input: String, context: ToolContext) async throws -> String {
-        var lastText = ""
-        for try await event in agent.stream(.message(.user(input)), options: RunOptions(parentRunId: context.runId)) {
-            if case .textDelta(let s) = event { lastText += s }
-        }
-        return lastText
-    }
-}
-```
-
-This is the basic supervisor pattern, no special framework support required. The agent's `Runnable` conformance carries the weight.
+An agent is still a `Runnable`, so wrapping one in a custom `Tool` remains
+possible. `delegate` adds the budget, depth, governance and digest rules a
+phone needs.
 
 ## Concrete example
 
