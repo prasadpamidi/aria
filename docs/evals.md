@@ -198,6 +198,13 @@ flips to holds on avyra+fixes (max 2, 1 before the answer). On a Session,
 avyra-today's M5 also holds (its summaries are reused), so the H1
 comparison now lists M5 beside R6 and H2. No other verdict moved.
 
+On the Mac (ca199f8, nominal thermals against main's fair): device-limit
+rows ran 20–35% faster than on main with no added retries (long turn 2.6
+→ 2.1 s, tools-50 last tenth 2.2 → 1.6 s with the right tool 6 → 8 of
+13, 50 KB results 16.5 → 10.7 s); device conditions 0 errors, old value
+0 of 7 in every arm. One Low Power arm answered "I'm an AI developed by
+Apple." to 35 of 40 turns, which the stuck check now counts.
+
 ### Previous change (F2 fact supersession)
 
 `ValidatingMemoryGate(supersession:)` takes a `FactSupersession`: a rule,

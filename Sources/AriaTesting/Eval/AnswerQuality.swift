@@ -93,6 +93,9 @@ public enum AnswerQuality {
         // the conversation instead of the topic.
         "the text is", "the text for message", "the text \"", "the text states", "the text indicates", "was retrieved",
         "there is no message",
+        // Self-description in place of an answer, 35 of 40 replies in one
+        // Low Power device arm (closeout, PR 94 run).
+        "i'm an ai developed by", "i am an ai developed by", "as an ai developed by",
         "doesn't contain any mention", "does not contain any mention", "conversation doesn't provide",
         "conversation does not provide", "tools don't provide", "tools do not provide", "unable to retrieve",
         "i'm not sure what", "the message mentions", "not enough info",
