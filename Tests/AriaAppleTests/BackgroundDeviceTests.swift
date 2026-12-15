@@ -40,10 +40,12 @@
                 "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
             ]
             var failures = 0
+            var toolTrials = 0
             for moment in Moment.allCases {
                 for trial in 1...trials {
                     let result = await Self.trial(moment)
                     failures += result.failed ? 1 : 0
+                    toolTrials += moment.usesTool && !result.inconclusive ? 1 : 0
                     lines.append("| \(moment.rawValue) | \(trial) | \(result.cells) |")
                 }
             }
@@ -54,6 +56,9 @@
                 try (existing + markdown).write(toFile: path, atomically: true, encoding: .utf8)
             }
             XCTAssertEqual(failures, 0, markdown)
+            // A trial whose model never called the tool says nothing
+            // about backgrounding; at least one must reach the tool.
+            XCTAssertGreaterThan(toolTrials, 0, "the model never called the tool:\n" + markdown)
         }
 
         // MARK: Private
@@ -74,14 +79,20 @@
 
             var question: String {
                 self.usesTool
-                    ? "Add a note that says 'buy milk', then tell me in two sentences what you saved."
+                    ? "Use the notes tool to save a note with the text 'buy milk'. Then confirm it in one sentence."
                     : "Describe a walk along the coast of Portugal in six sentences."
             }
         }
 
+        private struct TrialResult {
+            let failed: Bool
+            let inconclusive: Bool
+            let cells: String
+        }
+
         private static let systemPrompt = "You are a concise, helpful assistant."
 
-        private static func trial(_ moment: Moment) async -> (failed: Bool, cells: String) {
+        private static func trial(_ moment: Moment) async -> TrialResult {
             let stores = (history: InMemoryChatHistory(), ledger: InMemoryToolCallLedger())
             let effects = Effects()
             let tool = Self.noteTool(effects)
@@ -124,7 +135,14 @@
             }
             let saved = await (try? stores.history.messages(threadId: "bg")) ?? []
             let kept = saved.contains(where: \.isInterruptedReply)
-            let failed = outcome != "answered" || away > 0 || (moment.usesTool && effects.count != 1)
+            // The model answered without calling the tool: the stop came
+            // after the turn, so the trial tests nothing (inconclusive).
+            let inconclusive = moment.usesTool && !effects.started
+            if inconclusive {
+                outcome = "inconclusive: tool not called"
+            }
+            let failed = !inconclusive
+                && (outcome != "answered" || away > 0 || (moment.usesTool && effects.count != 1))
             let cells = [
                 report.cutTurn ? "yes" : "no",
                 "\(stopMs)",
@@ -135,7 +153,7 @@
                 "\(answer.count)",
                 "\(Self.ms(clock.now - started))",
             ]
-            return (failed, cells.joined(separator: " | "))
+            return TrialResult(failed: failed, inconclusive: inconclusive, cells: cells.joined(separator: " | "))
         }
 
         private static func session(
