@@ -7,10 +7,13 @@
 
     /// An `Aria.Tool` whose `Input` is also `FoundationModels.Generable`.
     ///
-    /// FoundationModels' tool routing on iOS/macOS 26 only fires for
-    /// tools whose `Arguments` is a compile-time `@Generable` type, so
-    /// any tool intended for `FoundationModelsProvider` has to declare
-    /// its `Input` with `@Generable`. Conformance is additive: a
+    /// FoundationModels' tool routing on iOS/macOS 26.0 was found to
+    /// fire only for tools whose `Arguments` is a compile-time
+    /// `@Generable` type, so tools for `FoundationModelsProvider`
+    /// declare their `Input` with `@Generable`. On macOS 27.2 a tool
+    /// whose `Arguments` is `GeneratedContent` with a run-time
+    /// `DynamicGenerationSchema` is called and filled as well (G1g: 9
+    /// of 9 right arguments, the same as `@Generable`). Conformance is additive: a
     /// `GenerableTool` is still a regular `Aria.Tool` and continues to
     /// work against any other provider.
     @available(iOS 26.0, macOS 26.0, *)

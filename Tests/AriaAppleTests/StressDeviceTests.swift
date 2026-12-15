@@ -618,8 +618,10 @@
                 }
             }
             var factories: [FoundationModelsToolFactory] = scriptTools.map { tool in
+                // Typed from the tool's schema (G1g): the one-string
+                // passthrough got {} for every call on device.
                 let factory: FoundationModelsToolFactory = { @Sendable yield in
-                    StressPassthroughTool(tool: tool, yieldEvent: yield)
+                    SchemaBridgeTool(tool, yieldEvent: yield)
                 }
                 return factory
             }
@@ -864,7 +866,12 @@
     struct StressPassthroughTool: FoundationModels.Tool {
         @Generable
         struct Arguments: Codable {
-            @Guide(description: "Arguments as a JSON object, or {} when none are needed.")
+            // Avyra's wording (8f41248). The earlier "Arguments as a JSON
+            // object, or {} when none are needed." got {} on every call
+            // on device, city or not (G1g: 0 of 9 against 9 of 9).
+            @Guide(
+                description: "Arguments encoded as a JSON object matching the input schema in this tool's description. Send {} when the tool takes no arguments. Example: {\"city\": \"Tokyo\"}."
+            )
             var argumentsJSON: String
         }
 

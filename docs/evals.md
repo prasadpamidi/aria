@@ -1217,6 +1217,39 @@ before it becomes a fix.
   `missing-arguments-bridge-shape` script covers it, judged by the
   hypothesis's own reading of the arguments (before: complete calls
   refused 1; after: 0).
+- **G1g** (holds on device since `SchemaBridgeTool`): G1e's device run
+  saw every weather call arrive as `argumentsJSON: "{}"`, even for
+  "What's the weather in Dublin today?", so G1e refused them and the
+  model asked for a city it had been given. `ArgumentFillingDeviceTests`
+  put three city questions, 3 times each, to one weather tool in eleven
+  argument shapes (macOS 27.2, bare session; two runs):
+
+  | Shape | Right city of 9 |
+  | --- | --- |
+  | one string, the device tests' old guide | 0, 0 |
+  | one string, Avyra's guide and long description (Avyra today) | 0, 0 |
+  | one string, Avyra's guide with a plain or tool-card description | 0, 0 |
+  | one string, an example-led guide and Avyra's description | 9, 8, 9 |
+  | one string, the same guide and a plain description | 2, 2 |
+  | typed at run time (`DynamicGenerationSchema`) | 9, 9 |
+  | typed at compile time (`@Generable`) | 9, 9 |
+  | `SchemaBridgeTool` (typed from the tool's schema) | 9, 9 |
+
+  A one-string argument is filled only under one exact wording, and the
+  wording Avyra's bridge uses gets `{}` every time on device. Typed
+  arguments are filled every time, and run-time schemas are routed on
+  27.2 (an older note said only `@Generable` works). New
+  `SchemaBridgeTool` / `registerFoundationModelsTool(schemaOf:)` type
+  any `AnyTool`'s arguments from its `JSONSchema`; the device runner
+  uses it. With the city typed as required, the no-city question got
+  "New York" 16 of 16 times and the model reported its weather, so
+  top-level fields are optional in the generated schema with a
+  do-not-guess note, and G1e keeps requiring them. Grounding on device
+  then: Dublin calls carry Dublin 32 of 32, empty and failed results
+  are reported as such 32 of 32, the no-city call sends `city: ""`,
+  G1e refuses it and all 16 answers ask; 0 of 64 wrong. Open: G1h,
+  the no-city turn still spends one call before asking. Avyra's MCP
+  bridge should move to `SchemaBridgeTool` after the release.
 - **G1f** (not probed): only presence is checked, not types or enums.
   A city given as a number still runs. Type checks would need a full
   JSON Schema validator; add one if device rows show wrong types.
