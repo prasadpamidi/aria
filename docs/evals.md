@@ -1099,10 +1099,14 @@ before it becomes a fix.
   dropped by the app (the user leaves the chat) is cancelled before it
   runs, but nothing checks that the running turn's history is still
   saved whole when the next send follows at once.
-- **H1d** (not probed): `Harness` keeps every session it built until
-  `close`; on a phone with many chats that is memory held for nothing.
-  H3 (backgrounding) should close idle sessions and rebuild them from
-  their stores.
+- **H1d** (fixed, unit-tested): `Harness` kept every session it built
+  until `close`; on a phone with many chats that is memory held for
+  nothing. `Harness(maxOpenSessions:)` now lets the least recently used
+  idle sessions go when one more opens, and `closeIdle(keeping:)` does it
+  on demand (memory warning, background). A session with a running or
+  queued turn, stopped for the background, holding a cut turn or an
+  approval card is never let go. A session let go is rebuilt from its
+  stores; its in-memory summary cache goes with it (R6c).
 - **H1e** (not probed): the grant store, audit and calibration in
   `SessionParts` default to memory, so a relaunch loses "allow always"
   and the learned token scale. The app must pass persistent ones (G4
