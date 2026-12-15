@@ -7,10 +7,6 @@ and Aria adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-### Changed
-
-- **S17: the repeat guard is on by default.** `FoundationModelsProvider.repeatGuard` defaults to `RepeatGuard()`. Device, 100-turn chats with plain questions: stuck 0 of 81 with it in both runs, 7 and 50 of 81 without. Set `nil` to turn it off.
-
 ### Added
 
 - **G1g: `SchemaBridgeTool` types any tool's arguments for FoundationModels.** `registerFoundationModelsTool(schemaOf:)` builds a typed tool from an `AnyTool`'s `JSONSchema` (`DynamicGenerationSchema`; top-level fields optional to the model with a do-not-guess note, G1e enforces required). Device: a one-string `argumentsJSON` bridge got `{}` for "weather in Dublin" 9 of 9 with Avyra's wording; the typed bridge filled the city 9 of 9 and asked rather than guessing when none was given. New device probe `ArgumentFillingDeviceTests`.
@@ -21,11 +17,6 @@ and Aria adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **M5: at most one hidden model call before the answer, two in all.** New `TurnLimits.hiddenCallsBeforeAnswer`; `TurnLimits.device` now sets `hiddenCalls: 2, hiddenCallsBeforeAnswer: 1`. Extraction's reservations no longer take the summary's slot. When the check is out of budget, `ValidatingMemoryGate` keeps an auto-extracted fact grounded in the user's words, marked `metadata["validated"] = false`. Eval: M5 holds on avyra+fixes; new M5c holds (2 hidden calls, 4 of 4 facts kept).
 - **F2: changed facts replace the old ones.** `ValidatingMemoryGate(supersession:)` takes a `FactSupersession` (new; `.standard` covers home, employer, job, name, partner, birthday and time zone). A fact giving the same person's single-valued attribute a new value forgets the stored one and records it as `metadata["replaces"]`; the same value is a duplicate. No model call. Eval: F2 and S4 flip to holds on avyra+fixes; new F2b (other people's facts and many-valued facts stay) holds.
 
-### Documentation
-
-- **Architecture and harness internals.** `docs/architecture.md` now covers the harness layer (`Harness`, `Session`), context assembly, the tool pipeline, routing, device conditions, the MLX engines and a Mobile adaptations section. New `docs/harness-internals.md` follows one chat turn on a phone end to end, naming the hypothesis behind each piece.
-
-### Added
 
 - **H7 (core): `ApprovalInbox` for unattended runs.**
   - A call the gate would ask about is parked: it doesn't run, the turn waits, and the user's answer (`answer(_:with:)` + `Session.wake()` / `finishCutTurn()`) lets the resumed run make exactly that call once.
@@ -43,19 +34,6 @@ and Aria adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   - mlx-swift-lm minimum raised to 3.32.3. AriaMLX now links `MLXFoundationModels` and `AriaApple`.
 - **A5: Apple `MLXLanguageModel` spike and ADR 0006.** `Examples/MLXProof` runs the same MLX model through AriaMLX `MLXProvider` and through `MLXFoundationModels.MLXLanguageModel` + `FoundationModelsProvider(model:)`. On Qwen2.5 1.5B both arms called the tool, stopped mid-reply in under 65 ms and had 0 errors. Apple's path kept first-token latency lower as the chat grew. ADR 0006 proposes moving MLX onto it (A6).
 
-### Fixed
-
-- **`MLXProvider` honours the request's `maxTokens`, `temperature` and `topP`.** It used only its init-time `GenerateParameters`, so an agent's reply cap never reached the model.
-- **AriaMLX compiles against mlx-swift-lm 3.33.** The new `Generation` cases (reasoning, rejected tool call, steering) no longer break the exhaustive switch.
-
-- **A stopped model attempt no longer holds the turn (S17 run).**
-  `RunawayGuard` stopped a silent attempt at 30 s but then waited for its
-  stream to end; a Foundation Models stream stuck in prefill ignored
-  cancellation and held one device turn 323 s. The guard now waits one
-  second (`RunawayGuard.abandonAfter`) and moves on, dropping anything the
-  abandoned stream sends later.
-
-### Added
 
 - **Backgrounding (H3).** `Session.suspend(grace:toolWait:)` stops the
   running turn at its next safe point (new core `TurnStop`): the model
@@ -345,6 +323,9 @@ and Aria adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- **S17: the repeat guard is on by default.** `FoundationModelsProvider.repeatGuard` defaults to `RepeatGuard()`. Device, 100-turn chats with plain questions: stuck 0 of 81 with it in both runs, 7 and 50 of 81 without. Set `nil` to turn it off.
+
+
 - **`TieredLLMProvider` doesn't rerun tools an abandoned tier ran (A2).**
   A tier that ran tools in its own session and then failed used to be
   replaced by a tier sent the request unchanged, which ran them again. The
@@ -359,6 +340,17 @@ and Aria adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   with `outOfBudgetReason` when the turn has no model call left.
 
 ### Fixed
+
+- **`MLXProvider` honours the request's `maxTokens`, `temperature` and `topP`.** It used only its init-time `GenerateParameters`, so an agent's reply cap never reached the model.
+- **AriaMLX compiles against mlx-swift-lm 3.33.** The new `Generation` cases (reasoning, rejected tool call, steering) no longer break the exhaustive switch.
+
+- **A stopped model attempt no longer holds the turn (S17 run).**
+  `RunawayGuard` stopped a silent attempt at 30 s but then waited for its
+  stream to end; a Foundation Models stream stuck in prefill ignored
+  cancellation and held one device turn 323 s. The guard now waits one
+  second (`RunawayGuard.abandonAfter`) and moves on, dropping anything the
+  abandoned stream sends later.
+
 
 - **A side effect never runs twice because the app was killed (G2).** New
   `ToolCallLedger` (in memory in core, `GRDBToolCallLedger` /
@@ -485,6 +477,10 @@ and Aria adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   the newest turn alone is over the window, only whole call-and-result
   pieces between its question and its newest step are dropped. The context
   assembler's history window does the same.
+
+### Documentation
+
+- **Architecture and harness internals.** `docs/architecture.md` now covers the harness layer (`Harness`, `Session`), context assembly, the tool pipeline, routing, device conditions, the MLX engines and a Mobile adaptations section. New `docs/harness-internals.md` follows one chat turn on a phone end to end, naming the hypothesis behind each piece.
 
 ## [0.13.0] - 2026-09-09
 
