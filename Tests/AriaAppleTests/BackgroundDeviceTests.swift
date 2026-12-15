@@ -96,7 +96,7 @@
             let stores = (history: InMemoryChatHistory(), ledger: InMemoryToolCallLedger())
             let effects = Effects()
             let tool = Self.noteTool(effects)
-            let session = Self.session(stores, tools: moment.usesTool ? [tool] : [])
+            let session = Self.session(stores, tools: moment.usesTool ? [tool] : [], effects: effects)
             let clock = ContinuousClock()
             let started = clock.now
             let seen = Seen()
@@ -122,7 +122,7 @@
             if moment.killed {
                 turn.cancel()
                 _ = await turn.value
-                let relaunched = Self.session(stores, tools: moment.usesTool ? [tool] : [])
+                let relaunched = Self.session(stores, tools: moment.usesTool ? [tool] : [], effects: effects)
                 let again = Seen()
                 await again.read(relaunched.finishCutTurn())
                 answer = again.text.isEmpty ? answer : again.text
@@ -158,36 +158,74 @@
 
         private static func session(
             _ stores: (history: InMemoryChatHistory, ledger: InMemoryToolCallLedger),
-            tools: [AnyTool]
+            tools: [AnyTool],
+            effects: Effects
         ) -> Session {
-            Session(
+            // FoundationModels runs typed tools; the session's AnyTool
+            // selects it by name (as Avyra's bridge does).
+            let factory: FoundationModelsToolFactory = { @Sendable _ in NoteTool(effects: effects) }
+            return Session(
                 parts: SessionParts(threadId: "bg", history: stores.history, toolCallLedger: stores.ledger),
-                provider: FoundationModelsProvider(defaultInstructions: Self.systemPrompt),
+                provider: FoundationModelsProvider(
+                    defaultInstructions: Self.systemPrompt,
+                    typedTools: tools.isEmpty ? [] : [factory]
+                ),
                 tools: tools,
                 blueprint: .standard(StandardSessionOptions(systemPrompt: Self.systemPrompt))
             )
         }
 
-        /// Saves a note after 1.5 s: long enough to background inside it.
+        static let noteDefinition = ToolDefinition(
+            name: "notes__add_note",
+            description: "Save a note for the user.",
+            inputSchema: .object(
+                properties: ["text": .string(description: "The note's text")],
+                required: ["text"]
+            ),
+            effect: .sideEffecting
+        )
+
+        /// The session's handle on the note tool; FoundationModels runs
+        /// `NoteTool`, which saves a note after 1.5 s: long enough to
+        /// background inside it.
         private static func noteTool(_ effects: Effects) -> AnyTool {
-            AnyTool(definition: ToolDefinition(
-                name: "notes__add_note",
-                description: "Save a note for the user.",
-                inputSchema: .object(
-                    properties: ["text": .string(description: "The note's text")],
-                    required: ["text"]
-                ),
-                effect: .sideEffecting
-            )) { _, _ in
-                effects.start()
-                try? await Task.sleep(for: .milliseconds(1500))
-                effects.record()
+            AnyTool(definition: Self.noteDefinition) { _, _ in
+                await NoteTool.save(effects)
                 return .object(["saved": .bool(true)])
             }
         }
 
         private static func ms(_ duration: Duration) -> Int {
             Int(Double(duration.components.seconds) * 1000 + Double(duration.components.attoseconds) / 1e15)
+        }
+    }
+
+    // MARK: - NoteTool
+
+    @available(iOS 26.0, macOS 26.0, *)
+    private struct NoteTool: FoundationModels.Tool {
+        @Generable
+        struct Arguments: Codable {
+            @Guide(description: "The note's text")
+            var text: String
+        }
+
+        typealias Output = String
+
+        let effects: Effects
+
+        var name: String { BackgroundDeviceTests.noteDefinition.name }
+        var description: String { BackgroundDeviceTests.noteDefinition.description }
+
+        static func save(_ effects: Effects) async {
+            effects.start()
+            try? await Task.sleep(for: .milliseconds(1500))
+            effects.record()
+        }
+
+        func call(arguments _: Arguments) async throws -> String {
+            await Self.save(self.effects)
+            return #"{"saved": true}"#
         }
     }
 
