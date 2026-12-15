@@ -132,16 +132,20 @@
 
         /// Returns a cache after a finished reply: cut back to the
         /// prompt, kept for the next request.
-        func checkIn(_ checkout: Checkout) {
+        /// Returns whether the cache was kept.
+        @discardableResult
+        func checkIn(_ checkout: Checkout) -> Bool {
             let generated = (checkout.cache.first?.offset ?? 0) - checkout.promptTokens.count
-            if generated > 0, trimPromptCache(checkout.cache, numTokens: generated) != generated {
+            let trimmed = generated > 0 ? trimPromptCache(checkout.cache, numTokens: generated) : 0
+            guard generated >= 0, trimmed == max(generated, 0) else {
                 self.release()
-                return
+                return false
             }
             self.lock.withLock {
                 self.entry = Entry(tokens: checkout.promptTokens, cache: checkout.cache)
                 self.busy = false
             }
+            return true
         }
 
         /// Drops the cache after an error or a cancelled reply. Where

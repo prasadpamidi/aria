@@ -587,12 +587,21 @@
                 }
                 throw error
             }
+            // `consume` returns only when the generation stream ended:
+            // a reply cut short throws above. Don't test
+            // `Task.isCancelled` here: finishing the provider stream
+            // ends the consumer's iteration, which cancels this task
+            // even after a complete reply, so that check dropped every
+            // cache (the first H4 Mac run reused 0 tokens).
             if let checkout {
-                if Task.isCancelled {
-                    prefixCache.release()
-                } else {
-                    prefixCache.checkIn(checkout.value)
-                }
+                let kept = prefixCache.checkIn(checkout.value)
+                Self.logger.debug(
+                    """
+                    prefix cache model=\(self.modelCapabilities.id, privacy: .public) \
+                    prompt=\(checkout.value.promptTokens.count, privacy: .public) \
+                    reused=\(checkout.value.reused, privacy: .public) kept=\(kept, privacy: .public)
+                    """
+                )
             }
         }
 
