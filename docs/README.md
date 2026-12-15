@@ -41,6 +41,7 @@ Decision records (the "why" behind major architectural choices):
 - [decisions/0003-runnable-as-foundation.md](decisions/0003-runnable-as-foundation.md)
 - [decisions/0004-protocol-first-design.md](decisions/0004-protocol-first-design.md)
 - [decisions/0005-streaming-as-default.md](decisions/0005-streaming-as-default.md)
+- [decisions/0006-apple-mlx-language-model.md](decisions/0006-apple-mlx-language-model.md)
 
 Terminology:
 

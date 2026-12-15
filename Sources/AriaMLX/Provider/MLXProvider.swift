@@ -661,6 +661,13 @@
                     inputTokens: info.promptTokenCount,
                     outputTokens: info.generationTokenCount
                 )))
+            default:
+                // mlx-swift-lm 3.33 added `.reasoning`, `.rejectedToolCall`
+                // and `.steering`. Aria has no provider event for reasoning
+                // yet, and the library's own guidance is to record `.chunk`
+                // alone as the reply, so these are dropped. `default` (not
+                // the named cases) keeps this compiling on older 3.x too.
+                break
             }
         }
     }
