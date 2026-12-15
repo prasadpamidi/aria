@@ -154,7 +154,7 @@ struct HarnessEvalTests {
         // avyra-today hands no cache across sends; its session keeps one,
         // so summaries are extended (R6) and most requests extend the
         // last one (H2).
-        #expect(Set(moved["avyra-today"] ?? []) == ["R6: fails -> holds", "H2: fails -> holds"])
+        #expect(Set(moved["avyra-today"] ?? []) == ["R6: fails -> holds", "H2: fails -> holds", "M5: fails -> holds"])
     }
 
     // MARK: Internal

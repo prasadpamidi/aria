@@ -87,6 +87,38 @@ final class FactSupersessionTests: XCTestCase {
         XCTAssertEqual(count, 2)
     }
 
+    // MARK: - Out of budget (M5)
+
+    func testGroundedExtractedFactIsKeptUncheckedWhenTheCheckIsOutOfBudget() async throws {
+        let (gate, store) = Self.gate()
+        let budget = TurnBudget(limits: TurnLimits(hiddenCalls: 0), maxSteps: 4)
+        let decision = try await TurnBudget.$current.withValue(budget) {
+            try await gate.propose(
+                fact: "user is vegetarian",
+                source: .autoExtracted,
+                metadata: ["sourceText": .string("I'm vegetarian, by the way")]
+            )
+        }
+        guard case .accepted = decision else {
+            return XCTFail("a grounded extracted fact keeps its turn, got \(decision)")
+        }
+        let items = try await store.list(namespace: ["t"], limit: 10)
+        XCTAssertEqual(items.first?.metadata["validated"], .bool(false))
+    }
+
+    func testToolProposedFactIsStillRefusedWhenTheCheckIsOutOfBudget() async throws {
+        let (gate, _) = Self.gate()
+        let budget = TurnBudget(limits: TurnLimits(hiddenCalls: 0), maxSteps: 4)
+        let decision = try await TurnBudget.$current.withValue(budget) {
+            try await gate.propose(
+                fact: "user is vegetarian",
+                source: .toolCall,
+                metadata: ["sourceText": .string("I'm vegetarian, by the way")]
+            )
+        }
+        XCTAssertEqual(decision, .rejected(reason: ValidatingMemoryGate.outOfBudgetReason))
+    }
+
     // MARK: Private
 
     private static func gate(

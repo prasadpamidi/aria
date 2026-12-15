@@ -186,6 +186,7 @@ public struct DeviceAdaptation: Sendable, Equatable {
         return TurnLimits(
             modelCalls: min(limits.modelCalls ?? .max, self.constrainedModelCalls),
             hiddenCalls: limits.hiddenCalls,
+            hiddenCallsBeforeAnswer: limits.hiddenCallsBeforeAnswer,
             // Only heat defers: Low Power can last all day, and work
             // deferred that long is work lost.
             deferredHiddenCalls: conditions.thermal >= .serious
