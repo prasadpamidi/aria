@@ -65,7 +65,10 @@ public final class HistoryMiddleware: AgentMiddleware, @unchecked Sendable {
         }
         let loaded = try await history.messages(threadId: state.threadId)
         var newState = state
-        newState.messages = loaded + state.messages
+        // A reply cut off for the background stays saved for the chat,
+        // but the model never reads it: the turn that finishes it
+        // writes it whole (H3).
+        newState.messages = loaded.filter { !$0.isInterruptedReply } + state.messages
         let inputs = state.messages
         if !inputs.isEmpty {
             try await self.history.appendAll(inputs, threadId: state.threadId)

@@ -24,6 +24,17 @@ public final class CrashPlan: @unchecked Sendable {
     ///   process dies; `nil` only counts points.
     public init(crashAt: Int?) {
         self.crashAt = crashAt
+        self.backgroundAt = nil
+        self.onBackground = nil
+    }
+
+    /// Sends the app to the background at point `backgroundAt` instead
+    /// of killing it (H3): `onBackground` runs once there, before the
+    /// step the point guards, and the turn goes on.
+    public init(backgroundAt: Int, onBackground: @escaping @Sendable () -> Void) {
+        self.crashAt = nil
+        self.backgroundAt = backgroundAt
+        self.onBackground = onBackground
     }
 
     // MARK: Public
@@ -31,6 +42,8 @@ public final class CrashPlan: @unchecked Sendable {
     @TaskLocal public static var current: CrashPlan?
 
     public let crashAt: Int?
+
+    public let backgroundAt: Int?
 
     /// Points reached, in order.
     public var points: [String] {
@@ -51,19 +64,32 @@ public final class CrashPlan: @unchecked Sendable {
         self.locked { self.happened }
     }
 
+    /// The point the app went to the background at, if it did (H3).
+    public var backgroundedAt: String? {
+        self.locked { self.backgroundLabel }
+    }
+
     /// Mark a point; throws `SimulatedCrash` at the planned one and at
-    /// every point after it.
+    /// every point after it. At a planned background point, runs the
+    /// hook and goes on.
     public func tick(_ label: String) throws {
-        let crash: Bool = self.locked {
+        let (crash, background): (Bool, Bool) = self.locked {
             if self.crashLabel != nil {
-                return true
+                return (true, false)
             }
             self.reached.append(label)
             if self.reached.count == self.crashAt {
                 self.crashLabel = label
-                return true
+                return (true, false)
             }
-            return false
+            if self.reached.count == self.backgroundAt {
+                self.backgroundLabel = label
+                return (false, true)
+            }
+            return (false, false)
+        }
+        if background {
+            self.onBackground?()
         }
         if crash {
             throw SimulatedCrash()
@@ -88,6 +114,8 @@ public final class CrashPlan: @unchecked Sendable {
     private var reached: [String] = []
     private var happened: [String] = []
     private var crashLabel: String?
+    private var backgroundLabel: String?
+    private let onBackground: (@Sendable () -> Void)?
 
     private func locked<T>(_ body: () -> T) -> T {
         self.lock.lock()

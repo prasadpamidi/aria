@@ -915,7 +915,7 @@ reshaping the list passed.
 
 ## Open hypotheses
 
-Ideas the R1, F1, R2, R6, G1, G2, G3, G4, G5, G6, G7, A2, H1 and H2 fixes exposed that are not fixed yet. Each should become a probe
+Ideas the R1, F1, R2, R6, G1, G2, G3, G4, G5, G6, G7, A2, H1, H2 and H3 fixes exposed that are not fixed yet. Each should become a probe
 before it becomes a fix.
 
 - **H2b** (not probed): a turn that called a tool continues only if
@@ -1154,6 +1154,68 @@ before it becomes a fix.
   `HistoryMiddleware` save it again. History stops at the newest message it
   already knows, so rewrites behind that point are safe; a rewrite of the
   newest messages is not, and needs a probe before digests land.
+
+## Backgrounding (H3)
+
+`BackgroundEval` (AriaTesting) sends the app to the background at every
+point of a tool turn (40 points, about 34 reached with Aria running the
+tools and 22 with the model running them, as FoundationModels does), then
+either brings it back or kills it while away and relaunches. The turn
+emails Ana, adds a meeting (two side effects) and streams its reply in
+three pieces. The scripted model reads the conversation as a real one
+would: it makes the first call the thread does not show done, then
+replies. A model event is a point when the agent reads it, so a stop
+lands on the event being read whatever the model made ahead.
+`BackgroundEvalTests` runs both arms; set `ARIA_BACKGROUND_REPORT` to keep
+the Markdown.
+
+**H3** (holds on `session+suspend`, fails on `today`): sent to the
+background at any point of a tool turn, the app runs no model call while
+away, runs no side effect twice and loses none silently, keeps a reply it
+had started, and answers the question on return or relaunch without the
+user asking again.
+
+| Arm | Away | Points | Model calls / output while away | Run twice | Lost silently | Outcome unknown | Answered without asking again | Questions repeated | Started replies lost |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| today, Aria runs tools | back | 34 | 39 / 102 | 0 | 0 | 0 | 34 of 34 | 0 | - |
+| today, Aria runs tools | killed | 34 | 0 / 0 | 0 | 0 | 6 | 1 of 34 | 33 | 4 of 6 |
+| today, model runs tools | back | 22 | 1 / 48 | 0 | 0 | 0 | 22 of 22 | 0 | - |
+| today, model runs tools | killed | 22 | 0 / 0 | 0 | 0 | 6 | 1 of 22 | 21 | 4 of 6 |
+| session+suspend, Aria runs tools | back | 34 | 0 / 0 | 0 | 0 | 0 | 34 of 34 | 0 | - |
+| session+suspend, Aria runs tools | killed | 34 | 0 / 0 | 0 | 0 | 0 | 34 of 34 | 0 | 0 of 7 |
+| session+suspend, model runs tools | back | 22 | 0 / 0 | 0 | 0 | 0 | 22 of 22 | 0 | - |
+| session+suspend, model runs tools | killed | 22 | 0 / 0 | 0 | 0 | 0 | 22 of 22 | 0 | 0 of 7 |
+
+`today` is an agent per send with the G2 ledger, as Avyra would run with
+it: nothing stops, so the turn keeps calling the model while away (an
+iPhone forbids GPU work in the background, so MLX would be killed for
+it); killed while away, the user sees no answer, has to ask again, loses
+the reply they had started reading, and a call cut while it ran is
+reported as of unknown outcome. With `Session.suspend` a running tool is
+never cut (the stop waits for it), so no outcome is unknown, and nothing
+is asked twice. Five runs gave the same table.
+
+Open, from H3:
+
+- **H3b** (not probed): hidden model calls are not stopped at a token
+  boundary. A summary in `beforeStep` or fact extraction in `afterRun`
+  that is running when the stop comes runs to its end while away. Probe
+  with a summarizing stack, then stop them with the turn.
+- **H3c** (not probed): `suspend` does not let go of the provider's kept
+  sessions (`FoundationModelsSessionCache`, H2) or MLX's KV cache (H4);
+  an app that wants the memory back calls `closeAllSessions()` itself.
+- **H3d** (device): MLX must stop at a token boundary when its stream is
+  dropped. Check with `AriaMLX` in H4/A5; FoundationModels is checked by
+  `BackgroundDeviceTests`.
+- **H3e** (not probed): a call waiting on an approval card (G4) counts as
+  running, so `suspend` waits `toolWait` for it and then cuts it, leaving
+  its outcome unknown; it should park as not run instead (H5's durable
+  park).
+- **H3f** (Avyra, after release): call `requestSuspend()` when the scene
+  resigns active, `suspend(grace:)` under a background task (grace 0 for
+  MLX, the task's time for FoundationModels), `wake()` when it is active
+  again, and `finishCutTurn()` for threads whose `state().awaitsReply`
+  after a relaunch.
 
 ## Known issues
 

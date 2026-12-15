@@ -91,6 +91,7 @@ public struct ToolInvocationPipeline: Sendable {
         self.readerAvailable = readerAvailable
         self.onInvocation = onInvocation
         self.scope = scope
+        self.turnStop = TurnStop.current
     }
 
     // MARK: Public
@@ -103,6 +104,12 @@ public struct ToolInvocationPipeline: Sendable {
         case text(String)
     }
 
+    /// Text for a call not started because its turn was stopping for
+    /// the background (H3).
+    public static let stoppedText =
+        "The call was not run: the app went to the background before it started. "
+            + "It is safe to call it again if it is still needed."
+
     /// Text for a call the ledger could not record, which is therefore
     /// not run: running a call nothing would remember is how it ends up
     /// running twice.
@@ -114,6 +121,9 @@ public struct ToolInvocationPipeline: Sendable {
     public let readerAvailable: Bool
     public let onInvocation: (@Sendable (ToolInvocation) -> Void)?
     public let scope: ToolCallScope?
+    /// The stop of the turn this pipeline was made in (H3), which waits
+    /// for a running call to report.
+    public let turnStop: TurnStop?
 
     /// Run `call` through every stage; never throws.
     ///
@@ -174,11 +184,19 @@ public struct ToolInvocationPipeline: Sendable {
         if let decision, !decision.allowed {
             return await self.deny(call, decision, journal, audit)
         }
+        // The app is going to the background (H3): start nothing new.
+        // The record stays pending, so the next run reads "not run".
+        if self.turnStop?.isRequested == true {
+            return await self.stoppedBeforeStart(call, audit)
+        }
         guard await journal?.write(.started) ?? true else {
             return await self.notRecorded(call, audit)
         }
 
+        // A stop for the background waits for the call to report (H3).
+        self.turnStop?.toolStarted()
         let execution = await self.execute(body)
+        self.turnStop?.toolEnded()
         let checked = await self.check(execution.rendered, of: call)
         let text = await self.bound(checked, toolName: call.name, allowance: allowance)
         // Cancelled mid-call: whether it took effect is unknown, so the
@@ -326,6 +344,15 @@ public struct ToolInvocationPipeline: Sendable {
 
     /// Audits the call (G5), then tells `onInvocation`. `reason` is why
     /// a call that never reached the gate did not run.
+    private func stoppedBeforeStart(_ call: ToolCall, _ audit: AuditTrail?) async -> ToolInvocation {
+        let stopped = ToolInvocation(
+            call: call,
+            result: ToolExecutionResult(output: .object(["error": .string(Self.stoppedText)]), isError: true),
+            text: Self.stoppedText
+        )
+        return await self.end(stopped, .notRun, audit, because: "its turn was stopping for the background")
+    }
+
     private func end(
         _ invocation: ToolInvocation,
         _ outcome: ToolCallOutcome,
