@@ -123,6 +123,19 @@ public enum PatternFactExtractor {
             ("i am ", "user is "),
             ("i'm ", "user is "),
         ]
+        // Someone else's move: "Sam lives in Denver", "Sam moved to
+        // Boston". A one-word subject only, so a clause is not a person.
+        for verb in [" lives in ", " moved to "] {
+            guard let range = text.range(of: verb) else {
+                continue
+            }
+            let subject = String(text[..<range.lowerBound])
+            let rest = text[range.upperBound...].trimmingCharacters(in: .whitespaces)
+            if subject.split(separator: " ").count == 1, !["i", "we", "he", "she", "they"].contains(subject),
+               !rest.isEmpty, rest.split(separator: " ").count <= 3 {
+                return "\(subject) lives in \(rest)"
+            }
+        }
         for (prefix, replacement) in rules where text.hasPrefix(prefix) {
             let rest = text.dropFirst(prefix.count).trimmingCharacters(in: .whitespaces)
             // A long clause is a sentence, not an attribute: "I'm not

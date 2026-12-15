@@ -7,6 +7,10 @@ and Aria adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- **F2: changed facts replace the old ones.** `ValidatingMemoryGate(supersession:)` takes a `FactSupersession` (new; `.standard` covers home, employer, job, name, partner, birthday and time zone). A fact giving the same person's single-valued attribute a new value forgets the stored one and records it as `metadata["replaces"]`; the same value is a duplicate. No model call. Eval: F2 and S4 flip to holds on avyra+fixes; new F2b (other people's facts and many-valued facts stay) holds.
+
 ### Documentation
 
 - **Architecture and harness internals.** `docs/architecture.md` now covers the harness layer (`Harness`, `Session`), context assembly, the tool pipeline, routing, device conditions, the MLX engines and a Mobile adaptations section. New `docs/harness-internals.md` follows one chat turn on a phone end to end, naming the hypothesis behind each piece.

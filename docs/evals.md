@@ -58,6 +58,7 @@ exercised even when extraction is broken, and a turn can end in a model error
 | F1b | memory | Facts the user states are proposed for memory on that turn. |
 | F1c | memory | Each proposed fact carries the words of the turn that stated it, even after the window trims them. |
 | F2 | memory | When a fact changes (a move), the new value replaces the old one. |
+| F2b | memory | A move replaces only that person's old address; other people's facts and facts that hold several values (two allergies) stay. |
 | F3 | recall | Turns unrelated to the user recall no personal memories. |
 | F3b | recall | Turns about the user recall the relevant, current fact. |
 | T1 | tools | A follow-up turn that doesn't name its tool is still offered it. |
@@ -83,7 +84,7 @@ Ids match the harness roadmap (R = reliability, F = facts/memory,
 T = tools, M = mobile, A = assembly, G = governance: what every tool call
 passes through, D = device: budgets and conditions on a phone).
 
-## Baseline (2026-12-14, after H2 kept model sessions, H1 sessions, A3 routing, A2 Private Cloud Compute fallback, D3b cut-off replies, D5 MCP sessions and offline turns, A1 real token counts, D3 overflow recovery, D2 device conditions, D1 turn limits and G7 guardrails on top of G6, G5, G4, G3, G2, G1, R1, R1d, F1, R2, R6, S12 and T1)
+## Baseline (2026-12-15, after F2 fact supersession, H2 kept model sessions, H1 sessions, A3 routing, A2 Private Cloud Compute fallback, D3b cut-off replies, D5 MCP sessions and offline turns, A1 real token counts, D3 overflow recovery, D2 device conditions, D1 turn limits and G7 guardrails on top of G6, G5, G4, G3, G2, G1, R1, R1d, F1, R2, R6, S12 and T1)
 
 Arms: `control` is history only, `avyra-today` is `.avyraDefaults`,
 `avyra+fixes` adds the remaining candidates (extraction metadata read from
@@ -96,7 +97,8 @@ a `ToolCallLedger` passed to the agent and to history, G2; a `ToolGate` in
 `TokenCalibration` for the conversation with a `CalibratedTokenCounter` in
 the assembler, A1; the model behind `TieredLLMProvider.withFallback`, as a
 server model with the on-device model behind it, A2; a `ModelRouter` over
-the on-device and server windows where the script has a server model, A3)
+the on-device and server windows where the script has a server model, A3;
+`FactSupersession.standard` in the memory gate, F2)
 and a RAG
 minimum score of 0.3.
 
@@ -110,7 +112,8 @@ minimum score of 0.3.
 | F1 | memory | Automatic fact extraction runs once per user turn. | fails | holds | holds |
 | F1b | memory | Facts the user states are proposed for memory on that turn. | fails | holds | holds |
 | F1c | memory | Each proposed fact carries the words of the turn that stated it, even after the window trims them. | fails | holds | holds |
-| F2 | memory | When a fact changes (a move), the new value replaces the old one. | inconclusive | fails | fails |
+| F2 | memory | When a fact changes (a move), the new value replaces the old one. | inconclusive | fails | holds |
+| F2b | memory | A move replaces only that person's old address; other people's facts and facts that hold several values (two allergies) stay. | inconclusive | fails | holds |
 | F3 | recall | Turns unrelated to the user recall no personal memories. | inconclusive | fails | holds |
 | F3b | recall | Turns about the user recall the relevant, current fact. | inconclusive | fails | fails |
 | T1 | tools | A follow-up turn that doesn't name its tool is still offered it. | holds | holds | holds |
@@ -163,7 +166,36 @@ The open problems after it:
 - **M5**: still up to 2 hidden model calls in a turn with the fixes (mean
   1.39), 3 on avyra-today (mean 1.82).
 
-### What changed since the previous baseline (H2 kept model sessions)
+### What changed since the previous baseline (F2 fact supersession)
+
+`ValidatingMemoryGate(supersession:)` takes a `FactSupersession`: a rule,
+not a model call, that splits a normalized fact into subject, attribute
+and value by the phrases a single-valued attribute lists ("lives in",
+"moved to" → home; employer, job, name, partner, birthday, time zone).
+Before dedup, the gate looks at the ten nearest stored facts: one with
+the same subject and attribute and the same value is a duplicate; one
+with another value is forgotten, and the new memory keeps its text as
+`metadata["replaces"]`. Dedup alone kept both addresses after a move,
+and recall handed the model both; on device that is S18, the model
+correcting the user about their own move.
+
+Many-valued facts (allergies, likes) set no attribute, so they never
+replace each other, and another person keeps their own subject ("Sam
+lives in Denver" never replaces the user's address). The new
+`facts-that-change` script and hypothesis F2b check both: avyra-today
+keeps both old addresses (2 of 2 stale), avyra+fixes keeps the four
+current facts and neither old one. F2 flips to holds (2 facts stored,
+no Dublin) and so does S4, F2 at scale (old value also recalled 3 of 4
+probes → 0 of 4). No other verdict moved.
+
+F3b still fails on avyra+fixes, as before this change, and now only for
+one reason: "What's the weather like where I live?" recalls nothing above
+the 0.3 minimum score, because the eval's `HashEmbedder` matches words and
+shares none with "user lives in austin". The stale half (Dublin recalled
+beside Austin, avyra-today's failure) is what supersession removes. Whether
+the on-device embedder recalls the move is checked on device with S18.
+
+### Previous change (H2 kept model sessions)
 
 `FoundationModelsProvider` built a new `LanguageModelSession` from the
 whole transcript for every request, so the model read the conversation
@@ -1433,7 +1465,7 @@ digest from, and is unchanged by design.
 | S12b | context | Every request's conversation starts at a user message. | holds | holds | holds |
 | S12c | context | The step that answers a turn still sees every result that turn fetched. | holds | holds | holds |
 | S12d | context | A turn that fetched many large results answers with part of every one in view, not a note. | holds | fails | fails |
-| S4 | recall | Hundreds of turns after a fact changes, asking about it recalls the latest value and not the old ones. | inconclusive | fails | fails |
+| S4 | recall | Hundreds of turns after a fact changes, asking about it recalls the latest value and not the old ones. | inconclusive | fails | holds |
 | S5 | recall | Facts stated in the first turns are still recalled hundreds of turns later. | inconclusive | holds | holds |
 | T3 | tools | With 50–200 tools whose names overlap, the tool a turn needs is offered. | holds | holds | fails |
 | T4 | cost | Tool definitions cost the same per request with 200 tools as with 50 (≤ 1.1×). | fails | holds | holds |

@@ -118,6 +118,11 @@ public struct ReferenceStackConfiguration: Sendable {
         /// question, is asked again before it shows (S17). Avyra has none
         /// today.
         case repeatGuard
+        /// The memory gate replaces a stored fact when a new one gives the
+        /// same person's single-valued attribute another value
+        /// (`FactSupersession.standard`, F2). Avyra's gate only dedupes
+        /// today, so a move is stored beside the old address.
+        case factSupersession
     }
 
     public struct Summarization: Sendable {
@@ -178,7 +183,8 @@ public struct ReferenceStackConfiguration: Sendable {
             .tokenCalibration,
             .cloudFallback,
             .routing,
-            .repeatGuard
+            .repeatGuard,
+            .factSupersession
         ]
         $0.ragMinimumScore = 0.3
     }
@@ -669,7 +675,8 @@ public enum ReferenceStack {
                     // reproduced.
                     probe.recordAuxiliaryCall("normalize")
                     return fact
-                }
+                },
+                supersession: configuration.candidates.contains(.factSupersession) ? .standard : nil
             )
             let extractor = probe.counting("extract") { (message: Message) in
                 PatternFactExtractor.extract(message.textContent)

@@ -354,6 +354,22 @@ public struct RAGMiddleware: AgentMiddleware {
 
 The agent core has no special "RAG" code path. RAG is just middleware that uses `MemoryStore`.
 
+## Writing facts: `MemoryGate` and supersession
+
+Every write of a user fact goes through a `MemoryGate`
+(`ValidatingMemoryGate` by default): provenance (the user must have said
+it), validation and normalization, then dedup against the store.
+
+A fact can also *change*. With `supersession: .standard`, a fact that
+gives a single-valued attribute of the same person a new value replaces
+the stored one: "user moved to Austin" forgets "user lives in Dublin, CA"
+and keeps it as `metadata["replaces"]` on the new memory (F2). The rule
+(`FactSupersession`) reads subject, attribute and value from the
+normalized text, with no model call. Attributes that hold several values
+(allergies, likes) are not listed, so they never replace each other, and
+another person's facts keep their own subject. Apps add attributes by
+building their own `FactSupersession(attributes:)`.
+
 ## What this layer does NOT include
 
 - Apple-specific storage (SwiftData, sqlite-vec) — those live in `AriaApple`.
