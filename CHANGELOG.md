@@ -9,6 +9,7 @@ and Aria adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- **M5: at most one hidden model call before the answer, two in all.** New `TurnLimits.hiddenCallsBeforeAnswer`; `TurnLimits.device` now sets `hiddenCalls: 2, hiddenCallsBeforeAnswer: 1`. Extraction's reservations no longer take the summary's slot. When the check is out of budget, `ValidatingMemoryGate` keeps an auto-extracted fact grounded in the user's words, marked `metadata["validated"] = false`. Eval: M5 holds on avyra+fixes; new M5c holds (2 hidden calls, 4 of 4 facts kept).
 - **F2: changed facts replace the old ones.** `ValidatingMemoryGate(supersession:)` takes a `FactSupersession` (new; `.standard` covers home, employer, job, name, partner, birthday and time zone). A fact giving the same person's single-valued attribute a new value forgets the stored one and records it as `metadata["replaces"]`; the same value is a duplicate. No model call. Eval: F2 and S4 flip to holds on avyra+fixes; new F2b (other people's facts and many-valued facts stay) holds.
 
 ### Documentation

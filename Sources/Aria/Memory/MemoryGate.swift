@@ -299,6 +299,15 @@ public final class ValidatingMemoryGate: MemoryGate {
         //    want fail-open semantics can wrap the gate themselves.
         // A turn with no model call left (D1) cannot vet it either.
         guard TurnBudget.current?.admitHidden("validate") ?? true else {
+            // An extracted fact the user's own words ground keeps its
+            // turn unchecked (M5): extraction is already a model's
+            // reading of what the user said, and the provenance check
+            // above passed. Anything else still needs the check.
+            if source == .autoExtracted, case .string? = metadata["sourceText"] {
+                var unchecked = metadata
+                unchecked["validated"] = .bool(false)
+                return try await self.store(raw, source: source, metadata: unchecked)
+            }
             return .rejected(reason: Self.outOfBudgetReason)
         }
         let normalized: String

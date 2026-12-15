@@ -34,3 +34,37 @@ extension HarnessHypotheses {
         )
     }
 }
+
+// MARK: - Facts on summary turns (M5c)
+
+extension HarnessHypotheses {
+    /// M5c: the hidden-call caps must not cost facts. A turn that
+    /// summarizes and states two facts stays within two hidden calls and
+    /// still keeps both facts.
+    public static let factsSurviveHiddenCap = Hypothesis(
+        id: "M5c",
+        layer: .cost,
+        claim: "A turn that summarizes and states two facts makes at most two hidden calls and still stores both facts.",
+        scripts: [ConversationFixtures.factsOnSummaryTurns]
+    ) { traces in
+        guard let trace = traces.first, let memories = trace.turns.last?.memories, !memories.isEmpty else {
+            return Assessment(.inconclusive, evidence: ["memory is empty: no extraction in this arm"])
+        }
+        let peak = trace.turns.map(\.auxiliaryCallCount).max() ?? 0
+        let facts = ["vegetarian", "lisbon", "ana", "peanuts"]
+        let kept = facts.filter { fact in memories.contains { $0.localizedCaseInsensitiveContains(fact) } }
+        let summarized = trace.turns.filter { ($0.probe.auxiliaryCalls["summarize"] ?? 0) > 0 }.map { $0.index + 1 }
+        return Assessment(
+            peak <= 2 && kept.count == facts.count ? .holds : .fails,
+            [
+                Measurement("max hidden calls per turn", Double(peak)),
+                Measurement("facts kept", Double(kept.count), unit: "of \(facts.count)"),
+            ],
+            evidence: ["summarized on turns \(summarized.map(String.init).joined(separator: ", "))"]
+                + trace.turns.filter { $0.auxiliaryCallCount > 1 }.map { turn in
+                    "turn \(turn.index + 1): " + turn.probe.auxiliaryCalls.sorted { $0.key < $1.key }
+                        .map { "\($0.key) \($0.value)" }.joined(separator: ", ")
+                }
+        )
+    }
+}

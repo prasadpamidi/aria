@@ -19,6 +19,8 @@ import Foundation
 ///   the answer. `nil` leaves only `AgentConfig.maxSteps`.
 /// - `hiddenCalls`: of those, the hidden ones; `nil` leaves them to
 ///   `modelCalls`.
+/// - `hiddenCallsBeforeAnswer`: of the hidden ones, those that may run
+///   before the answer, while the user waits (M5).
 /// - `outputTokensPerCall`: caps `GenerationOptions.maxTokens` on
 ///   every call.
 /// - `outputTokens`: output tokens across the turn. Once spent, the
@@ -39,6 +41,7 @@ public struct TurnLimits: Sendable, Equatable {
     public init(
         modelCalls: Int? = nil,
         hiddenCalls: Int? = nil,
+        hiddenCallsBeforeAnswer: Int? = nil,
         deferredHiddenCalls: Set<String> = [],
         outputTokensPerCall: Int? = nil,
         outputTokens: Int? = nil,
@@ -50,6 +53,7 @@ public struct TurnLimits: Sendable, Equatable {
     ) {
         self.modelCalls = modelCalls.map { max(1, $0) }
         self.hiddenCalls = hiddenCalls.map { max(0, $0) }
+        self.hiddenCallsBeforeAnswer = hiddenCallsBeforeAnswer.map { max(0, $0) }
         self.deferredHiddenCalls = deferredHiddenCalls
         self.outputTokensPerCall = outputTokensPerCall.map { max(1, $0) }
         self.outputTokens = outputTokens.map { max(1, $0) }
@@ -77,11 +81,15 @@ public struct TurnLimits: Sendable, Equatable {
     public static let standard = TurnLimits()
 
     /// Sized for a phone running the on-device model: eight model calls
-    /// a turn (room for a summary, extraction and its check, and five
-    /// of the turn's own), a reply cap of 768 tokens per call, and a
-    /// turn that should answer within a minute and a half.
+    /// a turn, a reply cap of 768 tokens per call, and a turn that should
+    /// answer within a minute and a half. At most two of the calls are
+    /// hidden, and only one runs before the answer, where the user
+    /// waits for it (M5): the summary may run first, extraction and its
+    /// check after.
     public static let device = TurnLimits(
         modelCalls: 8,
+        hiddenCalls: 2,
+        hiddenCallsBeforeAnswer: 1,
         outputTokensPerCall: 768,
         outputTokens: 1536,
         wallClock: .seconds(90)
@@ -91,6 +99,10 @@ public struct TurnLimits: Sendable, Equatable {
     /// Of those, the hidden ones (summary, extraction, validation). `0`
     /// skips them all, as a hot or Low Power phone does (D2).
     public let hiddenCalls: Int?
+    /// Of the hidden ones, those that may run before the turn has its
+    /// answer, while the user waits (M5). `nil` leaves them to
+    /// `hiddenCalls`.
+    public let hiddenCallsBeforeAnswer: Int?
     /// Kinds of hidden call that wait for a later turn instead of
     /// running on this one, such as `"extract"` on a hot phone (D2).
     public let deferredHiddenCalls: Set<String>
@@ -197,6 +209,11 @@ public final class TurnBudget: @unchecked Sendable {
             }
             // Reserved calls keep their place under the hidden cap too.
             let holds = (self.reserved[kind] ?? 0) > 0
+            // Before the answer the user is waiting (M5).
+            if !self.answered, !holds, let cap = self.limits.hiddenCallsBeforeAnswer, self.hiddenBeforeAnswer >= cap {
+                self.refused[kind, default: 0] += 1
+                return false
+            }
             if let cap = self.limits.hiddenCalls, self.hiddenTotal + (holds ? 0 : self.reservedTotal) >= cap {
                 self.refused[kind, default: 0] += 1
                 return false
@@ -204,16 +221,22 @@ public final class TurnBudget: @unchecked Sendable {
             if let held = self.reserved[kind], held > 0 {
                 self.reserved[kind] = held - 1
                 self.hidden[kind, default: 0] += 1
+                self.hiddenBeforeAnswer += self.answered ? 0 : 1
                 return true
             }
+            let ownRoom = (self.stepRoom[kind] ?? 0) > 0 ? 1 : 0
             if let cap = self.limits.modelCalls {
-                let kept = (self.answered ? 0 : 1) + self.reservedTotal
+                let kept = (self.answered ? 0 : 1) + self.reservedTotal + self.stepRoomTotal - ownRoom
                 guard self.answerCalls + self.hiddenTotal + kept < cap else {
                     self.refused[kind, default: 0] += 1
                     return false
                 }
             }
+            if ownRoom > 0 {
+                self.stepRoom[kind, default: 1] -= 1
+            }
             self.hidden[kind, default: 0] += 1
+            self.hiddenBeforeAnswer += self.answered ? 0 : 1
             return true
         }
     }
@@ -229,7 +252,18 @@ public final class TurnBudget: @unchecked Sendable {
             if self.limits.deferredHiddenCalls.contains(kind) {
                 return
             }
-            if let cap = self.limits.hiddenCalls, self.hiddenTotal + self.reservedTotal >= cap {
+            // Room the before-answer allowance still holds (the summary,
+            // M5) is not reserved away from it.
+            let waiting = self.answered
+                ? 0
+                : max(0, (self.limits.hiddenCallsBeforeAnswer ?? 0) - self.hiddenBeforeAnswer)
+            if let cap = self.limits.hiddenCalls, self.hiddenTotal + self.reservedTotal >= cap - waiting {
+                // The call may still run, if the summary doesn't: keep it
+                // a model call, so the turn's own calls end as soon as
+                // they would have, without holding a hidden slot.
+                if self.hiddenTotal + self.reservedTotal < cap {
+                    self.stepRoom[kind, default: 0] += 1
+                }
                 return
             }
             self.reserved[kind, default: 0] += 1
@@ -296,13 +330,14 @@ public final class TurnBudget: @unchecked Sendable {
     func childLimits(_ base: TurnLimits) -> TurnLimits {
         self.locked {
             let calls = self.limits.modelCalls.map {
-                max(1, $0 - self.answerCalls - self.hiddenTotal - self.reservedTotal - 1)
+                max(1, $0 - self.answerCalls - self.hiddenTotal - self.reservedTotal - self.stepRoomTotal - 1)
             }
             let tokens = self.limits.outputTokens.map { max(1, $0 - self.spentTokens) }
             let clock = self.limits.wallClock.map { max(.milliseconds(1), $0 - (self.clock() - self.started)) }
             return TurnLimits(
                 modelCalls: [base.modelCalls, calls].compactMap(\.self).min(),
                 hiddenCalls: 0,
+                hiddenCallsBeforeAnswer: 0,
                 outputTokensPerCall: [base.outputTokensPerCall, self.limits.outputTokensPerCall].compactMap(\.self)
                     .min(),
                 outputTokens: [base.outputTokens, tokens].compactMap(\.self).min(),
@@ -348,8 +383,12 @@ public final class TurnBudget: @unchecked Sendable {
     private var hidden: [String: Int] = [:]
     private var refused: [String: Int] = [:]
     private var reserved: [String: Int] = [:]
+    /// Model calls kept for hidden calls that could not reserve a hidden
+    /// slot (it is held for the summary, M5) but may still run.
+    private var stepRoom: [String: Int] = [:]
     private var spentTokens = 0
     private var answered = false
+    private var hiddenBeforeAnswer = 0
     private var failingTool: String?
     private var failingStreak = 0
     private var wrapUp: TurnLimitReason?
@@ -357,6 +396,10 @@ public final class TurnBudget: @unchecked Sendable {
 
     private var hiddenTotal: Int {
         self.hidden.values.reduce(0, +)
+    }
+
+    private var stepRoomTotal: Int {
+        self.stepRoom.values.reduce(0, +)
     }
 
     private var reservedTotal: Int {
@@ -367,7 +410,8 @@ public final class TurnBudget: @unchecked Sendable {
         if stepIndex >= self.maxSteps - 1 {
             return .steps(self.maxSteps)
         }
-        if let cap = self.limits.modelCalls, self.answerCalls + self.hiddenTotal + self.reservedTotal >= cap - 1 {
+        if let cap = self.limits.modelCalls,
+           self.answerCalls + self.hiddenTotal + self.reservedTotal + self.stepRoomTotal >= cap - 1 {
             return .modelCalls(cap)
         }
         if let cap = self.limits.outputTokens, self.spentTokens >= cap {

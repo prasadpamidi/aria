@@ -117,6 +117,46 @@ struct TurnLimitsTests {
         #expect(budget.modelCalls == 2)
     }
 
+    @Test("M5: one hidden call before the answer, two in all; the summary keeps its place")
+    func hiddenCallsBeforeTheAnswer() {
+        let budget = TurnBudget(limits: .device, maxSteps: 10)
+        // Extraction reserves its call and its check before the summary
+        // asks: the check may not take the summary's place.
+        budget.reserveHidden("extract")
+        budget.reserveHidden("validate")
+        #expect(budget.admitHidden("summarize"))
+        #expect(!budget.admitHidden("summarize"))
+        budget.recordCall(outputTokens: 10)
+        budget.markAnswered()
+        #expect(budget.admitHidden("extract"))
+        #expect(!budget.admitHidden("validate"))
+        #expect(budget.hiddenCalls == ["summarize": 1, "extract": 1])
+    }
+
+    @Test("M5: a turn that does not summarize still checks its fact")
+    func noSummaryLeavesTheCheck() {
+        let budget = TurnBudget(limits: .device, maxSteps: 10)
+        budget.reserveHidden("extract")
+        budget.reserveHidden("validate")
+        budget.recordCall(outputTokens: 10)
+        budget.markAnswered()
+        #expect(budget.admitHidden("extract"))
+        #expect(budget.admitHidden("validate"))
+        #expect(!budget.admitHidden("validate"))
+    }
+
+    @Test("M5: the check that cannot reserve a hidden slot still ends the turn's own calls as soon")
+    func unreservedCheckKeepsStepRoom() {
+        let limits = TurnLimits(modelCalls: 5, hiddenCalls: 2, hiddenCallsBeforeAnswer: 1)
+        let budget = TurnBudget(limits: limits, maxSteps: 10)
+        budget.reserveHidden("extract")
+        budget.reserveHidden("validate")
+        budget.recordCall(outputTokens: 10)
+        budget.recordCall(outputTokens: 10)
+        // 2 own calls + extract + check kept = 4: the next is the last.
+        #expect(budget.wrapUpReason(stepIndex: 2) == .modelCalls(5))
+    }
+
     @Test("A call reserved for after the answer shortens the turn instead of being refused")
     func reservedCallsKeepRoom() {
         let budget = TurnBudget(limits: TurnLimits(modelCalls: 4), maxSteps: 10)

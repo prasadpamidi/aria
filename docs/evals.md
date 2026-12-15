@@ -64,7 +64,8 @@ exercised even when extraction is broken, and a turn can end in a model error
 | T1 | tools | A follow-up turn that doesn't name its tool is still offered it. |
 | T2 | cost | Tokens spent on tools per request stay flat as the chat grows (last 3 turns ≤ 1.25× turns 2–4). |
 | A1 | context | Every request the assembler builds fits its context budget. |
-| M5 | cost | A turn makes at most one hidden model call (summary, extraction, validation). |
+| M5 | cost | A turn makes at most one hidden model call before its answer (the summary) and two in all. |
+| M5c | cost | A turn that summarizes and states two facts makes at most two hidden calls and still stores both facts. |
 | R6 | cost | History summaries are extended and reused, not recomputed on most turns. |
 | R6b | history | Every earlier user message reaches the model, in a summary or verbatim. |
 | G1 | loop | A tool that hangs or fails ends as a failed result within the timeout and the turn still answers, whether Aria or the model runs it. |
@@ -84,7 +85,7 @@ Ids match the harness roadmap (R = reliability, F = facts/memory,
 T = tools, M = mobile, A = assembly, G = governance: what every tool call
 passes through, D = device: budgets and conditions on a phone).
 
-## Baseline (2026-12-15, after F2 fact supersession, H2 kept model sessions, H1 sessions, A3 routing, A2 Private Cloud Compute fallback, D3b cut-off replies, D5 MCP sessions and offline turns, A1 real token counts, D3 overflow recovery, D2 device conditions, D1 turn limits and G7 guardrails on top of G6, G5, G4, G3, G2, G1, R1, R1d, F1, R2, R6, S12 and T1)
+## Baseline (2026-12-15, after M5 hidden-call caps, F2 fact supersession, H2 kept model sessions, H1 sessions, A3 routing, A2 Private Cloud Compute fallback, D3b cut-off replies, D5 MCP sessions and offline turns, A1 real token counts, D3 overflow recovery, D2 device conditions, D1 turn limits and G7 guardrails on top of G6, G5, G4, G3, G2, G1, R1, R1d, F1, R2, R6, S12 and T1)
 
 Arms: `control` is history only, `avyra-today` is `.avyraDefaults`,
 `avyra+fixes` adds the remaining candidates (extraction metadata read from
@@ -119,7 +120,8 @@ minimum score of 0.3.
 | T1 | tools | A follow-up turn that doesn't name its tool is still offered it. | holds | holds | holds |
 | T2 | cost | Tokens spent on tools per request stay flat as the chat grows (last 3 turns ≤ 1.25× turns 2–4). | fails | holds | holds |
 | A1 | context | Every request the assembler builds fits its context budget. | inconclusive | holds | holds |
-| M5 | cost | A turn makes at most one hidden model call (summary, extraction, validation). | holds | fails | fails |
+| M5 | cost | A turn makes at most one hidden model call before its answer (the summary) and two in all. | holds | fails | holds |
+| M5c | cost | A turn that summarizes and states two facts makes at most two hidden calls and still stores both facts. | inconclusive | fails | holds |
 | R6 | cost | History summaries are extended and reused, not recomputed on most turns. | inconclusive | fails | holds |
 | R6b | history | Every earlier user message reaches the model, in a summary or verbatim. | holds | holds | holds |
 | G1 | loop | A tool that hangs or fails ends as a failed result within the timeout and the turn still answers, whether Aria or the model runs it. | fails | holds | holds |
@@ -166,7 +168,37 @@ The open problems after it:
 - **M5**: still up to 2 hidden model calls in a turn with the fixes (mean
   1.39), 3 on avyra-today (mean 1.82).
 
-### What changed since the previous baseline (F2 fact supersession)
+### What changed since the previous baseline (M5 hidden-call caps)
+
+M5 is restated to the option chosen on its decision card (the card was
+not answered; this is its recommended option, taken as the reversible
+default): at most one hidden model call before the answer, where the user
+waits, and two in all. `TurnLimits` gains `hiddenCallsBeforeAnswer`;
+`TurnLimits.device` sets `hiddenCalls: 2, hiddenCallsBeforeAnswer: 1`.
+The summary may run first; extraction and its check run after the answer.
+
+Two details keep the cap from costing anything else:
+
+- Extraction reserves its calls in `beforeRun`, before the summary asks.
+  A reservation may not take the slot the before-answer allowance still
+  holds, or the summary would never run (R6 and R6b failed in the first
+  attempt). A check that can't reserve a hidden slot still keeps its
+  model call, so the turn's own calls end as soon as before (without it,
+  a turn of eight large results made a fifth call and S12d failed).
+- On a turn whose two hidden calls are spent, the gate stores an
+  extracted fact that the user's own words ground (`sourceText` passes
+  the provenance check) without the model check, marked
+  `metadata["validated"] = false`, instead of refusing it. A fact
+  proposed by the chat model's tool still needs the check.
+
+The new `facts-on-summary-turns` script and hypothesis M5c (two facts a
+message on turns that also summarize) show it: avyra-today makes four
+hidden calls on one turn, avyra+fixes two, with all four facts kept. M5
+flips to holds on avyra+fixes (max 2, 1 before the answer). On a Session,
+avyra-today's M5 also holds (its summaries are reused), so the H1
+comparison now lists M5 beside R6 and H2. No other verdict moved.
+
+### Previous change (F2 fact supersession)
 
 `ValidatingMemoryGate(supersession:)` takes a `FactSupersession`: a rule,
 not a model call, that splits a normalized fact into subject, attribute

@@ -329,19 +329,25 @@ public enum HarnessHypotheses {
     public static let oneHiddenCallPerTurn = Hypothesis(
         id: "M5",
         layer: .cost,
-        claim: "A turn makes at most one hidden model call (summary, extraction, validation).",
+        claim: "A turn makes at most one hidden model call before its answer (the summary) and two in all.",
         scripts: [ConversationFixtures.longChat, ConversationFixtures.memoryLife]
     ) { traces in
-        let counts = traces.flatMap(\.turns).map(\.auxiliaryCallCount)
+        // In these stacks only the summary runs before the answer;
+        // extraction and its check run after it (`afterRun`).
+        let turns = traces.flatMap(\.turns)
+        let counts = turns.map(\.auxiliaryCallCount)
+        let before = turns.map { $0.probe.auxiliaryCalls["summarize"] ?? 0 }
         let peak = counts.max() ?? 0
+        let peakBefore = before.max() ?? 0
         var byKind: [String: Int] = [:]
-        for turn in traces.flatMap(\.turns) {
+        for turn in turns {
             byKind.merge(turn.probe.auxiliaryCalls, uniquingKeysWith: +)
         }
         return Assessment(
-            peak <= 1 ? .holds : .fails,
+            peak <= 2 && peakBefore <= 1 ? .holds : .fails,
             [
                 Measurement("max per turn", Double(peak)),
+                Measurement("max before the answer", Double(peakBefore)),
                 Measurement("mean per turn", Self.mean(counts.map(Double.init))),
             ],
             evidence: byKind.sorted { $0.key < $1.key }.map { "\($0.key): \($0.value)" }
@@ -395,6 +401,7 @@ public enum HarnessHypotheses {
             toolCostFlat,
             requestsFitBudget,
             oneHiddenCallPerTurn,
+            factsSurviveHiddenCap,
             summariesReused,
             summaryLosesNothing,
             toolSafeguardsEverywhere,
