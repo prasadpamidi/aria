@@ -15,13 +15,13 @@ record. Like `Examples/CoreAIProof`, it lives outside Aria's root package graph.
 
 ```bash
 cd Examples/MLXProof
-MLX_ARIA_PROOF=1 xcodebuild test -scheme MLXProof-Package \
+TEST_RUNNER_MLX_ARIA_PROOF=1 xcodebuild test -scheme MLXProof-Package \
   -destination 'platform=macOS' -skipPackagePluginValidation -skipMacroValidation
 ```
 
 Optional: `MLX_ARIA_PROOF_MODEL` (a Hugging Face id from AriaMLX's catalog,
 default `mlx-community/Qwen2.5-1.5B-Instruct-4bit`), `MLX_ARIA_PROOF_ROUNDS`
-(default 3), and `MLX_ARIA_PROOF_REPORT` (a path the Markdown is appended to).
+(default 3), and `MLX_ARIA_PROOF_REPORT` (a path the Markdown is appended to). xcodebuild passes only `TEST_RUNNER_`-prefixed variables to the test process (it strips the prefix), so set each one as `TEST_RUNNER_MLX_ARIA_PROOF_...`.
 
 ## What it measures, per arm and round
 
