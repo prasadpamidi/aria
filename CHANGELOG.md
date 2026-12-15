@@ -9,6 +9,7 @@ and Aria adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- **H6: `delegate` (`Delegation`).** The model can hand a task to a child agent with its own window, a subset of tools and what's left of the turn's budget; the parent reads a digest of at most 200 tokens. Delegation is one level deep, children run one at a time, and the parent's gate, audit and guardrails apply. With three large results, the parent's largest request went from 3,014 to 210 tokens.
 - **H5: built-in `ask_user` and `update_plan` (`BuiltInTools`), off unless added to `AgentConfig.tools`.**
   - `ask_user` ends the turn on its question. The question is saved with its suggested answers under `BuiltInTools.askedQuestionKey`, so it survives backgrounding and relaunch. The user's next message is the answer, and no call is repeated. This works for agent-run tools and for provider-run ones (Foundation Models).
   - `update_plan` records a numbered plan of steps with their status.

@@ -290,6 +290,40 @@ public final class TurnBudget: @unchecked Sendable {
         self.locked { self.answered = true }
     }
 
+    /// The limits a delegated child run gets inside this turn (H6):
+    /// `base`, tightened to what the turn has left. One model call
+    /// stays with the parent for its own answer.
+    func childLimits(_ base: TurnLimits) -> TurnLimits {
+        self.locked {
+            let calls = self.limits.modelCalls.map {
+                max(1, $0 - self.answerCalls - self.hiddenTotal - self.reservedTotal - 1)
+            }
+            let tokens = self.limits.outputTokens.map { max(1, $0 - self.spentTokens) }
+            let clock = self.limits.wallClock.map { max(.milliseconds(1), $0 - (self.clock() - self.started)) }
+            return TurnLimits(
+                modelCalls: [base.modelCalls, calls].compactMap(\.self).min(),
+                hiddenCalls: 0,
+                outputTokensPerCall: [base.outputTokensPerCall, self.limits.outputTokensPerCall].compactMap(\.self)
+                    .min(),
+                outputTokens: [base.outputTokens, tokens].compactMap(\.self).min(),
+                wallClock: [base.wallClock, clock].compactMap(\.self).min(),
+                repeatedFailures: base.repeatedFailures,
+                overflowRetries: base.overflowRetries,
+                wrapUpTokens: base.wrapUpTokens,
+                fallbackAnswer: base.fallbackAnswer
+            )
+        }
+    }
+
+    /// A delegated child run spent these model calls and tokens; they
+    /// count against this turn (H6).
+    func chargeChild(modelCalls: Int, outputTokens: Int) {
+        self.locked {
+            self.answerCalls += modelCalls
+            self.spentTokens += outputTokens
+        }
+    }
+
     /// Tool calls a step ran, and whether each failed, in order.
     func recordToolCalls(_ calls: [(name: String, failed: Bool)]) {
         self.locked {
