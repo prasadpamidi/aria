@@ -184,6 +184,33 @@ struct SessionTests {
         #expect(await harness.session(threadId: "a") !== first)
     }
 
+    @Test("H1d: a capped harness lets the least recently used idle sessions go, never a busy one")
+    func harnessLetsIdleSessionsGo() async throws {
+        let history = InMemoryChatHistory()
+        let slow = SlowProvider(MockLLMProvider(scenes: [.text("done")]), delay: .milliseconds(300))
+        let harness = Harness(maxOpenSessions: 2) { threadId in
+            Session(
+                parts: SessionParts(threadId: threadId, history: history),
+                provider: threadId == "busy" ? slow : MockLLMProvider(),
+                blueprint: .standard(.init())
+            )
+        }
+        let busy = await harness.session(threadId: "busy")
+        let running = Task { try await Self.answer(busy.send(.user("hi"))) }
+        for _ in 0..<200 where await !(busy.state().isRunning) {
+            try await Task.sleep(for: .milliseconds(1))
+        }
+        let first = await harness.session(threadId: "a")
+        _ = await harness.session(threadId: "b")
+        _ = await harness.session(threadId: "c")
+        // "busy" is the oldest but runs a turn; "a" and "b" go.
+        #expect(await harness.openThreads == ["busy", "c"])
+        #expect(await harness.session(threadId: "a") !== first)
+        _ = try await running.value
+        #expect(await harness.closeIdle() .count == 2)
+        #expect(await harness.openThreads.isEmpty)
+    }
+
     // MARK: Private
 
     private static let echoTool = AnyTool(
