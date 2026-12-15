@@ -188,7 +188,7 @@ let package = Package(
         // we use DePasqualeOrg's adapter packages (`swift-huggingface-mlx`
         // for the HF Hub downloader, `swift-transformers-mlx` for
         // tokenizer loading).
-        .package(url: "https://github.com/ml-explore/mlx-swift-lm.git", from: "3.31.3"),
+        .package(url: "https://github.com/ml-explore/mlx-swift-lm.git", from: "3.32.3"),
         .package(url: "https://github.com/DePasqualeOrg/swift-huggingface-mlx.git", from: "0.2.0"),
         // Pinned to a tagged release so downstream consumers (Avyra,
         // Niora, etc.) can pin aria itself by version. SPM rejects a
@@ -307,6 +307,16 @@ let package = Package(
             name: "AriaMLX",
             dependencies: [
                 "Aria",
+                // `AppleMLX` runs MLX models through
+                // `FoundationModelsProvider` (ADR 0006).
+                .target(name: "AriaApple", condition: .when(platforms: [.iOS, .macOS, .visionOS])),
+                // Apple's `MLXLanguageModel` (iOS/macOS 27; the module
+                // compiles to nothing on older SDKs).
+                .product(
+                    name: "MLXFoundationModels",
+                    package: "mlx-swift-lm",
+                    condition: .when(platforms: [.iOS, .macOS, .visionOS], traits: ["MLX"])
+                ),
                 .product(
                     name: "MLXLLM",
                     package: "mlx-swift-lm",

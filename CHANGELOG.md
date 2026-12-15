@@ -9,10 +9,16 @@ and Aria adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- **A6: MLX models can run on Apple's `MLXLanguageModel` (ADR 0006).**
+  - `AppleMLX.provider(entry:store:typedTools:)` runs an AriaMLX catalog entry through mlx-swift-lm's `MLXLanguageModel` and `FoundationModelsProvider` (iOS/macOS 27). It uses the same `MLXModelStore` weights.
+  - `MLXProviders.make(entry:store:engine:)` picks the engine. `MLXEngine` is `.automatic`, `.apple` or `.aria`.
+  - `MLXProvider` stays as the fallback below 27.
+  - mlx-swift-lm minimum raised to 3.32.3. AriaMLX now links `MLXFoundationModels` and `AriaApple`.
 - **A5: Apple `MLXLanguageModel` spike and ADR 0006.** `Examples/MLXProof` runs the same MLX model through AriaMLX `MLXProvider` and through `MLXFoundationModels.MLXLanguageModel` + `FoundationModelsProvider(model:)`. On Qwen2.5 1.5B both arms called the tool, stopped mid-reply in under 65 ms and had 0 errors. Apple's path kept first-token latency lower as the chat grew. ADR 0006 proposes moving MLX onto it (A6).
 
 ### Fixed
 
+- **`MLXProvider` honours the request's `maxTokens`, `temperature` and `topP`.** It used only its init-time `GenerateParameters`, so an agent's reply cap never reached the model.
 - **AriaMLX compiles against mlx-swift-lm 3.33.** The new `Generation` cases (reasoning, rejected tool call, steering) no longer break the exhaustive switch.
 
 - **A stopped model attempt no longer holds the turn (S17 run).**

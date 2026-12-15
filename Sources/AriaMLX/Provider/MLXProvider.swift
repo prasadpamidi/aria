@@ -60,7 +60,7 @@
         public func stream(
             messages: [Aria.Message],
             tools: [ToolDefinition],
-            options _: Aria.GenerationOptions
+            options: Aria.GenerationOptions
         ) -> AsyncThrowingStream<ProviderEvent, any Error> {
             // This is the dynamically-dispatched protocol method, so
             // it MUST consume `tools`. The `executableTools` overload
@@ -68,7 +68,7 @@
             // reach us via `any LLMProvider` dispatch — its
             // `executableTools` would silently be lost. Forwarding
             // through here means the agent always sees its tools.
-            self.streamCore(messages: messages, toolDefinitions: tools)
+            self.streamCore(messages: messages, toolDefinitions: tools, options: options)
         }
 
         public func stream(
@@ -85,6 +85,28 @@
                 tools: executableTools.map(\.definition),
                 options: options
             )
+        }
+
+        // MARK: Internal
+
+        /// The request's options win over the provider's defaults: an
+        /// agent's `maxTokens` (or temperature, topP) reaches the model.
+        /// Before A6 they were ignored and every reply ran uncapped.
+        static func parameters(
+            _ base: GenerateParameters,
+            applying options: Aria.GenerationOptions
+        ) -> GenerateParameters {
+            var parameters = base
+            if let maxTokens = options.maxTokens {
+                parameters.maxTokens = maxTokens
+            }
+            if let temperature = options.temperature {
+                parameters.temperature = Float(temperature)
+            }
+            if let topP = options.topP {
+                parameters.topP = Float(topP)
+            }
+            return parameters
         }
 
         // MARK: Private
@@ -437,13 +459,16 @@
 
         private func streamCore(
             messages: [Aria.Message],
-            toolDefinitions: [ToolDefinition]
+            toolDefinitions: [ToolDefinition],
+            options: Aria.GenerationOptions
         ) -> AsyncThrowingStream<ProviderEvent, any Error> {
-            AsyncThrowingStream { continuation in
+            let parameters = Self.parameters(self.generationParameters, applying: options)
+            return AsyncThrowingStream { continuation in
                 let task = Task {
                     await self.runHandlingErrors(
                         messages: messages,
                         toolDefinitions: toolDefinitions,
+                        parameters: parameters,
                         continuation: continuation
                     )
                 }
@@ -454,12 +479,14 @@
         private func runHandlingErrors(
             messages: [Aria.Message],
             toolDefinitions: [ToolDefinition],
+            parameters: GenerateParameters,
             continuation: AsyncThrowingStream<ProviderEvent, any Error>.Continuation
         ) async {
             do {
                 try await self.run(
                     messages: messages,
                     toolDefinitions: toolDefinitions,
+                    parameters: parameters,
                     continuation: continuation
                 )
             } catch is CancellationError {
@@ -479,6 +506,7 @@
         private func run(
             messages: [Aria.Message],
             toolDefinitions: [ToolDefinition],
+            parameters: GenerateParameters,
             continuation: AsyncThrowingStream<ProviderEvent, any Error>.Continuation
         ) async throws {
             let container = try await self.store.container(
@@ -515,7 +543,7 @@
             )
             let generation = try await container.generate(
                 input: lmInput,
-                parameters: self.generationParameters
+                parameters: parameters
             )
             try await self.consume(
                 generation: generation,

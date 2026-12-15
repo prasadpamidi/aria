@@ -34,12 +34,12 @@ final class MLXProofTests: XCTestCase {
         _ = try await store.container(for: id)
 
         var lines = [
-            "## MLXLanguageModel beside AriaMLX (A5)",
+            "## MLXLanguageModel beside AriaMLX (A5/A6)",
             "",
             "Model \(id), \(rounds) rounds, arms interleaved.",
             "",
-            "| Arm | Round | First token ms (turns 1-6) | Chars/s | Chat ms | Peak MB | Tool called | Stop ms | After stop | Errors |",
-            "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+            "| Arm | Round | First token ms (turns 1-6) | Reply chars | Chars/s | Chat ms | Peak MB | Tool called | Stop ms | After stop | Errors |",
+            "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
         ]
         var problems: [String] = []
         for round in 1...rounds {
@@ -92,22 +92,25 @@ final class MLXProofTests: XCTestCase {
     ) -> any LLMProvider {
         switch arm {
         case .aria:
-            return MLXProvider(capabilities: entry, store: store, defaultInstructions: Self.systemPrompt)
-        case .apple:
-            let model = MLXLanguageModel(
-                configuration: ModelConfiguration(id: id),
-                capabilities: entry.supportsTools ? [.toolCalling] : [],
-                weightsLocation: { _ in FileManager.default.temporaryDirectory },
-                load: { _, _ in try await store.container(for: id) }
+            // Same reply cap as the Apple arm (FoundationModelsProvider's
+            // default), so chat time compares engines, not answer lengths.
+            // MLX_ARIA_PROOF_UNCAPPED=1 restores the A5 first-run setup.
+            let uncapped = ProcessInfo.processInfo.environment["MLX_ARIA_PROOF_UNCAPPED"] == "1"
+            let parameters = GenerateParameters(
+                maxTokens: uncapped ? nil : FoundationModelsProvider.defaultMaximumResponseTokens
             )
-            return FoundationModelsProvider(
-                model: model,
+            return MLXProvider(
+                capabilities: entry,
+                store: store,
                 defaultInstructions: Self.systemPrompt,
-                capabilities: ProviderCapabilities(
-                    modelIdentifier: "apple-mlx.\(id)",
-                    supportsToolUse: entry.supportsTools,
-                    maxContextTokens: entry.contextWindow
-                ),
+                generationParameters: parameters
+            )
+        case .apple:
+            // The A6 factory, so this run also checks it builds.
+            return AppleMLX.provider(
+                entry: entry,
+                store: store,
+                defaultInstructions: Self.systemPrompt,
                 typedTools: [kit.factory]
             )
         }
@@ -171,6 +174,7 @@ final class MLXProofTests: XCTestCase {
         let peak = ProcessFootprint.peakResidentBytes.map { "\($0 / 1_048_576)" } ?? "-"
         let cells = [
             firstTokens.map(String.init).joined(separator: ", "),
+            "\(chars)",
             String(format: "%.0f", charsPerSecond),
             "\(chatMs)",
             peak,
