@@ -1022,6 +1022,17 @@ before it becomes a fix.
   ("You live in Dublin, not Austin.", "Sam lives in Dublin, not
   Denver.") in 3 of 4 arms, with either summary and outside any bout:
   a stored or summarized fact outranks the latest message.
+- **S18 on device, with F2** (5ca34e7, `testFactSupersessionOnDevice`, 4
+  arms of 100 turns, Avyra's model summary, plain questions, off/on/on/off):
+  old city in location answers 2 and 1 of 9 with the gate deduping, 0 and
+  0 with supersession; recall 5 and 4 of 9 against 9 and 5. Both
+  supersession arms answer Austin after the first move and Denver after
+  the second; the dedup arms stay on Dublin or name no place. No reply in
+  400 contradicted the user's move. Left over (S18b): the old city still
+  leaks into answers that aren't about location ("Dublin-specific cycling
+  routes", a stuck weather line "in Dublin"), carried by the summary, and
+  one supersession arm answered in the summary's third person ("Sam lives
+  in Denver"). Stuck varied 0–81 of 81 across arms (repeat guard off).
 - **H2c** (not probed): Foundation Models folds every system message
   into one instructions entry, so a recalled-memory block that changes
   from turn to turn, an extended summary, or the untrusted-output line
