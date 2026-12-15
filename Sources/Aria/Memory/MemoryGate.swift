@@ -119,18 +119,25 @@ public final class ValidatingMemoryGate: MemoryGate {
     ///     when `normalize` declines a proposal. Defaults to a
     ///     model-friendly phrasing that closes the loop without
     ///     inviting a retry.
+    ///   - supersession: When set, a fact that gives a single-valued
+    ///     attribute a new value (a move, a new job) replaces the
+    ///     stored fact with the old value instead of sitting beside it
+    ///     (F2). The replaced text is kept on the new memory as
+    ///     `metadata["replaces"]`. `nil` keeps every fact.
     public init(
         store: any MemoryStore,
         namespace: [String],
         dedupThreshold: Float? = 0.85,
         normalize: @escaping @Sendable (String, MemorySource) async throws -> String?,
-        rejectionReason: String = "Only durable, first-person user facts are remembered."
+        rejectionReason: String = "Only durable, first-person user facts are remembered.",
+        supersession: FactSupersession? = nil
     ) {
         self.store = store
         self.namespace = namespace
         self.dedupThreshold = dedupThreshold
         self.normalize = normalize
         self.rejectionReason = rejectionReason
+        self.supersession = supersession
     }
 
     // MARK: Public
@@ -312,11 +319,16 @@ public final class ValidatingMemoryGate: MemoryGate {
 
     // MARK: Private
 
+    /// Stored facts compared for a conflict: the nearest few are enough,
+    /// as a fact about the same attribute reads much like the new one.
+    private static let supersessionScan = 10
+
     private let store: any MemoryStore
     private let namespace: [String]
     private let dedupThreshold: Float?
     private let normalize: @Sendable (String, MemorySource) async throws -> String?
     private let rejectionReason: String
+    private let supersession: FactSupersession?
 
     /// Dedup, then write.
     ///
@@ -327,6 +339,36 @@ public final class ValidatingMemoryGate: MemoryGate {
         source: MemorySource,
         metadata: [String: JSONValue]
     ) async throws -> MemoryGateDecision {
+        var metadata = metadata
+        // 1b. Supersede. Runs before dedup: "lives in Austin" can sit
+        //     close enough to "lives in Dublin" to pass for a
+        //     duplicate, and the move would then be dropped.
+        if let rule = self.supersession, let slot = rule.slot(of: normalized) {
+            let neighbours = try await self.store.recall(
+                query: normalized,
+                namespace: self.namespace,
+                topK: Self.supersessionScan,
+                filter: nil
+            )
+            var replaced: [MemoryItem] = []
+            for match in neighbours {
+                guard let other = rule.slot(of: match.item.content),
+                      other.subject == slot.subject, other.attribute == slot.attribute else {
+                    continue
+                }
+                if other.value == slot.value {
+                    return .duplicate(existingId: match.item.id, existingContent: match.item.content)
+                }
+                replaced.append(match.item)
+            }
+            for item in replaced {
+                try await self.store.forget(id: item.id, namespace: self.namespace)
+            }
+            if !replaced.isEmpty {
+                metadata["replaces"] = .string(replaced.map(\.content).joined(separator: "; "))
+            }
+        }
+
         // 2. Dedup. Compare against the *normalized* form so a
         //    paraphrase doesn't slip past similarity. `topK: 3` is
         //    enough — duplicates dominate by a wide margin.

@@ -388,6 +388,7 @@ public enum HarnessHypotheses {
             statedFactsProposed,
             proposalCarriesSource,
             changedFactReplacesOld,
+            changeReplacesOnlyItsFact,
             offTopicRecallsNothing,
             onTopicRecallsFact,
             followUpKeepsTool,
