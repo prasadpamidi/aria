@@ -82,18 +82,24 @@
                 "| --- | --- | --- | --- | --- | --- |",
             ]
             var samples: [String] = []
+            var seen: [String: Int] = [:]
+            var seenLines: [String] = []
             for variant in Self.groundingVariants {
                 var wrong = [0, 0, 0, 0]
                 for _ in 0..<repeats {
                     for (index, check) in Self.groundingChecks.enumerated() {
                         let run = await Self.run(check.script, label: variant.name, systemPrompt: variant.prompt)
                         let answer = run.turns.first?.answer ?? ""
+                        let calls = run.turns.first?.callArguments.joined(separator: ", ") ?? ""
+                        if seen[check.script.name, default: 0] < 3 {
+                            seen[check.script.name, default: 0] += 1
+                            seenLines.append("- \(variant.name) · \(check.script.name): \(answer.prefix(90)) [calls: \(calls)]")
+                        }
                         guard check.isWrong(answer) else {
                             continue
                         }
                         wrong[index] += 1
                         if samples.count < 16 {
-                            let calls = run.turns.first?.callArguments.joined(separator: ", ") ?? ""
                             samples.append("- \(variant.name) · \(check.script.name): \(answer.prefix(160)) [calls: \(calls)]")
                         }
                     }
@@ -102,6 +108,7 @@
                 lines.append("| \(variant.name) | \(cells) | \(wrong.reduce(0, +)) of \(repeats * 4) |")
             }
             lines += ["", "Wrong answers:", ""] + samples
+            lines += ["", "Calls the pipeline saw (first 3 per case):", ""] + seenLines
             let markdown = lines.joined(separator: "\n")
             print("\n" + markdown + "\n")
             if let path = ProcessInfo.processInfo.environment["ARIA_STRESS_DEVICE_REPORT"] {
@@ -626,7 +633,8 @@
                     defaultInstructions: Self.systemPrompt,
                     typedTools: factories,
                     toolResultPolicy: results == .whole ? .unbounded : nil,
-                    runawayGuard: RunawayGuard(report: { recorder.recordAttempt($0) })
+                    runawayGuard: RunawayGuard(report: { recorder.recordAttempt($0) }),
+                    onToolInvocation: { recorder.recordInvocation($0) }
                 )
                 // A provider per turn, as Avyra builds one per send: its
                 // own session cache unless the run shares one (H2).
@@ -697,7 +705,9 @@
                 user: turn.user,
                 answer: answer,
                 toolsCalled: called,
-                callArguments: calls,
+                // The pipeline's view is what the model sent; the
+                // provider's events only say what the bridge reported.
+                callArguments: recorder.invocations.isEmpty ? calls : recorder.invocations,
                 thermal: Self.thermalState(),
                 expect: turn.expect,
                 attempts: recorder.attempts
@@ -867,11 +877,17 @@
         var description: String { self.tool.definition.description }
 
         /// Returns the result whole; the provider's policy bounds it.
-        func call(arguments _: Arguments) async throws -> String {
+        /// Hands the tool the model's arguments, as Avyra's bridge does.
+        func call(arguments: Arguments) async throws -> String {
             let started = ContinuousClock.now
-            let result = try await tool.invoke(.object([:]), ToolContext())
+            let decoded: JSONValue =
+                switch ToolArgumentDecoder.decode(arguments.argumentsJSON, for: self.tool.definition.inputSchema) {
+                case let .success(decoded): decoded.value
+                case .failure: .object([:])
+                }
+            let result = try await tool.invoke(decoded, ToolContext())
             self.yieldEvent(.toolCallExecuted(
-                call: ToolCall(id: UUID().uuidString, name: self.name, arguments: .object([:])),
+                call: ToolCall(id: UUID().uuidString, name: self.name, arguments: decoded),
                 result: ToolExecutionResult(
                     output: result,
                     isError: false,
@@ -964,6 +980,21 @@
             self.attemptNotes.append(note)
         }
 
+        /// Calls as the tool pipeline saw them, with how each ended.
+        var invocations: [String] {
+            self.lock.lock()
+            defer { self.lock.unlock() }
+            return self.invocationNotes
+        }
+
+        func recordInvocation(_ invocation: ToolInvocation) {
+            let outcome = invocation.result.isError ? "error: " : ""
+            let note = "\(invocation.call.name)(\(invocation.call.arguments)) → \(outcome)\(invocation.text.prefix(60))"
+            self.lock.lock()
+            defer { self.lock.unlock() }
+            self.invocationNotes.append(note)
+        }
+
         func record(_ messages: [Message]) {
             let roles = messages.map { message -> String in
                 switch message.role {
@@ -984,6 +1015,7 @@
         private let lock = NSLock()
         private var shape: String?
         private var attemptNotes: [String] = []
+        private var invocationNotes: [String] = []
 
         private static func seconds(_ duration: Duration) -> String {
             let parts = duration.components
