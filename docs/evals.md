@@ -1292,11 +1292,15 @@ before it becomes a fix.
   that step. With a tool selector, the tool the model wanted may be
   registered but not offered; the result then says it doesn't exist. Ties to
   T1.
-- **R6c** (not probed): the summary cache lives in memory, so after a
-  relaunch the first turn over the trigger summarizes the whole thread
-  again. Persisting the summary with the history (not as conversation)
-  would carry it over; worth measuring on device, where relaunches are
-  common.
+- **R6c** (fixed, unit-tested): the summary cache lived in memory, so
+  after a relaunch the first turn over the trigger summarized the whole
+  thread again. `HistorySummaryCache(store:)` with a `HistorySummaryStore`
+  (`FileHistorySummaryStore`: one JSON file per thread) saves each summary
+  and reads it back after a relaunch; message keys are now FNV-1a over
+  role and text, since `Hasher` is seeded per process and a stored
+  summary would never have matched. A summary that no longer matches the
+  history's first messages, or a file that can't be read, is a miss.
+  Avyra passes a store with the W2 batch.
 - **R6d** (not probed): extension keeps a fixed message count verbatim, not
   a size. A few long tool results waiting for the next extension can cost
   more than the summary saves (T2 shows one notes result riding along for

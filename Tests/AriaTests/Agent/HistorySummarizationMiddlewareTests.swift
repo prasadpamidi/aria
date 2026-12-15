@@ -428,6 +428,45 @@ final class SummaryReuseTests: XCTestCase {
         )
     }
 
+    /// R6c: a summary saved to a store is used after a relaunch (a new
+    /// cache over the same store) instead of summarizing again.
+    func testSummaryOutlivesTheProcessWithAStore() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("r6c-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = FileHistorySummaryStore(directory: directory)
+        let summarizer = RecordingSummarizer()
+        _ = try await Self.middleware(summarizer, HistorySummaryCache(store: store)).beforeStep(Self.state(10))
+
+        let relaunched = HistorySummaryCache(store: store)
+        let out = try await Self.middleware(summarizer, relaunched).beforeStep(Self.state(12))
+
+        let calls = await summarizer.invocations.count
+        XCTAssertEqual(calls, 1)
+        XCTAssertEqual(out.messages.first?.textContent, "\(HistorySummarizationMiddleware.summaryPrefix)\nS1")
+    }
+
+    /// R6c: an unreadable stored summary is a miss, not an error.
+    func testUnreadableStoredSummaryIsSummarizedAgain() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("r6c-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = FileHistorySummaryStore(directory: directory)
+        let summarizer = RecordingSummarizer()
+        _ = try await Self.middleware(summarizer, HistorySummaryCache(store: store)).beforeStep(Self.state(10))
+        for file in try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil) {
+            try Data("not json".utf8).write(to: file)
+        }
+
+        _ = try await Self.middleware(summarizer, HistorySummaryCache(store: store)).beforeStep(Self.state(12))
+
+        let calls = await summarizer.invocations.count
+        XCTAssertEqual(calls, 2)
+    }
+
+    /// Message keys are stable across processes (R6c needs it).
+    func testMessageKeysAreStable() {
+        XCTAssertEqual(HistorySummarizationMiddleware.key(.user("hello")), 5_806_309_939_985_954_573)
+    }
+
     /// Once enough messages pile up, the summary is extended: the
     /// summarizer reads the previous summary and only what it doesn't
     /// cover, never the whole thread again.
