@@ -275,9 +275,10 @@
             // Build the typed FM tools. Each factory is invoked with a
             // closure that yields events into this stream's
             // continuation, so per-call `toolCallExecuted` events flow
-            // back through the agent layer. FM's iOS 26 tool router
-            // only resolves compile-time `@Generable` arguments, so the
-            // tools themselves must come from `typedTools` — but which
+            // back through the agent layer. FM's iOS 26.0 tool router
+            // was found to resolve only compile-time `@Generable`
+            // arguments (27.2 also fills run-time schemas, G1g), so the
+            // tools themselves come from `typedTools` — but which
             // of them to offer is the caller's decision.
             //
             // `executableTools` used to be ignored entirely, so every

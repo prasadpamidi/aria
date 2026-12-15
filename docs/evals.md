@@ -1217,6 +1217,27 @@ before it becomes a fix.
   `missing-arguments-bridge-shape` script covers it, judged by the
   hypothesis's own reading of the arguments (before: complete calls
   refused 1; after: 0).
+- **G1g** (probed on device; the cause was the test bridge): G1e's
+  device run saw every weather call arrive as `argumentsJSON: "{}"`,
+  even for "What's the weather in Dublin today?", so G1e refused them
+  and the model asked for a city it had been given.
+  `ArgumentFillingDeviceTests` put three city questions, 3 times each,
+  to one weather tool in four argument shapes (macOS 27.2, bare
+  session):
+
+  | Shape | Right city | Empty `{}` | Mean ms |
+  | --- | --- | --- | --- |
+  | free string, guide "Arguments as a JSON object, or {} when none are needed." | 0 of 9 | 9 of 9 | 1,727 |
+  | free string, Avyra's guide with an example | 9 of 9 | 0 | 1,805 |
+  | typed at run time (`DynamicGenerationSchema`) | 9 of 9 | 0 | 1,605 |
+  | typed at compile time (`@Generable`) | 9 of 9 | 0 | 1,639 |
+
+  The weak guide was the device tests' own `StressPassthroughTool`, so
+  every device-test tool call so far carried `{}` (the scripted tools
+  ignore arguments, so nothing showed until G1e). It now uses Avyra's
+  wording. Avyra's bridge is not affected. Run-time schemas are routed
+  and filled on 27.2, which corrects an older note that only
+  compile-time `@Generable` arguments work.
 - **G1f** (not probed): only presence is checked, not types or enums.
   A city given as a number still runs. Type checks would need a full
   JSON Schema validator; add one if device rows show wrong types.
