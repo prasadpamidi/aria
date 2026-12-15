@@ -1164,9 +1164,12 @@ before it becomes a fix.
   call the app is killed during has a ledger record (G2) but no audit row
   until the next run replays it (`replayed`). The started call itself is
   missing from the audit.
-- **G5c** (not probed): rows keep the arguments whole, and arguments can
-  hold what the user typed (an email body). G7's redaction covers results
-  and requests, not audit rows or call arguments yet.
+- **G5c** (fixed, unit-tested): rows kept the arguments whole, and
+  arguments can hold what the user typed (an email body). The pipeline now
+  writes `ToolAuditRecord.bounded(arguments)`: every string redacted for
+  secrets and card numbers, then cut to 200 characters with its length
+  noted. The audit says who allowed what; it is not a second copy of the
+  conversation. No eval verdict moved.
 - **G7d** (not probed): the instruction patterns are English and
   literal; a paraphrase or another language passes. The taint only makes
   a side effect ask, so a miss costs a prompt the user still sees, not a
