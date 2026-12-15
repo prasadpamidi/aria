@@ -1245,6 +1245,42 @@ Open:
   ambiguous request, and how often does it ask when it shouldn't?
 - **H5c:** `update_plan` is not yet shown in Avyra (W2 batch).
 
+## Unattended approvals (H7, core)
+
+**Hypothesis H7:** a background run never approves a call itself. A
+side-effecting call parks, the user is told, and their answer resumes the
+parked run. Result: 0 self-approved calls, and the run resumes from the
+answer.
+
+`Tests/AriaTests/Agent/ApprovalInboxTests.swift` (deterministic, Linux):
+
+- **Park and resume.** A `Session` with `SessionParts(inbox:)` and gate
+  `.auto` parks `mail__send`. The turn stops after the step (H3 cut turn).
+  The tool ran 0 times and the model was called once. After
+  `answer(.allowOnce)` and `wake()`, the model calls again, the gate uses
+  the answer once, the tool runs exactly once, and the turn answers.
+- **Deny.** The call stays unrun, and the model reads the user's reason.
+- **Relaunch.** `FileParkedApprovalStore` keeps the parked call across a
+  kill. After the answer, `finishCutTurn()` completes the turn and the
+  tool runs once.
+- **Exact call.** An answer covers the same thread, tool and arguments,
+  and is used once. Other arguments park again.
+- **No session.** A plain agent parks the call and the turn goes on. The
+  model reads `ToolGate.parkedText`.
+
+Linux eval, stress, session and background reports: known noise only
+(baselines in project files harness-evals/h7/).
+
+Open:
+- **H7b (Avyra, after the release):**
+  - one inbox for agents, workflows and Brief;
+  - a notification action that answers, then `wake` / `finishCutTurn`;
+  - BGTask runs built with the inbox. The plan's Avyra test lives there.
+- **H7c (server):** the cloud Brief follows the same rule.
+- **H7d:** a parked call that was one of several in a step. Its siblings
+  that hadn't started read "not run: the app went to the background", the
+  H3 text, which is wrong here.
+
 ## Delegation (H6)
 
 **Hypothesis H6:** a research task with several large results shouldn't

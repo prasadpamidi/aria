@@ -37,6 +37,7 @@ public struct SessionParts: Sendable {
         toolCallLedger: (any ToolCallLedger)? = nil,
         grants: any ToolGrantStore = InMemoryToolGrantStore(),
         approvals: ToolApprovalCenter? = nil,
+        inbox: ApprovalInbox? = nil,
         audit: (any ToolAuditLog)? = nil,
         calibration: TokenCalibration? = nil,
         cooldown: ProviderCooldown = ProviderCooldown(),
@@ -48,6 +49,7 @@ public struct SessionParts: Sendable {
         self.toolCallLedger = toolCallLedger
         self.grants = grants
         self.approvals = approvals
+        self.inbox = inbox
         self.audit = audit
         self.calibration = calibration
         self.cooldown = cooldown
@@ -62,6 +64,10 @@ public struct SessionParts: Sendable {
     public let toolCallLedger: (any ToolCallLedger)?
     public let grants: any ToolGrantStore
     public let approvals: ToolApprovalCenter?
+    /// For an unattended session (H7): calls the gate would ask about
+    /// are parked here instead, and the turn waits for the answer.
+    /// Takes the place of `approvals` when set.
+    public let inbox: ApprovalInbox?
     public let audit: (any ToolAuditLog)?
     public let calibration: TokenCalibration?
     public let cooldown: ProviderCooldown

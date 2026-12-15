@@ -70,6 +70,8 @@ public struct ToolGate: Sendable {
             case user
             /// No one could be asked.
             case unanswered
+            /// Left for the user to answer later (H7, `ApprovalInbox`).
+            case parked
         }
 
         public let allowed: Bool
@@ -85,6 +87,14 @@ public struct ToolGate: Sendable {
     public static func deniedText(toolName: String, reason: String) -> String {
         "The call to \(toolName) was not run: \(reason). Do not call it again in this turn; "
             + "tell the user what you would have done."
+    }
+
+    /// What the model reads for a call left for the user's approval
+    /// (H7): unlike a denial, it may be called again once they answer.
+    public static func parkedText(toolName: String) -> String {
+        "The call to \(toolName) was not run yet: it is waiting for the user's approval. "
+            + "The conversation continues when they answer; if they allow it, call it again "
+            + "with the same arguments."
     }
 
     /// Decide `call` to a tool with `effect` on `threadId`.
@@ -186,6 +196,8 @@ public struct ToolGate: Sendable {
             return Decision(allowed: false, decider: .user, reason: reason ?? "the user did not allow it")
         case .noAnswer:
             return Decision(allowed: false, decider: .unanswered, reason: "the user did not answer in time")
+        case .parked:
+            return Decision(allowed: false, decider: .parked, reason: "it is waiting for the user's approval")
         }
     }
 }
@@ -245,6 +257,9 @@ public enum ToolApproval: Sendable, Equatable {
     /// No one answered: the ask timed out, or the run ended while it
     /// waited (G4). The call does not run.
     case noAnswer
+    /// Left for the user in an unattended run's `ApprovalInbox` (H7).
+    /// The call does not run now; the turn continues when they answer.
+    case parked
 }
 
 // MARK: - ToolGrantStore

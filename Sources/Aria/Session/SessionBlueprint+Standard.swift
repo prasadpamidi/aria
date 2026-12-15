@@ -138,7 +138,7 @@ extension SessionBlueprint {
             contextBudget: budget,
             toolCallLedger: parts.toolCallLedger,
             toolGate: options.gateMode.map { mode in
-                ToolGate(mode: mode, grants: parts.grants, approver: parts.approvals?.approver)
+                ToolGate(mode: mode, grants: parts.grants, approver: parts.inbox?.approver ?? parts.approvals?.approver)
             },
             toolAudit: parts.audit,
             guardrails: options.guardrails,
