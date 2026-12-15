@@ -5,7 +5,7 @@ This file is for Claude Code specifically. The primary AI guidance lives in [AGE
 ## Quick orientation
 
 - **Project:** Aria — composable on-device agent runtime for Apple platforms.
-- **Status:** Architecture and design phase. Implementation has not yet begun.
+- **Status:** Implemented and in use by Avyra. See `docs/harness-internals.md` for how a turn runs.
 - **Source of truth:** `docs/`. The protocols and types described in `docs/layers/` are the target architecture.
 - **Independence:** This is a clean-room project. **Do not copy code or documentation from other frameworks, like LangChain.js, LangGraph.js, or any other framework.** See [NOTICE.md](NOTICE.md).
 
