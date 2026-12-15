@@ -325,7 +325,9 @@ public struct ToolInvocationPipeline: Sendable {
         _ journal: Journal?,
         _ audit: AuditTrail?
     ) async -> ToolInvocation {
-        let text = ToolGate.deniedText(toolName: call.name, reason: decision.reason)
+        let text = decision.decider == .parked
+            ? ToolGate.parkedText(toolName: call.name)
+            : ToolGate.deniedText(toolName: call.name, reason: decision.reason)
         _ = await journal?.write(.finished, text: text, isError: true)
         let denied = ToolInvocation(
             call: call,

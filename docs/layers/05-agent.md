@@ -329,6 +329,26 @@ offers the same tools and pays the same tokens as before. Both declare
   (`[ ]`, `[~]` and `[x]`). The latest plan is the last result of the tool
   in history. An app shows it from the tool events.
 
+## Unattended approvals: `ApprovalInbox` (H7)
+
+A run with nobody watching, such as a Brief, a scheduled agent or a
+workflow in a background task, must never approve a call itself. Give its
+gate `ApprovalInbox.approver`, or set `SessionParts(inbox:)`, which takes
+the place of `approvals`.
+
+- **Park.** A call the gate would ask about is saved in the inbox and
+  doesn't run. The approver returns `.parked`, the gate's decider is
+  `.parked`, and the model reads `ToolGate.parkedText`. Inside a
+  `Session`, the turn also stops after the step and waits (`TurnStop`,
+  H3).
+- **Notify.** `updates()` streams the pending calls. The app posts a
+  notification for each new one.
+- **Answer.** `answer(id, with:)`, then `Session.wake()`, or
+  `finishCutTurn()` after a relaunch. The resumed run calls the tool again,
+  and the gate uses the stored answer once, for that exact thread, tool
+  and arguments.
+- **Keep.** `FileParkedApprovalStore` keeps parked calls across a kill.
+
 ## Subagents: `delegate` (H6)
 
 `Delegation(provider:tools:)` vends a `delegate` tool (`delegation.tool`).
