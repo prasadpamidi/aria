@@ -1038,7 +1038,13 @@ before it becomes a fix.
   turns): the guard asked again 31 times and about 4 came back with a
   real answer; the rest copied again (shown, by design) or refused. Stuck
   by eye: guard off 51.5 of 81, on 30.5, within the bouts' swing. It
-  ships off by default.
+  shipped off by default.
+- **S17 default on** (closeout, main 5f901cf, `testRepeatGuardOnDevice`,
+  plain questions): guard on, stuck 0 of 81 in both runs with 1 and 2
+  replies asked again; guard off, 7 and 50 of 81 (29 made-up °C in the
+  bad run). Better in every run so far, at one or two extra model calls a
+  chat, so `FoundationModelsProvider.repeatGuard` now defaults to
+  `RepeatGuard()`; `nil` turns it off.
 - **Harness artifacts** (468efcc, `testHarnessArtifactsOnDevice`, 2 runs,
   guard off). Stuck by eye, run 1 + run 2, of 81: scripted summary +
   "Message N:" 22 + 65; model summary + numbered 42 + 74; scripted +

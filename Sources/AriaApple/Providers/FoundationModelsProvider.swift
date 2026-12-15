@@ -136,11 +136,13 @@
 
         /// Catches a reply that only repeats an earlier answer to another
         /// question, or echoes the question, and asks again before it
-        /// shows (S17). Off by default (`nil`): on device it caught
-        /// copies, but the second attempt usually copied again or refused
-        /// (about 4 fixed in 31), and most stuck answers are refusals and
-        /// meta answers it doesn't match. Set one to try it.
-        public var repeatGuard: RepeatGuard?
+        /// shows (S17). On by default since the closeout: with plain
+        /// questions, two runs of four 100-turn device chats were stuck
+        /// 0 of 81 with the guard against 7 and 50 of 81 without, for
+        /// one or two replies asked again per chat. (The first device
+        /// runs, with "Message N:" prompts that seeded the loops, showed
+        /// 30.5 against 51.5.) Set `nil` to turn it off.
+        public var repeatGuard: RepeatGuard? = RepeatGuard()
 
         public func stream(
             messages: [Message],
