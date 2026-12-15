@@ -618,8 +618,10 @@
                 }
             }
             var factories: [FoundationModelsToolFactory] = scriptTools.map { tool in
+                // Typed from the tool's schema (G1g): the one-string
+                // passthrough got {} for every call on device.
                 let factory: FoundationModelsToolFactory = { @Sendable yield in
-                    StressPassthroughTool(tool: tool, yieldEvent: yield)
+                    SchemaBridgeTool(tool, yieldEvent: yield)
                 }
                 return factory
             }

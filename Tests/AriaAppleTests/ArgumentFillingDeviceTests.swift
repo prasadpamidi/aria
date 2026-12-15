@@ -62,19 +62,7 @@
                         tally.milliseconds += Self.milliseconds(clock.now - started)
                         tally.turns += 1
                         let seen = calls.arguments
-                        if seen.isEmpty {
-                            tally.noCall += 1
-                        }
-                        for arguments in seen {
-                            tally.calls += 1
-                            if arguments.lowercased().contains(question.city.lowercased()) {
-                                tally.right += 1
-                            } else if Self.isEmpty(arguments) {
-                                tally.empty += 1
-                            } else {
-                                tally.other += 1
-                            }
-                        }
+                        tally.add(seen, city: question.city)
                         if samples.count < 4 * Shape.allCases.count,
                            samples.filter({ $0.hasPrefix("- \(shape.rawValue)") }).count < 3 {
                             samples.append("- \(shape.rawValue) · \(question.city): \(seen) → \(answer.prefix(80))")
@@ -112,6 +100,22 @@
             var noCall = 0
             var turns = 0
             var milliseconds = 0
+
+            mutating func add(_ seen: [String], city: String) {
+                if seen.isEmpty {
+                    self.noCall += 1
+                }
+                for arguments in seen {
+                    self.calls += 1
+                    if arguments.lowercased().contains(city.lowercased()) {
+                        self.right += 1
+                    } else if ArgumentFillingDeviceTests.isEmpty(arguments) {
+                        self.empty += 1
+                    } else {
+                        self.other += 1
+                    }
+                }
+            }
         }
 
         private static let questions = [
@@ -120,7 +124,7 @@
             Question(text: "How warm is it in Tokyo?", city: "Tokyo"),
         ]
 
-        private static func isEmpty(_ arguments: String) -> Bool {
+        fileprivate static func isEmpty(_ arguments: String) -> Bool {
             let compact = arguments.filter { !$0.isWhitespace }
             return compact == "{}" || compact == "{\"argumentsJSON\":\"{}\"}" || compact.contains("\"city\":\"\"")
         }
@@ -141,6 +145,9 @@
         case avyraGuideCard = "Avyra guide, tool card description"
         case testGuideCard = "test guide, tool card description"
         case testGuideSchema = "test guide, Avyra description"
+        case exampleGuidePlain = "example guide, plain description"
+        case avyraGuideSchema = "Avyra guide, Avyra description (Avyra today)"
+        case schemaBridge = "aria SchemaBridgeTool"
         case dynamicSchema = "typed at run time (DynamicGenerationSchema)"
         case generable = "typed at compile time (@Generable)"
 
@@ -160,6 +167,18 @@
                 FreeStringWeather(calls: calls, description: Weather.cardDescription)
             case .testGuideSchema:
                 FreeStringWeather(calls: calls, description: Weather.avyraDescription)
+            case .exampleGuidePlain:
+                FreeStringExampleWeather(calls: calls, description: Weather.description)
+            case .avyraGuideSchema:
+                AvyraGuideWeather(calls: calls, description: Weather.avyraDescription)
+            case .schemaBridge:
+                SchemaBridgeTool(
+                    AnyTool(definition: Weather.definition) { arguments, _ in
+                        let data = (try? arguments.canonicalData()) ?? Data()
+                        calls.record(String(data: data, encoding: .utf8) ?? "?")
+                        return .object(["text": "Clear, 20°C, wind 10 km/h."])
+                    }
+                )
             case .dynamicSchema:
                 DynamicWeather(calls: calls)
             case .generable:
@@ -177,13 +196,14 @@
         Send argumentsJSON as a JSON object with "city" (required). Example: {"city": "Tokyo"}
         """
         static let result = "{\"text\":\"Clear, 20°C, wind 10 km/h.\"}"
+        static let definition = ToolDefinition(
+            name: name,
+            description: description,
+            inputSchema: .object(properties: ["city": .string(description: "The city")], required: ["city"])
+        )
         /// What the assembler sends when tools don't fit their share.
         static let cardDescription = ToolCard.compact(
-            ToolDefinition(
-                name: name,
-                description: avyraDescription,
-                inputSchema: .object(properties: ["city": .string(description: "The city")], required: ["city"])
-            )
+            ToolDefinition(name: name, description: avyraDescription, inputSchema: definition.inputSchema)
         ).description
     }
 
