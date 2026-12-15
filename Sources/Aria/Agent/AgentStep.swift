@@ -94,11 +94,45 @@ extension Agent {
         try Task.checkCancellation()
         workingState.messages.append(contentsOf: toolMessages)
 
+        // H5: an answered `ask_user` ends the turn on its question. No
+        // model call follows; the user's next message is the answer.
+        if let question = Self.askedQuestion(calls: response.toolCalls, results: toolMessages) {
+            let alreadySaid = response.assistantText.contains(question.text)
+            if !alreadySaid {
+                continuation.yield(.textDelta(question.text))
+            }
+            workingState.messages.append(Message(
+                role: .assistant,
+                content: [.text(alreadySaid ? response.assistantText : question.text)],
+                metadata: [BuiltInTools.askedQuestionKey: .array(question.options.map(JSONValue.string))]
+            ))
+            return StepOutcome(state: workingState, finishReason: .endTurn, isTerminal: true)
+        }
+
         return StepOutcome(
             state: workingState,
             finishReason: response.finishReason,
             isTerminal: false
         )
+    }
+
+    /// The question of this step's first `ask_user` call that ran: its
+    /// result is the tool's own answer, not a failure, a gate denial or
+    /// a "not run" note.
+    static func askedQuestion(calls: [ToolCall], results: [Message]) -> BuiltInTools.Question? {
+        let resultText = Dictionary(
+            results.compactMap { message in message.toolCallId.map { ($0, message.textContent) } },
+            uniquingKeysWith: { first, _ in first }
+        )
+        for call in calls where call.name == BuiltInTools.askUserName {
+            guard let text = resultText[call.id], text.contains("\"asked\"") else {
+                continue
+            }
+            if let question = try? BuiltInTools.question(from: call.arguments) {
+                return question
+            }
+        }
+        return nil
     }
 
     /// Send one request for this step and count it against the turn.
