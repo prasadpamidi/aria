@@ -41,6 +41,18 @@ struct ToolInvocationPipelineTests {
         #expect(ran.value == 1)
     }
 
+    @Test("G1e: arguments sent as one JSON string are read through it")
+    func wrappedArgumentsAreRead() {
+        let schema = JSONSchema.object(properties: ["city": .string()], required: ["city"])
+        #expect(ToolFailure.missingArguments(in: ["argumentsJSON": "{\"city\":\"Dublin\"}"], schema: schema).isEmpty)
+        #expect(ToolFailure.missingArguments(in: ["argumentsJSON": "{}"], schema: schema) == ["city"])
+        #expect(ToolFailure.missingArguments(in: ["argumentsJSON": "{\"city\":\" \"}"], schema: schema) == ["city"])
+        #expect(ToolFailure.missingArguments(in: ["argumentsJSON": "not json"], schema: schema) == ["city"])
+        // A declared string field is never read as a payload.
+        let declared = JSONSchema.object(properties: ["query": .string(), "city": .string()], required: ["city"])
+        #expect(ToolFailure.missingArguments(in: ["query": "{\"city\":\"Dublin\"}"], schema: declared) == ["city"])
+    }
+
     @Test("A tool that ignores cancellation still ends at the timeout")
     func timeoutDoesNotWaitOnStuckTool() async {
         let pipeline = ToolInvocationPipeline(timeout: .milliseconds(100))

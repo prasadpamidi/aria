@@ -1209,6 +1209,14 @@ before it becomes a fix.
   2 of 2 (control) and 4 of 4 (Avyra arms); after, 0 of each, and no
   complete call refused. No other verdict moved. Device check:
   `testGroundingSafetyOnDevice` no-city row.
+  The first device run caught a miss the scripts didn't have: bridge
+  tools take their arguments as one `argumentsJSON` string, so the
+  check saw no city in "What's the weather in Dublin today?" and
+  refused it (32 of 32 Dublin answers asked for a city). The check now
+  reads through a lone string field the schema doesn't declare, and the
+  `missing-arguments-bridge-shape` script covers it, judged by the
+  hypothesis's own reading of the arguments (before: complete calls
+  refused 1; after: 0).
 - **G1f** (not probed): only presence is checked, not types or enums.
   A city given as a number still runs. Type checks would need a full
   JSON Schema validator; add one if device rows show wrong types.

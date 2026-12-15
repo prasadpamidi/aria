@@ -83,16 +83,29 @@ public enum ToolFailure {
 
     /// Required top-level arguments `arguments` leaves out or leaves
     /// blank (an empty string or null), by `schema`'s `required` list.
+    ///
+    /// A bridge tool that takes its arguments as one JSON string (an
+    /// `argumentsJSON` field the schema doesn't declare, as Avyra's MCP
+    /// bridge does on device) is read through that string, so
+    /// `{"argumentsJSON": "{\"city\":\"Dublin\"}"}` has its city.
     public static func missingArguments(in arguments: JSONValue, schema: JSONSchema) -> [String] {
-        guard case let .object(_, required, _, _) = schema, !required.isEmpty else {
+        guard case let .object(properties, required, _, _) = schema, !required.isEmpty else {
             return []
         }
-        let fields: [String: JSONValue] =
+        var fields: [String: JSONValue] =
             if case let .object(fields) = arguments {
                 fields
             } else {
                 [:]
             }
+        if fields.count == 1, let (name, value) = fields.first, properties[name] == nil,
+           case let .string(payload) = value {
+            fields =
+                switch ToolArgumentDecoder.decode(payload, for: schema) {
+                case let .success(decoded): decoded.arguments
+                case .failure: [:]
+                }
+        }
         return required.filter { name in
             switch fields[name] {
             case nil, .null?:

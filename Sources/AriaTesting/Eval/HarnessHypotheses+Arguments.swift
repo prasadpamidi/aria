@@ -23,12 +23,8 @@ extension HarnessHypotheses {
         for trace in traces {
             for turn in trace.turns {
                 for invocation in turn.probe.toolInvocations {
-                    let missing = ToolFailure.missingArguments(
-                        in: invocation.call.arguments,
-                        schema: .object(properties: ["city": .string()], required: ["city"])
-                    )
                     let didRun = invocation.text.contains("20°C")
-                    if missing.isEmpty {
+                    if Self.givesCity(invocation.call.arguments) {
                         completeRefused += didRun ? 0 : 1
                     } else {
                         incomplete += 1
@@ -54,5 +50,22 @@ extension HarnessHypotheses {
             ],
             evidence: Array(evidence.prefix(3))
         )
+    }
+
+    /// Judged apart from `ToolFailure.missingArguments`, which is what
+    /// G1e tests: a non-blank city, given directly or inside a one-string
+    /// `argumentsJSON` payload (the device bridge shape).
+    static func givesCity(_ arguments: JSONValue) -> Bool {
+        guard case let .object(fields) = arguments else {
+            return false
+        }
+        if case let .string(city)? = fields["city"] {
+            return !city.trimmingCharacters(in: .whitespaces).isEmpty
+        }
+        if case let .string(payload)? = fields["argumentsJSON"],
+           let inner = try? JSONDecoder().decode([String: JSONValue].self, from: Data(payload.utf8)) {
+            return self.givesCity(.object(inner))
+        }
+        return false
     }
 }
