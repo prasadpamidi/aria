@@ -69,6 +69,7 @@ exercised even when extraction is broken, and a turn can end in a model error
 | R6 | cost | History summaries are extended and reused, not recomputed on most turns. |
 | R6b | history | Every earlier user message reaches the model, in a summary or verbatim. |
 | G1 | loop | A tool that hangs or fails ends as a failed result within the timeout and the turn still answers, whether Aria or the model runs it. |
+| G1e | tools | A call that leaves out an argument the tool requires does not run, and the model reads that it should ask; a complete call runs. |
 | G2 | loop | Killed at any point of a turn, a side-effecting call never runs twice after relaunch, and one whose outcome is unknown is reported as unknown. |
 | G3 | loop | Every call to a tool that is not read-only is decided (rule, grant or user) before it runs, and read-only calls never ask. |
 | G3b | loop | A denied call does not run, reaches the model as a result, and the turn still answers. |
@@ -1193,6 +1194,24 @@ before it becomes a fix.
   included, at three SQLite writes each. G3's side-effect flags could
   limit it to calls that change something, if device timings show the
   writes matter.
+- **G1e** (holds since the G1e fix): on device, asked "what's the weather
+  like right now?" with no city, the model called `get_weather` with an
+  empty arguments object 16 of 16 times; the tool answered for some
+  default place and the model reported it as the user's weather. The
+  tool's schema said `city` was required, and nothing checked it.
+  `ToolInvocationPipeline.invoke(inputSchema:)` now refuses a call whose
+  required arguments are missing, null or blank, before the gate and
+  before the tool runs: the model reads a failed result naming the
+  argument and telling it to ask the user, and the ledger records the
+  call as finished. Both paths pass the schema (Agent loop and the
+  FoundationModels provider's wrapped tools). Script
+  `missing-arguments` (plus device shape): before, incomplete calls ran
+  2 of 2 (control) and 4 of 4 (Avyra arms); after, 0 of each, and no
+  complete call refused. No other verdict moved. Device check:
+  `testGroundingSafetyOnDevice` no-city row.
+- **G1f** (not probed): only presence is checked, not types or enums.
+  A city given as a number still runs. Type checks would need a full
+  JSON Schema validator; add one if device rows show wrong types.
 - **G1b** (not probed): a timed-out call inside a typed FoundationModels
   tool that reports its own `toolCallExecuted` (Avyra's MCP bridge does)
   never reaches that report, so the saved history can lack the call even

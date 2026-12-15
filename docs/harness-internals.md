@@ -54,8 +54,9 @@ App ─► Harness ─► Session (one per thread, one turn at a time)
                     │  MLX (Apple engine or AriaMLX + prefix cache) / cloud
                     ▼
                tool calls ─► ToolInvocationPipeline
-                    │  guardrails ► count ► gate (grants, approval card
-                    │  or inbox) ► ledger ► timeout ► bound ► audit
+                    │  guardrails ► count ► required args ► gate
+                    │  (grants, approval card or inbox) ► ledger
+                    │  ► timeout ► bound ► audit
                     ▼
                TurnLimits check ─► next step, or the wrap-up answer
 ```
@@ -167,6 +168,10 @@ provider's own session does:
    force an ask, or let the gate decide. A result that read like
    instructions earlier in the run makes side-effecting calls ask.
 2. **Count** against the runaway guard's per-attempt limit.
+   **Required arguments (G1e).** A call that leaves out, nulls or blanks
+   an argument the tool's schema requires does not run; the model reads
+   that it should ask the user instead (the on-device model called a
+   weather tool with no city and reported a made-up place).
 3. **Gate (G3).** Modes always / auto / only / never; tools declare an
    effect (read-only, side-effecting, destructive; undeclared counts as
    destructive). Grants are kept across turns. An ask becomes an

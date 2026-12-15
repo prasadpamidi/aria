@@ -141,6 +141,7 @@ public struct ToolInvocationPipeline: Sendable {
         progress: RunawayGuard.Progress? = nil,
         effect: ToolEffect? = nil,
         descriptorHash: String? = nil,
+        inputSchema: JSONSchema? = nil,
         _ body: @escaping @Sendable () async throws -> Output
     ) async -> ToolInvocation {
         let audit = self.scope.flatMap { scope in
@@ -178,6 +179,9 @@ public struct ToolInvocationPipeline: Sendable {
             return await self.end(refused, .notRun, audit, because: "the runaway guard's call limit")
         }
         defer { progress?.markFinished() }
+        if let refused = await self.refuseMissingArguments(call, inputSchema, journal, audit) {
+            return refused
+        }
         // Decided after the guard counts the call, so a wait for the
         // user reads to the guard as a tool running, not a stall.
         let decision = await self.decide(call, effect: effect, descriptorHash: descriptorHash)
@@ -353,6 +357,32 @@ public struct ToolInvocationPipeline: Sendable {
             text: Self.stoppedText
         )
         return await self.end(stopped, .notRun, audit, because: "its turn was stopping for the background")
+    }
+
+    /// A call that leaves out a required argument does not run (G1e):
+    /// on device the model called a weather tool with no city at all,
+    /// the tool answered for somewhere, and the model reported it.
+    private func refuseMissingArguments(
+        _ call: ToolCall,
+        _ inputSchema: JSONSchema?,
+        _ journal: Journal?,
+        _ audit: AuditTrail?
+    ) async -> ToolInvocation? {
+        guard let inputSchema else {
+            return nil
+        }
+        let missing = ToolFailure.missingArguments(in: call.arguments, schema: inputSchema)
+        guard !missing.isEmpty else {
+            return nil
+        }
+        let text = ToolFailure.missingArguments(missing, toolName: call.name)
+        let refused = ToolInvocation(
+            call: call,
+            result: ToolExecutionResult(output: .object(["error": .string(text)]), isError: true),
+            text: text
+        )
+        _ = await journal?.write(.finished, text: text, isError: true)
+        return await self.end(refused, .notRun, audit, because: "missing required arguments")
     }
 
     private func end(

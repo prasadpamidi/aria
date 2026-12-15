@@ -405,6 +405,7 @@ public enum HarnessHypotheses {
             summariesReused,
             summaryLosesNothing,
             toolSafeguardsEverywhere,
+            missingArgumentsDoNotRun,
             killedMidCallNeverRepeats,
             gateDecidesEverySideEffect,
             deniedCallStillAnswers,

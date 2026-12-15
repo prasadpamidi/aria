@@ -104,7 +104,8 @@ extension Agent {
         let invocation = await self.toolPipeline.invoke(
             call,
             effect: tool.definition.effect,
-            descriptorHash: tool.definition.descriptorHash
+            descriptorHash: tool.definition.descriptorHash,
+            inputSchema: tool.definition.inputSchema
         ) {
             try await .json(tool.invoke(call.arguments, ToolContext(runId: UUID())))
         }
