@@ -90,7 +90,7 @@ box:
 
 | What goes wrong | What Halyard does |
 |---|---|
-| Request refused at 4,096 tokens, whole turn lost | `ContextAssembler` budgets prompt + tools + history together, and reports where every token went |
+| Request overflows the window (4,096 tokens on Apple's model) and the whole turn is lost | `ContextAssembler` budgets prompt + tools + history together, and reports where every token went |
 | 30 tools in the prompt; the model calls the wrong one | `ToolSelector` ranks per turn — lexical, embedding, or fused |
 | A model invents a "fact" about the user; it is stored forever | `MemoryGate` provenance: a fact must trace back to what the user actually said |
 | A tool fails and the model fabricates the answer instead | Failure guidance travels with the result |
