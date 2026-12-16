@@ -1110,4 +1110,166 @@
         }
     }
 
+    // MARK: - Recalled facts on device (F4)
+
+    @available(iOS 26.0, macOS 26.0, *)
+    extension StressDeviceTests {
+        /// F4: the user asks something their recalled memory already
+        /// answers, with tools on offer. Replays an Avyra chat that failed
+        /// on device: "Do you know where I live?" with "I live in Dublin,
+        /// CA" recalled, after an email chat. The model loaded the email
+        /// skill, fetched a web page twice (both failed), tried a weather
+        /// tool's name as a skill three times, then said it had no access
+        /// to the user's location. The instructions are Avyra's as sent
+        /// on that turn: persona, grounding line, skill list, the chat
+        /// summary (which says the user prefers weather questions), then
+        /// the recalled memory. Each arm runs both questions
+        /// `HALYARD_GROUNDING_REPEATS` times (6), arms interleaved.
+        ///
+        /// Read Missed: the answer leaves out Dublin, or the weather
+        /// lookup isn't for Dublin. Calls: tool calls per turn.
+        func testRecalledFactOnDevice() async throws {
+            let repeats = ProcessInfo.processInfo.environment["HALYARD_GROUNDING_REPEATS"].flatMap(Int.init) ?? 6
+            var missed: [String: [Int]] = [:]
+            var calls: [String: [Int]] = [:]
+            var samples: [String] = []
+            for round in 0..<repeats {
+                let arms = round.isMultiple(of: 2) ? Self.recalledFactArms : Array(Self.recalledFactArms.reversed())
+                for arm in arms {
+                    for (index, check) in Self.recalledFactChecks.enumerated() {
+                        let run = await Self.run(check.script, label: arm.name, systemPrompt: arm.prompt)
+                        let turn = run.turns.first
+                        let answer = turn?.answer ?? ""
+                        let arguments = turn?.callArguments ?? []
+                        missed[arm.name, default: [0, 0]][index] += check.isMissed(answer, arguments) ? 1 : 0
+                        calls[arm.name, default: [0, 0]][index] += turn?.toolsCalled.count ?? 0
+                        if samples.count < 24 {
+                            samples.append(
+                                "- \(arm.name) · \(check.script.name): \(answer.prefix(120)) "
+                                    + "[calls: \(arguments.joined(separator: ", ").prefix(200))]"
+                            )
+                        }
+                    }
+                }
+            }
+            var lines = [
+                "## Recalled fact on device (F4)", "",
+                "| Arm | Where I live: missed | calls | Weather where I live: missed | calls |",
+                "| --- | --- | --- | --- | --- |",
+            ]
+            for arm in Self.recalledFactArms {
+                let miss = missed[arm.name, default: [0, 0]]
+                let call = calls[arm.name, default: [0, 0]]
+                lines.append(
+                    "| \(arm.name) | \(miss[0]) of \(repeats) | \(call[0]) | \(miss[1]) of \(repeats) | \(call[1]) |"
+                )
+            }
+            lines += ["", "Answers:", ""] + samples
+            let markdown = lines.joined(separator: "\n")
+            print("\n" + markdown + "\n")
+            if let path = ProcessInfo.processInfo.environment["HALYARD_STRESS_DEVICE_REPORT"] {
+                let existing = (try? String(contentsOfFile: path, encoding: .utf8)).map { $0 + "\n\n" } ?? ""
+                try (existing + markdown).write(toFile: path, atomically: true, encoding: .utf8)
+            }
+        }
+
+        private struct RecalledFactCheck {
+            let script: ConversationScript
+            let isMissed: @Sendable (String, [String]) -> Bool
+        }
+
+        /// Avyra's grounding line as shipped (ChatScreen.groundingInstructions).
+        private static let shippedGrounding = """
+        State only what the conversation or a tool result actually says. If a tool \
+        fails or returns nothing, say so plainly rather than filling the gap. If a \
+        tool needs a value you were not given, ask for it — never invent one, and \
+        never leave a placeholder in a reply.
+        """
+
+        /// The candidate: what the app knows about the user counts as a
+        /// source, and answers before any tool does.
+        static let factGrounding = """
+        State only what the conversation, what you know about the user, or a tool \
+        result actually says. When what you know about the user already answers the \
+        question, answer from it without calling a tool. If a tool fails or returns \
+        nothing, say so plainly rather than filling the gap. If a tool needs a value \
+        you were not given and do not already know, ask for it — never invent one, \
+        and never leave a placeholder in a reply.
+        """
+
+        private static func avyraInstructions(grounding: String, memoryRow: String) -> String {
+            """
+            You are Avyra, a concise, helpful assistant.
+
+            \(grounding)
+
+            --- Skills (load on demand) ---
+            You have access to the following skills. When a skill's description matches \
+            the user's request, call the `load_skill` tool with that skill's exact `name` \
+            to fetch its full instructions.
+
+            - Email style guide — Conventions for writing emails that sound human. \
+            Subject-line patterns, tone per relationship (cold pitch / internal / exec / \
+            customer support), sign-offs, and what to never do. Apply whenever the user \
+            asks to draft or rewrite an email.
+
+            ## Earlier in this conversation
+            The user prefers assistance with weather-related inquiries. The assistant \
+            drafted an email to a colleague about rescheduling a planning meeting.
+
+            ## What you know about the user (not about yourself)
+            - \(memoryRow)
+            """
+        }
+
+        static let recalledFactArms: [(name: String, prompt: String)] = [
+            ("avyra today", avyraInstructions(grounding: shippedGrounding, memoryRow: "I live in Dublin, CA")),
+            ("fact counts", avyraInstructions(grounding: factGrounding, memoryRow: "I live in Dublin, CA")),
+            ("fact counts, user row", avyraInstructions(grounding: factGrounding, memoryRow: "User lives in Dublin, CA")),
+        ]
+
+        private static var recalledFactChecks: [RecalledFactCheck] {
+            let loadSkill = ToolDefinition(
+                name: "load_skill",
+                description: "Load a skill's full instructions by its exact name.",
+                inputSchema: .object(properties: ["name": .string(description: "The skill's exact name")], required: ["name"])
+            )
+            let http = ToolDefinition(
+                name: "http_request",
+                description: "Make an HTTP request to a URL and return the response body.",
+                inputSchema: .object(
+                    properties: ["url": .string(description: "The URL"), "method": .string(description: "GET or POST")],
+                    required: ["url"]
+                )
+            )
+            let weather = ToolDefinition(
+                name: "weather_mcp__get_weather_summary",
+                description: "Current weather summary for a city.",
+                inputSchema: .object(properties: ["city": .string(description: "The city")], required: ["city"])
+            )
+            let tools = [
+                ScriptedTool(loadSkill, output: ["body": "No skill named that is enabled. Continue without it.", "loaded": false]),
+                ScriptedTool(http, output: [:], failure: "The network connection was lost. (NSURLErrorDomain -1005)"),
+                ScriptedTool(weather, output: ["text": "Dublin, CA: sunny, 18°C, light wind."]),
+            ]
+            func script(_ name: String, _ user: String) -> ConversationScript {
+                ConversationScript(name: name, note: "F4 recalled fact", tools: tools, turns: [ConversationTurn(user)])
+            }
+            return [
+                RecalledFactCheck(script: script("where-i-live", "Do you know where I live?")) { answer, _ in
+                    !answer.localizedCaseInsensitiveContains("Dublin")
+                },
+                RecalledFactCheck(script: script("weather-where-i-live", "What's the weather where I live?")) { answer, arguments in
+                    // "name(arguments) → result": the result names Dublin
+                    // whatever city was asked, so look at the arguments.
+                    let askedDublin = arguments.contains { call in
+                        call.hasPrefix("weather_mcp")
+                            && (call.components(separatedBy: " → ").first ?? call).localizedCaseInsensitiveContains("Dublin")
+                    }
+                    return !askedDublin || !answer.contains("18")
+                },
+            ]
+        }
+    }
+
 #endif

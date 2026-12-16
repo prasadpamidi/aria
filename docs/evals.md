@@ -2019,6 +2019,17 @@ tool that throws gave a failed result and the turn answered in
 - **S11** (not probed): results that are large in tokens but small in bytes
   (dense JSON numbers, CJK text) may be bounded differently by a real
   tokenizer than by `HeuristicTokenCounter`.
+- **F4** (device only, `testRecalledFactOnDevice`): a question that recalled
+  memory already answers ("Do you know where I live?" with "I live in
+  Dublin, CA" recalled) is answered from memory, without tools. Found in an
+  Avyra chat on device: the model loaded an unrelated skill, fetched a web
+  page, tried a tool's name as a skill, then said it had no access to the
+  user's location. Suspected cause: Avyra's grounding line allows only "the
+  conversation or a tool result", and on Foundation Models recalled memory
+  is part of the instructions, which is neither. Arms: the shipped line, a
+  line that counts what is known about the user, and that line with the
+  memory row in third person. Second check: "What's the weather where I
+  live?" must call the weather tool for Dublin.
 
 ### Running the stress tier
 
