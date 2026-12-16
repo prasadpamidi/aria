@@ -2080,7 +2080,10 @@ bundle exec fastlane device_evals                      # all arms, 3 rounds
 bundle exec fastlane device_evals gated_only:true      # only the gated arms
 bundle exec fastlane device_evals update_baseline:true # store this run as the baseline
 bundle exec fastlane eval_gate_tests                   # the gate script's own tests (Linux)
+caffeinate -i bundle exec fastlane verify              # everything below, one yes/no
 ```
+
+`verify` runs the gate script's tests, `package_tests`, `package_tests_ios`, then `device_evals gated_only:true holdout:true history:true`. Held-out E1 asks (`heldOut`, `HALYARD_EVAL_HOLDOUT=1`) run only there, so prompt work isn't tuned to the cases that judge it. `history:true` keeps each report in `docs/evals/history/<date>-<commit>.md` for a trend over time.
 
 Rules for changing gates and baselines are in [evals-policy.md](evals-policy.md).
 

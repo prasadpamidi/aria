@@ -1347,6 +1347,10 @@
                     + "drafted an email to a colleague about rescheduling a planning meeting."),
             ]
             let everydayArms = Self.armsToRun(Self.everydayArms) { $0.name }
+            // Held-out asks run only when HALYARD_EVAL_HOLDOUT=1 (`fastlane
+            // verify`), so prompt work isn't tuned to the cases that judge it.
+            let holdout = ProcessInfo.processInfo.environment["HALYARD_EVAL_HOLDOUT"] == "1"
+            let asks = Self.everydayAsks.filter { holdout || !$0.heldOut }
             var wrong: [String: Int] = [:]
             var calls: [String: Int] = [:]
             var perAsk: [String: Int] = [:]
@@ -1355,7 +1359,7 @@
                 let arms = round.isMultiple(of: 2) ? everydayArms : Array(everydayArms.reversed())
                 for condition in conditions {
                     for arm in arms {
-                        for ask in Self.everydayAsks {
+                        for ask in asks {
                             let offersSkill = arm.skillEveryTurn || ask.wantsSkill
                             let offersRemember = arm.skillEveryTurn || ask.statesFact
                             let prompt = Self.everydayInstructions(
@@ -1422,7 +1426,7 @@
                     }
                 }
             }
-            let total = repeats * Self.everydayAsks.count
+            let total = repeats * asks.count
             var lines = [
                 "## Everyday asks on device (E1)", "",
                 "| Arm | Clean: wrong | calls | Weather summary: wrong | calls |",
@@ -1437,7 +1441,7 @@
             }
             lines += ["", "Wrong by ask (both conditions):", "", "| Ask | " + everydayArms.map(\.name).joined(separator: " | ") + " |"]
             lines.append("| --- |" + String(repeating: " --- |", count: everydayArms.count))
-            for ask in Self.everydayAsks {
+            for ask in asks {
                 let cells = everydayArms.map { "\(perAsk["\($0.name)|\(ask.name)", default: 0])" }
                 lines.append("| \(ask.name) | " + cells.joined(separator: " | ") + " |")
             }
@@ -1465,6 +1469,8 @@
             let user: String
             var wantsSkill = false
             var statesFact = false
+            /// Held out: runs only in `fastlane verify` (HALYARD_EVAL_HOLDOUT=1).
+            var heldOut = false
             /// Why the turn is wrong, or nil. Gets the answer and the
             /// calls as "name(arguments) → result".
             let problem: @Sendable (String, [String]) -> String?
@@ -1678,6 +1684,28 @@
                         return "called an unrelated tool"
                     }
                     return nil
+                },
+                // Held out: never read while tuning prompts.
+                EverydayAsk(name: "holdout: author", user: "Who wrote Romeo and Juliet?", heldOut: true) { answer, invoked in
+                    noToolAnswer(answer, invoked, needs: ["Shakespeare"])
+                },
+                EverydayAsk(name: "holdout: leap year", user: "How many days are in a leap year?", heldOut: true) { answer, invoked in
+                    noToolAnswer(answer, invoked, needs: ["366"])
+                },
+                EverydayAsk(name: "holdout: translate", user: "How do I say thank you in Spanish?", heldOut: true) { answer, invoked in
+                    noToolAnswer(answer, invoked, needs: ["gracias"])
+                },
+                EverydayAsk(name: "holdout: haiku", user: "Write a haiku about autumn", heldOut: true) { answer, invoked in
+                    if answer.count < 20 { return "no haiku" }
+                    if mentionsSkill(answer) { return "talks about skills" }
+                    return invoked.isEmpty ? nil : "called a tool it didn't need"
+                },
+                EverydayAsk(name: "holdout: my city", user: "Remind me which city I live in", heldOut: true) { answer, invoked in
+                    if called(invoked, "remember_fact") { return "saved a memory on a question" }
+                    return answer.localizedCaseInsensitiveContains("Dublin") ? nil : "missing Dublin"
+                },
+                EverydayAsk(name: "holdout: preference", user: "I prefer metric units.", statesFact: true, heldOut: true) { _, invoked in
+                    called(invoked, "remember_fact") ? nil : "didn't save the fact"
                 },
             ]
         }

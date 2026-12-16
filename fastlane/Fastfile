@@ -247,6 +247,8 @@ platform :ios do
   desc "  gated_only:true      run only the arms the gates check (about a third of the time)"
   desc "  tests:'testEverydayAsksOnDevice'  run some suites (comma separated)"
   desc "  update_baseline:true store this run as the new baseline (commit it in its own PR)"
+  desc "  holdout:true         also run the held-out asks (verify does)"
+  desc "  history:true         copy the report to docs/evals/history/<date>-<commit>.md"
   lane :device_evals do |options|
     UI.user_error!("device_evals needs a Mac (it runs Apple's on-device model)") unless FastlaneCore::Helper.mac?
 
@@ -265,6 +267,7 @@ platform :ios do
       "HALYARD_GROUNDING_REPEATS" => repeats.to_s,
       "HALYARD_EVERYDAY_REPEATS" => repeats.to_s
     }
+    env["HALYARD_EVAL_HOLDOUT"] = "1" if options[:holdout]
     if options[:gated_only]
       arms = JSON.parse(File.read(gates_path))["gates"].map { |g| g["arm"] }.uniq
       env["HALYARD_EVAL_ARMS"] = arms.join(";")
@@ -304,9 +307,28 @@ platform :ios do
     ].compact.join(" ")
     gate_passed = system("cd '#{PROJECT_ROOT}' && #{gate}")
     UI.message("Report: #{File.join(dir, 'report.md')}")
+    if options[:history] && File.exist?(File.join(dir, "report.md"))
+      history = File.join(PROJECT_ROOT, "docs", "evals", "history")
+      FileUtils.mkdir_p(history)
+      tables = File.exist?(File.join(dir, "tables.md")) ? "\n\n" + File.read(File.join(dir, "tables.md")) : ""
+      File.write(File.join(history, "#{stamp[0, 8]}-#{commit}.md"),
+                 "Commit #{commit}, #{repeats} rounds#{options[:holdout] ? ', with held-out asks' : ''}.\n\n" +
+                 File.read(File.join(dir, "report.md")) + tables)
+    end
     UI.user_error!("The device suites did not finish: #{test_error.message}") if test_error
     UI.user_error!("Device eval gates missed; see #{File.join(dir, 'report.md')}") unless gate_passed
     UI.success("Every device eval gate holds")
+  end
+
+  desc "One yes/no for the harness on this Mac: offline tests, iOS tests, then the gated device evals"
+  desc "with held-out asks. The report is kept in docs/evals/history/. Run under caffeinate -i."
+  desc "No prompt, tool-exposure or memory change merges without a green verify (docs/evals-policy.md)."
+  lane :verify do |options|
+    UI.user_error!("verify needs a Mac") unless FastlaneCore::Helper.mac?
+    eval_gate_tests
+    package_tests
+    package_tests_ios
+    device_evals(gated_only: true, holdout: true, history: true, repeats: options[:repeats] || 3)
   end
 
   desc "Unit tests for scripts/eval_gate.rb (Linux-safe, no Swift needed)"
