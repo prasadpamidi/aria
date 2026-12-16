@@ -5,12 +5,12 @@
   </picture>
 </p>
 
-[![CI](https://github.com/prasadpamidi/aria/actions/workflows/ci.yml/badge.svg)](https://github.com/prasadpamidi/aria/actions/workflows/ci.yml)
+[![CI](https://github.com/prasadpamidi/halyard/actions/workflows/ci.yml/badge.svg)](https://github.com/prasadpamidi/halyard/actions/workflows/ci.yml)
 [![Swift](https://img.shields.io/badge/Swift-6.1+-F05138?logo=swift&logoColor=white)](https://swift.org)
-[![Platforms](https://img.shields.io/badge/Platforms-iOS%2018%2B%20%7C%20macOS%2015%2B%20%7C%20Linux-lightgrey)](https://github.com/prasadpamidi/aria/blob/main/Package.swift)
-[![SPM compatible](https://img.shields.io/badge/SPM-compatible-brightgreen?logo=swift)](https://github.com/prasadpamidi/aria/blob/main/Package.swift)
+[![Platforms](https://img.shields.io/badge/Platforms-iOS%2018%2B%20%7C%20macOS%2015%2B%20%7C%20Linux-lightgrey)](https://github.com/prasadpamidi/halyard/blob/main/Package.swift)
+[![SPM compatible](https://img.shields.io/badge/SPM-compatible-brightgreen?logo=swift)](https://github.com/prasadpamidi/halyard/blob/main/Package.swift)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue)](LICENSE)
-[![Latest release](https://img.shields.io/github/v/release/prasadpamidi/aria?include_prereleases&sort=semver&label=latest)](https://github.com/prasadpamidi/aria/releases)
+[![Latest release](https://img.shields.io/github/v/release/prasadpamidi/halyard?include_prereleases&sort=semver&label=latest)](https://github.com/prasadpamidi/halyard/releases)
 
 **On-device agents for Apple platforms that still hold up on turn nine.** Context,
 tools, memory and safeguards fit whatever window the model has, from a large
@@ -97,7 +97,7 @@ box:
 | Swapping your embedding model silently empties memory | Vectors are keyed by embedder identity, with a re-embed migration |
 | A thinking model's `<think>` blocks eat the history budget | Past-turn reasoning is not budgeted |
 
-None of these are theoretical. [Release notes](https://github.com/prasadpamidi/aria/releases)
+None of these are theoretical. [Release notes](https://github.com/prasadpamidi/halyard/releases)
 carry the traces.
 
 ## Measure it, don't trust it
@@ -262,7 +262,7 @@ Enable from a consumer's `Package.swift`:
 
 ```swift
 .package(
-    url: "https://github.com/prasadpamidi/aria.git",
+    url: "https://github.com/prasadpamidi/halyard.git",
     from: "0.14.0",
     traits: ["MLX", "VoiceKokoro"]
 )
