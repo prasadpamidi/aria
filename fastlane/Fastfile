@@ -328,7 +328,8 @@ platform :ios do
     eval_gate_tests
     package_tests
     package_tests_ios
-    device_evals(gated_only: true, holdout: true, history: true, repeats: options[:repeats] || 3)
+    device_evals(gated_only: true, holdout: true, history: true, repeats: options[:repeats] || 3,
+                 update_baseline: options[:update_baseline])
   end
 
   desc "Unit tests for scripts/eval_gate.rb (Linux-safe, no Swift needed)"
