@@ -31,5 +31,5 @@ default `mlx-community/Qwen2.5-1.5B-Instruct-4bit`), `MLX_HALYARD_PROOF_ROUNDS`
 - **Stop**: a long reply cut by `Session.suspend()` after its first text (H3);
   how long the stop took and whether anything arrived after it.
 
-The arms run interleaved (aria, apple, apple, aria, ...) so drift over the run
+The arms run interleaved (halyard, apple, apple, halyard, ...) so drift over the run
 does not favour either.
