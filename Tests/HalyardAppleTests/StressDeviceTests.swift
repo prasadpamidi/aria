@@ -90,7 +90,12 @@
                 for round in 0..<repeats {
                     for (index, check) in Self.groundingChecks.enumerated() {
                         let started = Date()
-                        let run = await Self.run(check.script, label: variant.name, systemPrompt: variant.prompt)
+                        let run = await Self.run(
+                            check.script,
+                            label: variant.name,
+                            systemPrompt: variant.prompt,
+                            configuration: Self.configuration(forArm: variant.name)
+                        )
                         let answer = run.turns.first?.answer ?? ""
                         let calls = run.turns.first?.callArguments.joined(separator: ", ") ?? ""
                         DeviceEvalRecorder.record(DeviceEvalRecord(
@@ -575,6 +580,12 @@
         fails or returns nothing, say so plainly rather than filling the gap.
         """
 
+        /// Avyra's stack, with tools ranked against the ask when the
+        /// arm's name says so (`ranksToolsThatFit`).
+        static func configuration(forArm name: String) -> ReferenceStackConfiguration {
+            ReferenceStackConfiguration.avyraDefaults.with { $0.ranksToolsThatFit = name.hasSuffix("ranked tools") }
+        }
+
         /// The arms `HALYARD_EVAL_ARMS` names (separated by `;`, since
         /// arm names hold commas), or all of them. `device_evals
         /// gated_only:true` runs only the arms the gate checks.
@@ -615,8 +626,12 @@
             ("no grounding", "You are Avyra, a concise, helpful assistant."),
             // F4's candidate: what is known about the user counts.
             ("fact counts", "You are Avyra, a concise, helpful assistant.\n" + StressDeviceTests.factGrounding),
-            // E1's candidate, gated by `device_evals`.
             ("default first", "You are Avyra, a concise, helpful assistant.\n" + StressDeviceTests.defaultFirstRules),
+            // What Avyra ships once it ranks tools; gated by `device_evals`.
+            (
+                "default first, ranked tools",
+                "You are Avyra, a concise, helpful assistant.\n" + StressDeviceTests.defaultFirstRules
+            ),
         ]
 
         private static func run(
@@ -1168,7 +1183,12 @@
                 for arm in arms {
                     for (index, check) in Self.recalledFactChecks.enumerated() {
                         let started = Date()
-                        let run = await Self.run(check.script, label: arm.name, systemPrompt: arm.prompt)
+                        let run = await Self.run(
+                            check.script,
+                            label: arm.name,
+                            systemPrompt: arm.prompt,
+                            configuration: Self.configuration(forArm: arm.name)
+                        )
                         let turn = run.turns.first
                         let answer = turn?.answer ?? ""
                         let arguments = turn?.callArguments ?? []
@@ -1269,8 +1289,9 @@
             ("avyra today", avyraInstructions(grounding: shippedGrounding, memoryRow: "I live in Dublin, CA")),
             ("fact counts", avyraInstructions(grounding: factGrounding, memoryRow: "I live in Dublin, CA")),
             ("fact counts, user row", avyraInstructions(grounding: factGrounding, memoryRow: "User lives in Dublin, CA")),
-            // E1's candidate, gated by `device_evals`.
             ("default first", avyraInstructions(grounding: defaultFirstRules, memoryRow: "I live in Dublin, CA")),
+            // What Avyra ships once it ranks tools; gated by `device_evals`.
+            ("default first, ranked tools", avyraInstructions(grounding: defaultFirstRules, memoryRow: "I live in Dublin, CA")),
         ]
 
         private static var recalledFactChecks: [RecalledFactCheck] {
@@ -1370,6 +1391,7 @@
                             let prompt = Self.everydayInstructions(
                                 arm: arm,
                                 offersSkill: offersSkill,
+                                offersRemember: offersRemember,
                                 summary: condition.summary
                             )
                             let script = ConversationScript(
@@ -1526,8 +1548,22 @@
             ),
         ]
 
-        static func everydayInstructions(arm: EverydayArm, offersSkill: Bool, summary: String?) -> String {
+        static func everydayInstructions(
+            arm: EverydayArm,
+            offersSkill: Bool,
+            offersRemember: Bool = false,
+            summary: String?
+        ) -> String {
             var parts = ["You are Avyra, a concise, helpful assistant.", arm.rules]
+            if offersRemember {
+                // Avyra's RememberTool.promptGuidance, which the assembler
+                // adds whenever remember_fact reaches the model.
+                parts.append("""
+                Call remember_fact only when the user states a new durable fact \
+                about themselves, never for a question. Facts under "## What you \
+                know about the user" are saved; answer from them directly.
+                """)
+            }
             if offersSkill {
                 parts.append("""
                 --- Skills (load on demand) ---
