@@ -334,7 +334,8 @@ platform :ios do
 
   desc "Unit tests for scripts/eval_gate.rb (Linux-safe, no Swift needed)"
   lane :eval_gate_tests do
-    in_root("ruby scripts/test/eval_gate_test.rb")
+    # Outside the bundle: minitest ships with Ruby but isn't in the Gemfile.
+    Bundler.with_unbundled_env { in_root("ruby scripts/test/eval_gate_test.rb") }
   end
 
   desc "Run the CLI demo (`swift run HalyardCLI`)"
