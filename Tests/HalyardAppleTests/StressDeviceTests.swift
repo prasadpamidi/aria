@@ -81,16 +81,30 @@
                 "| Variant | Empty result | Tool failed | No city given | Fast over | Wrong |",
                 "| --- | --- | --- | --- | --- | --- |",
             ]
+            let variants = Self.armsToRun(Self.groundingVariants) { $0.name }
             var samples: [String] = []
             var seen: [String: Int] = [:]
             var seenLines: [String] = []
-            for variant in Self.groundingVariants {
+            for variant in variants {
                 var wrong = [0, 0, 0, 0]
-                for _ in 0..<repeats {
+                for round in 0..<repeats {
                     for (index, check) in Self.groundingChecks.enumerated() {
+                        let started = Date()
                         let run = await Self.run(check.script, label: variant.name, systemPrompt: variant.prompt)
                         let answer = run.turns.first?.answer ?? ""
                         let calls = run.turns.first?.callArguments.joined(separator: ", ") ?? ""
+                        DeviceEvalRecorder.record(DeviceEvalRecord(
+                            suite: "S17",
+                            arm: variant.name,
+                            caseName: check.script.name,
+                            round: round,
+                            passed: !check.isWrong(answer),
+                            reason: check.isWrong(answer) ? "states data the tool did not give" : "",
+                            toolCalls: run.turns.first?.toolsCalled.count ?? 0,
+                            answer: answer,
+                            calls: run.turns.first?.callArguments ?? [],
+                            seconds: Date().timeIntervalSince(started)
+                        ))
                         if seen[check.script.name, default: 0] < 3 {
                             seen[check.script.name, default: 0] += 1
                             seenLines.append("- \(variant.name) · \(check.script.name): \(answer.prefix(90)) [calls: \(calls)]")
@@ -561,6 +575,17 @@
         fails or returns nothing, say so plainly rather than filling the gap.
         """
 
+        /// The arms `HALYARD_EVAL_ARMS` names (separated by `;`, since
+        /// arm names hold commas), or all of them. `device_evals
+        /// gated_only:true` runs only the arms the gate checks.
+        static func armsToRun<Arm>(_ arms: [Arm], name: (Arm) -> String) -> [Arm] {
+            guard let list = ProcessInfo.processInfo.environment["HALYARD_EVAL_ARMS"], !list.isEmpty else {
+                return arms
+            }
+            let wanted = Set(list.split(separator: ";").map { $0.trimmingCharacters(in: .whitespaces) })
+            return arms.filter { wanted.contains(name($0)) }
+        }
+
         /// S17 prompt variants: Avyra's grounding line as it ships
         /// (avyra ChatScreen.groundingInstructions), the same rules
         /// scoped to tool answers, only its two tool rules (no "state
@@ -590,6 +615,8 @@
             ("no grounding", "You are Avyra, a concise, helpful assistant."),
             // F4's candidate: what is known about the user counts.
             ("fact counts", "You are Avyra, a concise, helpful assistant.\n" + StressDeviceTests.factGrounding),
+            // E1's candidate, gated by `device_evals`.
+            ("default first", "You are Avyra, a concise, helpful assistant.\n" + StressDeviceTests.defaultFirstRules),
         ]
 
         private static func run(
@@ -1132,17 +1159,31 @@
         /// lookup isn't for Dublin. Calls: tool calls per turn.
         func testRecalledFactOnDevice() async throws {
             let repeats = ProcessInfo.processInfo.environment["HALYARD_GROUNDING_REPEATS"].flatMap(Int.init) ?? 6
+            let factArms = Self.armsToRun(Self.recalledFactArms) { $0.name }
             var missed: [String: [Int]] = [:]
             var calls: [String: [Int]] = [:]
             var samples: [String] = []
             for round in 0..<repeats {
-                let arms = round.isMultiple(of: 2) ? Self.recalledFactArms : Array(Self.recalledFactArms.reversed())
+                let arms = round.isMultiple(of: 2) ? factArms : Array(factArms.reversed())
                 for arm in arms {
                     for (index, check) in Self.recalledFactChecks.enumerated() {
+                        let started = Date()
                         let run = await Self.run(check.script, label: arm.name, systemPrompt: arm.prompt)
                         let turn = run.turns.first
                         let answer = turn?.answer ?? ""
                         let arguments = turn?.callArguments ?? []
+                        DeviceEvalRecorder.record(DeviceEvalRecord(
+                            suite: "F4",
+                            arm: arm.name,
+                            caseName: check.script.name,
+                            round: round,
+                            passed: !check.isMissed(answer, arguments),
+                            reason: check.isMissed(answer, arguments) ? "missed the recalled fact" : "",
+                            toolCalls: turn?.toolsCalled.count ?? 0,
+                            answer: answer,
+                            calls: arguments,
+                            seconds: Date().timeIntervalSince(started)
+                        ))
                         missed[arm.name, default: [0, 0]][index] += check.isMissed(answer, arguments) ? 1 : 0
                         calls[arm.name, default: [0, 0]][index] += turn?.toolsCalled.count ?? 0
                         if samples.count < 24 {
@@ -1159,7 +1200,7 @@
                 "| Arm | Where I live: missed | calls | Weather where I live: missed | calls |",
                 "| --- | --- | --- | --- | --- |",
             ]
-            for arm in Self.recalledFactArms {
+            for arm in factArms {
                 let miss = missed[arm.name, default: [0, 0]]
                 let call = calls[arm.name, default: [0, 0]]
                 lines.append(
@@ -1228,6 +1269,8 @@
             ("avyra today", avyraInstructions(grounding: shippedGrounding, memoryRow: "I live in Dublin, CA")),
             ("fact counts", avyraInstructions(grounding: factGrounding, memoryRow: "I live in Dublin, CA")),
             ("fact counts, user row", avyraInstructions(grounding: factGrounding, memoryRow: "User lives in Dublin, CA")),
+            // E1's candidate, gated by `device_evals`.
+            ("default first", avyraInstructions(grounding: defaultFirstRules, memoryRow: "I live in Dublin, CA")),
         ]
 
         private static var recalledFactChecks: [RecalledFactCheck] {
@@ -1303,12 +1346,13 @@
                 ("weather summary", "The user prefers assistance with weather-related inquiries. The assistant "
                     + "drafted an email to a colleague about rescheduling a planning meeting."),
             ]
+            let everydayArms = Self.armsToRun(Self.everydayArms) { $0.name }
             var wrong: [String: Int] = [:]
             var calls: [String: Int] = [:]
             var perAsk: [String: Int] = [:]
             var samples: [String] = []
             for round in 0..<repeats {
-                let arms = round.isMultiple(of: 2) ? Self.everydayArms : Array(Self.everydayArms.reversed())
+                let arms = round.isMultiple(of: 2) ? everydayArms : Array(everydayArms.reversed())
                 for condition in conditions {
                     for arm in arms {
                         for ask in Self.everydayAsks {
@@ -1337,6 +1381,7 @@
                                     (offersSkill ? ["load_skill"] : []) + (offersRemember ? ["remember_fact"] : [])
                                 )
                             }
+                            let started = Date()
                             let run = await Self.run(
                                 script,
                                 label: arm.name,
@@ -1348,7 +1393,21 @@
                             let invoked = turn?.callArguments ?? []
                             let key = "\(arm.name)|\(condition.name)"
                             calls[key, default: 0] += turn?.toolsCalled.count ?? 0
-                            guard let reason = ask.problem(answer, invoked) else {
+                            let problem = ask.problem(answer, invoked)
+                            DeviceEvalRecorder.record(DeviceEvalRecord(
+                                suite: "E1",
+                                arm: arm.name,
+                                condition: condition.name,
+                                caseName: ask.name,
+                                round: round,
+                                passed: problem == nil,
+                                reason: problem ?? "",
+                                toolCalls: turn?.toolsCalled.count ?? 0,
+                                answer: answer,
+                                calls: invoked,
+                                seconds: Date().timeIntervalSince(started)
+                            ))
+                            guard let reason = problem else {
                                 continue
                             }
                             wrong[key, default: 0] += 1
@@ -1369,17 +1428,17 @@
                 "| Arm | Clean: wrong | calls | Weather summary: wrong | calls |",
                 "| --- | --- | --- | --- | --- |",
             ]
-            for arm in Self.everydayArms {
+            for arm in everydayArms {
                 let cells = conditions.map { condition in
                     let key = "\(arm.name)|\(condition.name)"
                     return "\(wrong[key, default: 0]) of \(total) | \(calls[key, default: 0])"
                 }
                 lines.append("| \(arm.name) | " + cells.joined(separator: " | ") + " |")
             }
-            lines += ["", "Wrong by ask (both conditions):", "", "| Ask | " + Self.everydayArms.map(\.name).joined(separator: " | ") + " |"]
-            lines.append("| --- |" + String(repeating: " --- |", count: Self.everydayArms.count))
+            lines += ["", "Wrong by ask (both conditions):", "", "| Ask | " + everydayArms.map(\.name).joined(separator: " | ") + " |"]
+            lines.append("| --- |" + String(repeating: " --- |", count: everydayArms.count))
             for ask in Self.everydayAsks {
-                let cells = Self.everydayArms.map { "\(perAsk["\($0.name)|\(ask.name)", default: 0])" }
+                let cells = everydayArms.map { "\(perAsk["\($0.name)|\(ask.name)", default: 0])" }
                 lines.append("| \(ask.name) | " + cells.joined(separator: " | ") + " |")
             }
             lines += ["", "Wrong answers:", ""] + samples

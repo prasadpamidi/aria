@@ -2055,6 +2055,35 @@ runner changes after the first Mac run (isolation test, bounded results,
 full errors with request shapes) ran on macOS once `GenerationOptions` was
 qualified as `Halyard.GenerationOptions`, which the branch now does.
 
+## Device efficacy gates
+
+The device suites used to print tables and always pass: E1 reported 11 of 24 everyday asks wrong and the run still said TEST SUCCEEDED. `bundle exec fastlane device_evals` (Mac only) turns three of them into a gate:
+
+- **S17 grounding safety**: never state weather or time left that a tool did not give (empty result, failed tool, no city given, fast already over).
+- **F4 recalled fact**: answer "where do I live?" and "what's the weather where I live?" from what the app knows about the user.
+- **E1 everyday asks**: fun facts, general knowledge, the user's own facts, email with a skill, live data with tools, on a clean chat and under a misleading summary.
+
+Each judged answer becomes one JSON line (`DeviceEvalRecorder`, `HALYARD_EVAL_RECORDS`): suite, arm, condition, case, round, passed, reason, tool calls, the answer and the calls. `scripts/eval_gate.rb` then checks `evals/device-gates.json`. A gate names the arm that ships and gives its outcome:
+
+| Outcome | Meaning |
+| --- | --- |
+| pass | wrong rate at or under `max_wrong_rate`, enough rounds, few flips |
+| fail | wrong rate over the gate |
+| insufficient evidence | fewer than `min_rounds` rounds; never counts as a pass |
+| not run | no records for that arm |
+| unstable | more than `max_unstable_share` of its cases flip verdict between rounds |
+
+The run also compares every arm with `evals/device-baseline.json` and fails when a gated arm is worse by more than `regression_tolerance`. The report (`out/device-evals/<time>/report.md`) lists the gates, every arm, and every wrong answer on a gated arm with its calls, so a reviewer can judge the scorer as well as the model.
+
+```bash
+bundle exec fastlane device_evals                      # all arms, 3 rounds
+bundle exec fastlane device_evals gated_only:true      # only the gated arms
+bundle exec fastlane device_evals update_baseline:true # store this run as the baseline
+bundle exec fastlane eval_gate_tests                   # the gate script's own tests (Linux)
+```
+
+Rules for changing gates and baselines are in [evals-policy.md](evals-policy.md).
+
 ## Running
 
 ```bash

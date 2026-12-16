@@ -63,3 +63,4 @@ Examples/CoreAIProof/Reports/
 Examples/CoreAIProof/.build/
 Examples/CoreAIProof/.swiftpm/
 Examples/CoreAIProof/Package.resolved
+out/device-evals/

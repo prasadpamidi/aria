@@ -32,6 +32,9 @@ default_platform(:ios)
 # Constants
 # ---------------------------------------------------------------------------
 
+require "fileutils"
+require "json"
+
 PROJECT_ROOT = File.expand_path("..", __dir__)
 
 # Paths SwiftFormat / SwiftLint should cover (relative to repo root).
@@ -232,6 +235,83 @@ platform :ios do
       ].join(" ")
     )
     UI.success("On-device stress runs finished")
+  end
+
+  desc "Judge the harness on the real on-device model against its pass gates (Mac only)"
+  desc "Runs S17 grounding safety, F4 recalled fact and E1 everyday asks on Apple's on-device"
+  desc "model, records every answer, then scripts/eval_gate.rb checks evals/device-gates.json."
+  desc "Fails when a gated arm is over its wrong rate, has too few rounds, flips too often,"
+  desc "or is worse than evals/device-baseline.json. Report: out/device-evals/<time>/report.md."
+  desc "Options:"
+  desc "  repeats:3            rounds per suite (gates need min_rounds, 3 by default)"
+  desc "  gated_only:true      run only the arms the gates check (about a third of the time)"
+  desc "  tests:'testEverydayAsksOnDevice'  run some suites (comma separated)"
+  desc "  update_baseline:true store this run as the new baseline (commit it in its own PR)"
+  lane :device_evals do |options|
+    UI.user_error!("device_evals needs a Mac (it runs Apple's on-device model)") unless FastlaneCore::Helper.mac?
+
+    stamp = Time.now.utc.strftime("%Y%m%d-%H%M%S")
+    dir = File.join(PROJECT_ROOT, "out", "device-evals", stamp)
+    FileUtils.mkdir_p(dir)
+    records = File.join(dir, "records.jsonl")
+    gates_path = File.join(PROJECT_ROOT, "evals", "device-gates.json")
+    repeats = (options[:repeats] || 3).to_i
+    tests = (options[:tests] || "testGroundingSafetyOnDevice,testRecalledFactOnDevice,testEverydayAsksOnDevice")
+            .split(",").map(&:strip)
+    env = {
+      "HALYARD_RUN_STRESS_DEVICE" => "1",
+      "HALYARD_EVAL_RECORDS" => records,
+      "HALYARD_STRESS_DEVICE_REPORT" => File.join(dir, "tables.md"),
+      "HALYARD_GROUNDING_REPEATS" => repeats.to_s,
+      "HALYARD_EVERYDAY_REPEATS" => repeats.to_s
+    }
+    if options[:gated_only]
+      arms = JSON.parse(File.read(gates_path))["gates"].map { |g| g["arm"] }.uniq
+      env["HALYARD_EVAL_ARMS"] = arms.join(";")
+    end
+    commit = sh("cd '#{PROJECT_ROOT}' && git rev-parse --short HEAD", log: false).strip
+    File.write(File.join(dir, "meta.json"), JSON.pretty_generate(
+      "commit" => commit, "started" => stamp, "repeats" => repeats, "tests" => tests,
+      "gated_only" => !options[:gated_only].nil? && options[:gated_only] != false
+    ))
+
+    # xcodebuild only forwards TEST_RUNNER_-prefixed variables to the
+    # test process, with the prefix stripped.
+    forwarded = env.map { |name, value| "TEST_RUNNER_#{name}='#{value}'" }
+    only = tests.map { |t| "-only-testing:HalyardAppleTests/StressDeviceTests/#{t}" }
+    test_error = nil
+    begin
+      in_root(
+        [
+          *forwarded,
+          "xcodebuild test -scheme Halyard-Package -destination 'platform=macOS,arch=arm64'",
+          *only,
+          "-skipPackagePluginValidation -skipMacroValidation"
+        ].join(" ")
+      )
+    rescue StandardError => e
+      # Judge what was recorded before failing the lane.
+      test_error = e
+    end
+
+    gate = [
+      "ruby scripts/eval_gate.rb",
+      "--records '#{records}'",
+      "--gates '#{gates_path}'",
+      "--baseline '#{File.join(PROJECT_ROOT, 'evals', 'device-baseline.json')}'",
+      "--report '#{File.join(dir, 'report.md')}'",
+      options[:update_baseline] ? "--write-baseline" : nil
+    ].compact.join(" ")
+    gate_passed = system("cd '#{PROJECT_ROOT}' && #{gate}")
+    UI.message("Report: #{File.join(dir, 'report.md')}")
+    UI.user_error!("The device suites did not finish: #{test_error.message}") if test_error
+    UI.user_error!("Device eval gates missed; see #{File.join(dir, 'report.md')}") unless gate_passed
+    UI.success("Every device eval gate holds")
+  end
+
+  desc "Unit tests for scripts/eval_gate.rb (Linux-safe, no Swift needed)"
+  lane :eval_gate_tests do
+    in_root("ruby scripts/test/eval_gate_test.rb")
   end
 
   desc "Run the CLI demo (`swift run HalyardCLI`)"
