@@ -54,8 +54,8 @@ In Xcode: File → Add Package Dependencies… and paste the URL.
 
 On-device models are small. The interesting problems are not "how do I call a
 tool" — they are what happens on turn nine, with thirty tools registered, a
-memory store, and a context window that may be as small as 4,096 tokens and
-**refuses** rather than truncates when it fills.
+memory store, and a context window that may be small and **refuses** rather
+than truncates when it fills.
 Every item below is a failure observed in a shipping app, and the fix is in the
 box:
 
