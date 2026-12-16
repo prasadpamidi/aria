@@ -11,6 +11,12 @@ and Halyard adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html
 
 - **`bundle exec fastlane device_evals`: pass gates for the on-device evals.** S17 grounding safety, F4 recalled fact and E1 everyday asks now record every judged answer (`HALYARD_EVAL_RECORDS`, one JSON line each), and `scripts/eval_gate.rb` checks them against `evals/device-gates.json`: a gated arm fails when it is over its wrong rate, has fewer than `min_rounds` rounds, flips verdict between rounds too often, or is worse than `evals/device-baseline.json`. Before, these suites printed tables and always passed. See `docs/evals.md` and the new `docs/evals-policy.md`.
 - **`DefaultContextAssembler(ranksToolsThatFit:)`.** Ranks tools against the ask even when they all fit, so `unrankedFillLimit: 0` also applies to small tool sets. E1 on device: with every tool sent, the small model fetched Wikipedia for general knowledge and loaded skills for fun facts.
+- E1 "faithful summary" condition and its gate.
+
+### Changed
+
+- **Summaries are framed as background.** `HistorySummarizationMiddleware.summaryPrefix` is now "Earlier conversation summary (background only; it doesn't limit what you can help with now):". On device, a summary saying "the user prefers weather-related inquiries" made the model refuse the capital of Japan and 15% of 80 (5 of 36 wrong under that summary, the only gate missed in the first `device_evals` run).
+- **`http_request` says it can't send email.** Its description now tells the model to write a requested draft in the reply. On device, "draft an email to Sam" called `http_request` after loading the style guide and answered "Email sent" or "I couldn't send the email" (all 3 clean-chat misses).
 - E1 everyday asks (`testEverydayAsksOnDevice`) and F4 recalled fact (`testRecalledFactOnDevice`) device suites; `HALYARD_EVAL_ARMS` runs only the named arms.
 
 ## [0.14.1] - 2026-12-15

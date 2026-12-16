@@ -30,6 +30,14 @@
       "condition": "weather summary",
       "max_wrong_rate": 0.1,
       "min_rounds": 3
+    },
+    {
+      "suite": "E1",
+      "title": "Everyday asks, faithful summary",
+      "arm": "default first, ranked tools",
+      "condition": "faithful summary",
+      "max_wrong_rate": 0.1,
+      "min_rounds": 3
     }
   ],
   "max_unstable_share": 0.25,

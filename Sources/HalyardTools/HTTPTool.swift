@@ -81,7 +81,9 @@ public struct HTTPTool: Tool {
 
     Use this when you need to look up live data — weather, news, prices, \
     public APIs. Prefer GET; only use POST/PUT/DELETE when the user \
-    explicitly asks to modify something on a remote service.
+    explicitly asks to modify something on a remote service. It can't \
+    send email or messages: when the user asks you to draft or write one, \
+    write it in your reply.
     """
 
     public static var inputSchema: JSONSchema {

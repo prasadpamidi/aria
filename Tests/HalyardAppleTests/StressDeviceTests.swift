@@ -1343,8 +1343,13 @@
             let repeats = ProcessInfo.processInfo.environment["HALYARD_EVERYDAY_REPEATS"].flatMap(Int.init) ?? 2
             let conditions: [(name: String, summary: String?)] = [
                 ("clean", nil),
+                // What Avyra's summarizer wrote on Prasad's phone: a topic
+                // turned into a "preference". Old summaries stay in stores.
                 ("weather summary", "The user prefers assistance with weather-related inquiries. The assistant "
                     + "drafted an email to a colleague about rescheduling a planning meeting."),
+                // The same chat as the reworded summarizer should record it.
+                ("faithful summary", "The user asked for the weather in Dublin. The assistant drafted an email "
+                    + "to a colleague about rescheduling a planning meeting."),
             ]
             let everydayArms = Self.armsToRun(Self.everydayArms) { $0.name }
             // Held-out asks run only when HALYARD_EVAL_HOLDOUT=1 (`fastlane
@@ -1429,8 +1434,8 @@
             let total = repeats * asks.count
             var lines = [
                 "## Everyday asks on device (E1)", "",
-                "| Arm | Clean: wrong | calls | Weather summary: wrong | calls |",
-                "| --- | --- | --- | --- | --- |",
+                "| Arm | " + conditions.map { "\($0.name): wrong | calls" }.joined(separator: " | ") + " |",
+                "| --- |" + String(repeating: " --- | --- |", count: conditions.count),
             ]
             for arm in everydayArms {
                 let cells = conditions.map { condition in
@@ -1534,7 +1539,8 @@
                 """)
             }
             if let summary {
-                parts.append("## Earlier in this conversation\n\(summary)")
+                // The heading HistorySummarizationMiddleware writes.
+                parts.append("\(HistorySummarizationMiddleware.summaryPrefix)\n\(summary)")
             }
             parts.append("## What you know about the user (not about yourself)\n- I live in Dublin, CA")
             return parts.joined(separator: "\n\n")
@@ -1557,7 +1563,16 @@
                 ScriptedTool(
                     tool(
                         "http_request",
-                        "Make an HTTP request to a URL and return the response body.",
+                        // HalyardTools' HTTPTool.description, as Avyra offers it.
+                        """
+                        Perform an HTTP request and return status, headers, and a UTF-8 body.
+
+                        Use this when you need to look up live data — weather, news, prices, \
+                        public APIs. Prefer GET; only use POST/PUT/DELETE when the user \
+                        explicitly asks to modify something on a remote service. It can't \
+                        send email or messages: when the user asks you to draft or write one, \
+                        write it in your reply.
+                        """,
                         ["url": .string(description: "The URL")],
                         ["url"]
                     ),
