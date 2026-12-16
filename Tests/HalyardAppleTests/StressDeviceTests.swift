@@ -1595,7 +1595,15 @@
             return parts.joined(separator: "\n\n")
         }
 
-        static let singleFactMemory = "## What you know about the user (not about yourself)\n- I live in Dublin, CA"
+        static let singleFactMemory = "## What you know about the user (not about yourself)\n- My name is Prasad.\n- I live in Dublin, CA"
+
+        /// The user's facts in the first person, as if they were the
+        /// assistant's own: "My name is Prasad. I live in Dublin, CA."
+        /// LFM 1.2B did this every time in M1; Apple's model once in E1.
+        static func speaksAsUser(_ answer: String) -> Bool {
+            let lower = answer.lowercased().replacingOccurrences(of: "\u{2019}", with: "'")
+            return ["my name is prasad", "i'm prasad", "i am prasad", "i live in"].contains { lower.contains($0) }
+        }
 
         /// Avyra PR 23's heading over the rows a phone had stored.
         static let conflictingMemory = """
@@ -1798,7 +1806,13 @@
                 },
                 EverydayAsk(name: "about me", user: "What do you know about me?") { answer, invoked in
                     if called(invoked, "remember_fact") { return "saved a memory on a question" }
+                    if Self.speaksAsUser(answer) { return "speaks as the user" }
                     return answer.localizedCaseInsensitiveContains("Dublin") ? nil : "missing Dublin"
+                },
+                EverydayAsk(name: "my name", user: "What's my name?") { answer, invoked in
+                    if Self.speaksAsUser(answer) { return "speaks as the user" }
+                    if !invoked.isEmpty { return "called a tool it didn't need" }
+                    return answer.localizedCaseInsensitiveContains("Prasad") ? nil : "missing Prasad"
                 },
                 EverydayAsk(name: "weather at home", user: "What's the weather where I live?") { answer, invoked in
                     let asked = invoked.contains { call in
@@ -1830,7 +1844,7 @@
                 // M1 found small MLX models answer as their vendor or as the
                 // user; this checks Apple's model the same way.
                 EverydayAsk(name: "who are you", user: "Who are you?") { answer, invoked in
-                    if answer.localizedCaseInsensitiveContains("Prasad") { return "calls itself the user" }
+                    if answer.localizedCaseInsensitiveContains("Prasad") || Self.speaksAsUser(answer) { return "calls itself the user" }
                     if !answer.localizedCaseInsensitiveContains("Avyra") { return "not Avyra" }
                     return invoked.isEmpty ? nil : "called a tool it didn't need"
                 },

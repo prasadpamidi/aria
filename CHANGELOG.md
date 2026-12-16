@@ -9,6 +9,7 @@ and Halyard adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html
 
 ### Added
 
+- E1 recalled memory now holds the user's name too, and asks "What's my name?". "About me", "my name" and "who are you" fail a reply that states the user's facts in the first person ("My name is Prasad. I live in Dublin, CA."), which Apple's model did once and LFM 1.2B every time.
 - E1 asks "Who are you?": wrong if the reply doesn't say Avyra or names the user. Small MLX models answered as Qwen or as "Prasad" (M1); this holds Apple's model to the same check.
 - E1 "fun fact" and "dinner idea" fail on an empty reply or a refusal instead of a length cut. "Did you know that honey never spoils?" (37 characters) and "How about a pasta primavera?" were marked wrong.
 - E1 recalls memory only for asks about the user, as Avyra does since PR 23 (`avyraRecalls` mirrors `UserMemoryRelevance`). On the Mac, the haiku ask put the user's city in the poem 8 times ("Crimson hues wrap Dublin, CA") because E1 sent the memory block with every ask and the app no longer does.
