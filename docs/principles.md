@@ -1,10 +1,10 @@
 # Architectural Principles
 
-These are the rules Aria follows. Every design decision in the rest of these docs traces back to one or more of them. When in doubt, reach for these.
+These are the rules Halyard follows. Every design decision in the rest of these docs traces back to one or more of them. When in doubt, reach for these.
 
 ## 1. Layers, strictly
 
-Aria has six layers (see [architecture.md](architecture.md)). A layer may only depend on layers *below* it. Higher layers compose lower-layer primitives; never the reverse.
+Halyard has six layers (see [architecture.md](architecture.md)). A layer may only depend on layers *below* it. Higher layers compose lower-layer primitives; never the reverse.
 
 **Why:** Strict layering lets you reason about the system bottom-up, test each layer in isolation, and swap implementations without cascading changes.
 
@@ -12,7 +12,7 @@ Aria has six layers (see [architecture.md](architecture.md)). A layer may only d
 
 ## 2. Protocols first, defaults included
 
-Every meaningful component in Aria is a `protocol`, and every protocol ships with at least one **in-memory or trivial implementation in the core target**.
+Every meaningful component in Halyard is a `protocol`, and every protocol ships with at least one **in-memory or trivial implementation in the core target**.
 
 **Why:** Protocols give you swap points. In-memory defaults let users (and tests) get started without wiring up real infrastructure.
 
@@ -20,11 +20,11 @@ Every meaningful component in Aria is a `protocol`, and every protocol ships wit
 
 ## 3. Platform-agnostic core
 
-The core target (`Aria`) builds and runs on Linux. It does not import `UIKit`, `AppKit`, `SwiftUI`, `FoundationModels`, `Combine`, `OSLog`, or any Darwin-only framework.
+The core target (`Halyard`) builds and runs on Linux. It does not import `UIKit`, `AppKit`, `SwiftUI`, `FoundationModels`, `Combine`, `OSLog`, or any Darwin-only framework.
 
 **Why:** Cross-platform potential, mechanical enforcement of clean boundaries, and the side benefit of fast Linux CI for unit tests.
 
-**How to apply:** All Apple-platform code lives in `AriaApple`. If something cannot be expressed without an Apple framework, it does not belong in core.
+**How to apply:** All Apple-platform code lives in `HalyardApple`. If something cannot be expressed without an Apple framework, it does not belong in core.
 
 See [platform-boundary.md](platform-boundary.md) for the full rule set.
 
@@ -58,7 +58,7 @@ Errors are `enum` cases. Events are `enum` cases. Configurations are `struct`s w
 
 ## 7. Middleware over inheritance
 
-Cross-cutting concerns — caching, retries, rate limiting, logging, RAG injection, fact extraction — are decorators on `Runnable` or `AgentMiddleware` hooks on the agent loop. Subclassing is not how Aria extends.
+Cross-cutting concerns — caching, retries, rate limiting, logging, RAG injection, fact extraction — are decorators on `Runnable` or `AgentMiddleware` hooks on the agent loop. Subclassing is not how Halyard extends.
 
 **Why:** Decorator composition is more flexible than inheritance, plays better with `Sendable`/value semantics, and avoids the deep-class-hierarchy problem.
 
@@ -68,13 +68,13 @@ Cross-cutting concerns — caching, retries, rate limiting, logging, RAG injecti
 
 Every public type is `Sendable`. Strict concurrency is enabled. Actors guard mutable state. No shared `class` instances pretending to be safe.
 
-**Why:** Aria runs in a concurrent world (background tasks, streaming, parallel tool calls). `Sendable` catches data-race bugs at compile time and incidentally catches a lot of "this won't port" issues for free.
+**Why:** Halyard runs in a concurrent world (background tasks, streaming, parallel tool calls). `Sendable` catches data-race bugs at compile time and incidentally catches a lot of "this won't port" issues for free.
 
 **How to apply:** `Sendable` is the default. If you need mutable state, wrap it in an `actor`. If you must share something non-Sendable, isolate it behind an actor that owns it.
 
 ## 9. Errors are values, not exceptions
 
-Aria uses `throws` for unrecoverable failures (network, IO, validation). For *expected* outcomes (a tool returning an error, the model refusing, max steps reached), Aria emits an event with a typed error case. Callers pattern-match.
+Halyard uses `throws` for unrecoverable failures (network, IO, validation). For *expected* outcomes (a tool returning an error, the model refusing, max steps reached), Halyard emits an event with a typed error case. Callers pattern-match.
 
 **Why:** Distinguishing "expected outcome that callers must handle" from "unexpected failure that should propagate" makes flow control clear and avoids the trap of using exceptions as control flow.
 
@@ -82,7 +82,7 @@ Aria uses `throws` for unrecoverable failures (network, IO, validation). For *ex
 
 ## 10. No global state, no singletons
 
-Configuration, providers, tools, memory — all injected at the call site. There is no `Aria.shared`, no global registry, no implicit context.
+Configuration, providers, tools, memory — all injected at the call site. There is no `Halyard.shared`, no global registry, no implicit context.
 
 **Why:** Global state makes testing painful, makes parallelism unsafe, and makes the system hard to reason about. Injection makes everything explicit.
 
@@ -98,18 +98,18 @@ The foundation (Layers 1–3) is a few hundred lines of Swift. Everything else �
 
 ## 12. The library does not own observability
 
-Aria exposes `Observer` and `AgentMiddleware` hooks. It does not build a tracing platform, a metrics SDK, or a cost dashboard. Applications wire those in.
+Halyard exposes `Observer` and `AgentMiddleware` hooks. It does not build a tracing platform, a metrics SDK, or a cost dashboard. Applications wire those in.
 
-**Why:** Observability is opinionated and platform-specific. Building it into the core couples Aria to choices that age fast.
+**Why:** Observability is opinionated and platform-specific. Building it into the core couples Halyard to choices that age fast.
 
 **How to apply:** Provide hooks. Do not provide implementations beyond a default no-op.
 
 ---
 
-## Anti-principles (things Aria explicitly rejects)
+## Anti-principles (things Halyard explicitly rejects)
 
 - **No reflection-driven configuration.** No "magic" string-keyed setup. Type-safe builders or nothing.
-- **No untyped chains.** LangChain's runtime-typed chain composition is not the model. Aria uses associated types.
+- **No untyped chains.** LangChain's runtime-typed chain composition is not the model. Halyard uses associated types.
 - **No vendor lock-in at the protocol level.** No `OpenAIProvider` shape leaking into core. Providers are providers.
 - **No "everything is async" tax.** Pure functions stay pure. Only IO-bound work is async.
 - **No backwards compatibility shims for unreleased code.** Until 1.0, breaking changes are expected and clearly marked.

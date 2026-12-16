@@ -30,8 +30,8 @@
 - [ ] `swift build --traits MLX,VoiceKokoro` is clean
 - [ ] `swift test` is green
 - [ ] `bundle exec fastlane quality` is clean
-- [ ] Linux CI (`Tests/AriaTests`) still builds — required if anything
-      under `Sources/Aria/` changed
+- [ ] Linux CI (`Tests/HalyardTests`) still builds — required if anything
+      under `Sources/Halyard/` changed
 - [ ] Docs touched if public API changed (`docs/`, `README.md`,
       relevant `docs/layers/*.md`, `docs/glossary.md`)
 - [ ] `CHANGELOG.md` updated under `[Unreleased]`

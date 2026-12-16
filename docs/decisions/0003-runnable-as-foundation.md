@@ -76,4 +76,4 @@ Rejected. Combine is Apple-only and conflicts with the platform-agnostic core de
 
 ## Independence note
 
-The name `Runnable` is generic — Java has used it since 1995, and the pattern of "thing with an `invoke`/`run` method" exists across many languages and frameworks. Aria's `Runnable` is independently designed for Swift's protocol-with-associated-types and Swift Concurrency idioms. The protocol shape, semantics, default implementations, and decorator set are not derived from any other library.
+The name `Runnable` is generic — Java has used it since 1995, and the pattern of "thing with an `invoke`/`run` method" exists across many languages and frameworks. Halyard's `Runnable` is independently designed for Swift's protocol-with-associated-types and Swift Concurrency idioms. The protocol shape, semantics, default implementations, and decorator set are not derived from any other library.

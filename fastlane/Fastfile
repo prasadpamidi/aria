@@ -1,6 +1,6 @@
 # frozen_string_literal: true
 
-# Fastfile for Aria — the SDK.
+# Fastfile for Halyard — the SDK.
 #
 # The Avyra app + its release / TestFlight lanes live in
 # https://github.com/3theories/avyra (`avyra/fastlane/Fastfile`).
@@ -13,8 +13,8 @@
 #   bundle exec fastlane package_build_all   # swift build --traits MLX,VoiceKokoro
 #   bundle exec fastlane package_tests       # swift test (all targets)
 #   bundle exec fastlane package_tests_ios   # package tests on an iOS simulator (Mac only)
-#   bundle exec fastlane core_tests          # swift test --filter AriaTests (Linux-safe)
-#   bundle exec fastlane cli_demo            # swift run AriaCLI
+#   bundle exec fastlane core_tests          # swift test --filter HalyardTests (Linux-safe)
+#   bundle exec fastlane cli_demo            # swift run HalyardCLI
 #   bundle exec fastlane harness_evals       # harness eval + quick stress tier (Linux-safe)
 #   bundle exec fastlane harness_stress      # heavy stress tier + on-device model (Mac only)
 #   bundle exec fastlane lint                # SwiftLint
@@ -38,7 +38,7 @@ PROJECT_ROOT = File.expand_path("..", __dir__)
 QUALITY_PATHS = [
   "Sources",
   "Tests",
-  "Apps/AriaCLI"
+  "Apps/HalyardCLI"
 ].freeze
 
 # ---------------------------------------------------------------------------
@@ -130,7 +130,7 @@ end
 # ---------------------------------------------------------------------------
 
 platform :ios do
-  desc "Build the Swift package (default traits — Aria core + WorkflowKit)"
+  desc "Build the Swift package (default traits — Halyard core + WorkflowKit)"
   lane :package_build do
     in_root("swift build")
     UI.success("Swift package build complete (default traits)")
@@ -164,7 +164,7 @@ platform :ios do
   desc "`swift test` only runs on the host, so this goes through xcodebuild."
   desc "Options:"
   desc "  device:'iPhone 17 Pro'  - Simulator name (default: a booted iPhone, else the newest)"
-  desc "  only:'AriaTests'        - Limit to a test target or Target/Suite (xcodebuild -only-testing)"
+  desc "  only:'HalyardTests'        - Limit to a test target or Target/Suite (xcodebuild -only-testing)"
   lane :package_tests_ios do |options|
     UI.user_error!("package_tests_ios needs a Mac with Xcode") unless FastlaneCore::Helper.mac?
 
@@ -173,7 +173,7 @@ platform :ios do
     # -collect-test-diagnostics never: a failing run otherwise waits
     # 10 minutes collecting simulator diagnostics before it reports.
     in_root(
-      "xcodebuild test -scheme Aria-Package -destination '#{destination}'#{only} " \
+      "xcodebuild test -scheme Halyard-Package -destination '#{destination}'#{only} " \
       "-skipPackagePluginValidation -skipMacroValidation -collect-test-diagnostics never"
     )
     UI.success("Swift package tests passed on the iOS simulator")
@@ -181,12 +181,12 @@ platform :ios do
 
   desc "Run only the platform-agnostic core tests (Linux-safe)"
   lane :core_tests do
-    in_root("swift test --filter AriaTests")
+    in_root("swift test --filter HalyardTests")
     UI.success("Core tests passed")
   end
 
   desc "Run the harness eval, its quick stress tier and the known-issue tests (Linux-safe)."
-  desc "Set ARIA_EVAL_REPORT / ARIA_STRESS_REPORT to save the reports"
+  desc "Set HALYARD_EVAL_REPORT / HALYARD_STRESS_REPORT to save the reports"
   lane :harness_evals do
     in_root(
       "swift test --filter " \
@@ -202,31 +202,31 @@ platform :ios do
   desc "  deterministic:false  - Skip the deterministic heavy tier (device runs only)"
   desc "  test:<name>          - Run one device test, e.g. test:testToolCostOnDevice"
   desc "  suite:<class>        - Device test class (default StressDeviceTests), e.g. suite:RunawayTurnDeviceTests"
-  desc "Reports: ARIA_STRESS_REPORT (deterministic), ARIA_STRESS_DEVICE_REPORT (on device)."
-  desc "ARIA_STRESS_DEVICE_TURNS sets the on-device long chat's length (default 200)"
+  desc "Reports: HALYARD_STRESS_REPORT (deterministic), HALYARD_STRESS_DEVICE_REPORT (on device)."
+  desc "HALYARD_STRESS_DEVICE_TURNS sets the on-device long chat's length (default 200)"
   lane :harness_stress do |options|
     UI.user_error!("harness_stress needs a Mac (the on-device model and the heavy tier run there)") unless FastlaneCore::Helper.mac?
 
     unless options[:deterministic] == false
-      in_root("ARIA_STRESS_SCALE=full swift test --filter 'StressEvalTests|StressKnownIssueTests'")
+      in_root("HALYARD_STRESS_SCALE=full swift test --filter 'StressEvalTests|StressKnownIssueTests'")
       UI.success("Heavy stress tier ran")
     end
     next if options[:device] == false
 
     # test:testToolCostOnDevice runs one device test instead of all.
-    only = "AriaAppleTests/#{options[:suite] || 'StressDeviceTests'}"
+    only = "HalyardAppleTests/#{options[:suite] || 'StressDeviceTests'}"
     only += "/#{options[:test]}" if options[:test]
 
     # xcodebuild only forwards TEST_RUNNER_-prefixed variables to the
     # test process, with the prefix stripped.
-    forwarded = %w[ARIA_STRESS_DEVICE_REPORT ARIA_STRESS_DEVICE_TURNS ARIA_STRESS_DEVICE_TRIALS]
+    forwarded = %w[HALYARD_STRESS_DEVICE_REPORT HALYARD_STRESS_DEVICE_TURNS HALYARD_STRESS_DEVICE_TRIALS]
       .select { |name| ENV[name] }
       .map { |name| "TEST_RUNNER_#{name}='#{ENV[name]}'" }
     in_root(
       [
-        "TEST_RUNNER_ARIA_RUN_STRESS_DEVICE=1",
+        "TEST_RUNNER_HALYARD_RUN_STRESS_DEVICE=1",
         *forwarded,
-        "xcodebuild test -scheme Aria-Package -destination 'platform=macOS,arch=arm64'",
+        "xcodebuild test -scheme Halyard-Package -destination 'platform=macOS,arch=arm64'",
         "-only-testing:#{only}",
         "-skipPackagePluginValidation -skipMacroValidation"
       ].join(" ")
@@ -234,16 +234,16 @@ platform :ios do
     UI.success("On-device stress runs finished")
   end
 
-  desc "Run the CLI demo (`swift run AriaCLI`)"
+  desc "Run the CLI demo (`swift run HalyardCLI`)"
   lane :cli_demo do
-    in_root("swift run AriaCLI")
+    in_root("swift run HalyardCLI")
   end
 
   # -----------------------------------------------------------------------
   # Code quality lanes
   # -----------------------------------------------------------------------
 
-  desc "Run SwiftLint across Aria sources"
+  desc "Run SwiftLint across Halyard sources"
   desc "Options:"
   desc "  fix:true     - Auto-correct violations where possible"
   desc "  strict:true  - Fail on warnings (default: false)"
@@ -251,7 +251,7 @@ platform :ios do
     run_swiftlint(fix: options[:fix] || false, strict: options[:strict] || false)
   end
 
-  desc "Run SwiftFormat across Aria sources"
+  desc "Run SwiftFormat across Halyard sources"
   desc "Options:"
   desc "  lint:true     - Check only, do not modify files"
   desc "  verbose:true  - Show detailed output"

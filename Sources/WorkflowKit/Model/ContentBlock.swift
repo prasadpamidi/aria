@@ -3,7 +3,7 @@ import Foundation
 // MARK: - ContentBlock
 
 /// One piece of content in a multimodal LLM request. Mirrors the
-/// vendor-neutral shape used by Aria's chat surface so the same
+/// vendor-neutral shape used by Halyard's chat surface so the same
 /// values can flow from `LLMStep.attachmentBindings` into a
 /// provider's `generateMultimodal(...)` call.
 ///

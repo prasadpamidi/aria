@@ -2,7 +2,7 @@
 
 ## Supported Versions
 
-Aria is pre-1.0; the latest tagged release is the only one that
+Halyard is pre-1.0; the latest tagged release is the only one that
 receives security fixes. Older tags are kept for archival /
 reproducibility only.
 
@@ -31,11 +31,11 @@ ship a fix within **30 days** for high / critical issues.
 
 ## What's in scope
 
-- `Sources/Aria/` — the platform-agnostic core layers (1–6).
-- `Sources/AriaApple/`, `AriaTools/`, `AriaToolsJS/`,
-  `AriaVoice/`, `AriaMLX/`, `AriaVoiceKokoro/`, `WorkflowKit/`,
+- `Sources/Halyard/` — the platform-agnostic core layers (1–6).
+- `Sources/HalyardApple/`, `HalyardTools/`, `HalyardToolsJS/`,
+  `HalyardVoice/`, `HalyardMLX/`, `HalyardVoiceKokoro/`, `WorkflowKit/`,
   `AgentKit/` — every shipped target.
-- The `JSContext`-sandboxed plugin runtime in `AriaToolsJS`.
+- The `JSContext`-sandboxed plugin runtime in `HalyardToolsJS`.
   Sandbox-escape findings are explicitly in scope.
 - Credential handling paths that touch `CapabilityBroker` /
   `CredentialStore`.
@@ -53,7 +53,7 @@ ship a fix within **30 days** for high / critical issues.
   for plugins is "host app controls what's installed"; we don't
   defend against the user choosing to install something malicious
   they trust.)
-- Theoretical / academic crypto-grade hardening claims. Aria
+- Theoretical / academic crypto-grade hardening claims. Halyard
   isn't a security boundary by itself; the LLM-provider keys
   live in the host app's Keychain and we don't proxy them.
 

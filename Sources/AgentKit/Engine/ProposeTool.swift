@@ -1,10 +1,10 @@
-import Aria
 import Foundation
+import Halyard
 import Logging
 
 #if canImport(FoundationModels)
-    import AriaApple
     import FoundationModels
+    import HalyardApple
 #endif
 
 #if canImport(FoundationModels)
@@ -174,9 +174,9 @@ import Logging
 
         /// `swift-log` Logger — replaces the old `print("[AGENT] ...")`
         /// debug spam that polluted production stdout. Same
-        /// namespace convention Aria's core logger uses
-        /// (`com.aria.<target>.<role>`).
-        private static let logger = Logger(label: "com.aria.agentkit.propose")
+        /// namespace convention Halyard's core logger uses
+        /// (`com.halyard.<target>.<role>`).
+        private static let logger = Logger(label: "com.halyard.agentkit.propose")
 
         /// Hard cap on validator-rejected retries per turn.
         /// FoundationModels (and small models generally) tend to

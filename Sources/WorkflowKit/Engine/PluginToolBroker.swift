@@ -1,14 +1,14 @@
-import Aria
 import Foundation
+import Halyard
 #if canImport(JavaScriptCore)
-    import AriaToolsJS
+    import HalyardToolsJS
 #endif
 
 // MARK: - PluginToolBroker
 
 /// Resolves and invokes a JS plugin tool by id. The compiler
 /// uses this to lower a `PluginToolStep` into a `StateGraph`
-/// node without depending on `AriaToolsJS` concrete types
+/// node without depending on `HalyardToolsJS` concrete types
 /// directly — host apps wire the real implementation via
 /// `JSPluginToolBroker`, tests can stub it freely.
 public protocol PluginToolBroker: Sendable {
@@ -18,7 +18,7 @@ public protocol PluginToolBroker: Sendable {
 // MARK: - JSPluginToolBroker
 
 #if canImport(JavaScriptCore)
-    /// `PluginToolBroker` backed by an `AriaToolsJS.JSToolProvider`.
+    /// `PluginToolBroker` backed by an `HalyardToolsJS.JSToolProvider`.
     /// Looks up the loaded tool by manifest id on the main actor
     /// (the provider is `@MainActor`-isolated) and forwards the
     /// invocation to its `LoadedTool.invoke(_:)`. Unknown plugin

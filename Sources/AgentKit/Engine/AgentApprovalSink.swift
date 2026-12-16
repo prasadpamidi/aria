@@ -63,10 +63,10 @@ final class AgentApprovalSink: @unchecked Sendable {
     // MARK: Private
 
     /// `swift-log` Logger — replaces the old `print("[AGENT] ...")`
-    /// debug spam. Same label namespace Aria's core logger uses,
+    /// debug spam. Same label namespace Halyard's core logger uses,
     /// suffixed `agentkit.approval` so hosts can selectively
     /// quiet it via `LoggingSystem.bootstrap`.
-    private static let logger = Logger(label: "com.aria.agentkit.approval")
+    private static let logger = Logger(label: "com.halyard.agentkit.approval")
 
     private let lock = NSLock()
     private var stored: AgentProposal?

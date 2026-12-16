@@ -1,13 +1,13 @@
 # Notice — Independence and Clean-Room Statement
 
-Aria is an independent design and implementation. It is not derived from, and does not contain code lifted from, LangChain.js, LangGraph.js, Python LangChain, LlamaIndex, or any other agent or LLM framework.
+Halyard is an independent design and implementation. It is not derived from, and does not contain code lifted from, LangChain.js, LangGraph.js, Python LangChain, LlamaIndex, or any other agent or LLM framework.
 
 ## What this means in practice
 
 - **No code copying.** No source file in this repository has been or will be copy-pasted, transliterated, or "ported" line-by-line from another framework's source code.
 - **No documentation copying.** No documentation in this repository has been or will be copy-pasted from another framework's documentation.
-- **No internal class structure mirroring.** While Aria's protocols and types serve similar purposes to those in other frameworks, their shapes, semantics, and Swift-native expressions are independently designed.
-- **Generic terminology is used because it is generic.** Names like `Runnable`, `Tool`, `Channel`, `StateGraph`, `Embedder`, `Checkpointer`, and `MemoryStore` are standard terms in computer science and software engineering. Aria uses them in their conventional senses, not because any particular framework uses them.
+- **No internal class structure mirroring.** While Halyard's protocols and types serve similar purposes to those in other frameworks, their shapes, semantics, and Swift-native expressions are independently designed.
+- **Generic terminology is used because it is generic.** Names like `Runnable`, `Tool`, `Channel`, `StateGraph`, `Embedder`, `Checkpointer`, and `MemoryStore` are standard terms in computer science and software engineering. Halyard uses them in their conventional senses, not because any particular framework uses them.
 
 ## What informed the design
 
@@ -20,7 +20,7 @@ The design was informed by:
 
 ## Contributor expectations
 
-If you contribute to Aria:
+If you contribute to Halyard:
 
 - Do not paste code from other agent frameworks (LangChain, LangGraph, LlamaIndex, AutoGen, CrewAI, etc.) into this repository.
 - Do not paste documentation, comments, or tests from other frameworks.
@@ -29,4 +29,4 @@ If you contribute to Aria:
 
 ## License
 
-Aria is MIT-licensed (see [LICENSE](LICENSE)). This permits broad use including commercial use, derivative works, and inclusion in larger projects. The clean-room statement above is independent of license: it describes how Aria is built, not how it may be used.
+Halyard is MIT-licensed (see [LICENSE](LICENSE)). This permits broad use including commercial use, derivative works, and inclusion in larger projects. The clean-room statement above is independent of license: it describes how Halyard is built, not how it may be used.

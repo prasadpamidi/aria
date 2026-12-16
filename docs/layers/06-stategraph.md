@@ -1,6 +1,6 @@
 # Layer 6 — StateGraph
 
-`StateGraph<State>` is Aria's optional graph orchestration layer. It is intended for branching, multi-node workflows that don't fit cleanly into the linear tool-calling loop of `Agent`.
+`StateGraph<State>` is Halyard's optional graph orchestration layer. It is intended for branching, multi-node workflows that don't fit cleanly into the linear tool-calling loop of `Agent`.
 
 This layer is **optional**. Most agent applications never need it. Build with `Agent` first; reach for `StateGraph` only when the linear loop becomes a bad fit.
 
@@ -204,7 +204,7 @@ The fan-out (plan → 3 research nodes) and fan-in (3 research nodes → summari
 ## What this layer does NOT include
 
 - A built-in graph visualization or studio. Out of scope; emit graph topology data and let consumers visualize.
-- Distributed execution. Aria runs locally; graphs run in one process.
+- Distributed execution. Halyard runs locally; graphs run in one process.
 - A DSL for graph construction. The fluent builder above is the API.
 - Time-travel UI. The data is there (via `Checkpointer`); the UI is the consumer's job.
 
@@ -232,5 +232,5 @@ If implemented, version it carefully — graph DSL changes are breaking for user
 
 - **Streaming intermediate updates per node.** Today nodes return one `StateUpdate`. Streaming nodes (a node that emits multiple updates over time) is plausible.
 - **Edge weights / priorities.** When multiple conditional edges fire, today the order is "all of them, in parallel." Priority/weight could disambiguate.
-- **External graph schemas.** Defining graphs in JSON/YAML for hot-reload. Probably not Aria's job.
+- **External graph schemas.** Defining graphs in JSON/YAML for hot-reload. Probably not Halyard's job.
 - **Subgraph lenses.** A small lens utility may emerge if subgraphs become common.

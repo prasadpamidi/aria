@@ -8,7 +8,7 @@ import WorkflowKit
 /// deterministic recipe (a flat list of steps the runtime walks),
 /// an `AgentDefinition` is a *goal you delegate*: a persona +
 /// guardrails + a tool surface that `AgentCompiler` lowers into a
-/// live `Aria.Agent` (a streaming tool-calling loop) at run time.
+/// live `Halyard.Agent` (a streaming tool-calling loop) at run time.
 ///
 /// Stored as a single JSON blob in `AgentStore` (GRDB), mirroring
 /// `Workflow`/`WorkflowStore`. `parentAgentID` records lineage when

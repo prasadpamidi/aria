@@ -5,7 +5,7 @@
 
 ## Context
 
-Aria's primary use case is real-time agent UX: users see tokens appear, tool calls being made, results coming back, all as they happen. Streaming is not a nice-to-have; it is the default expected behavior.
+Halyard's primary use case is real-time agent UX: users see tokens appear, tool calls being made, results coming back, all as they happen. Streaming is not a nice-to-have; it is the default expected behavior.
 
 The question: should we have parallel APIs for streaming and non-streaming, or pick one canonical shape?
 

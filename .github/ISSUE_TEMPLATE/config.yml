@@ -8,4 +8,4 @@ contact_links:
     about: Found a vulnerability? Read SECURITY.md before filing — most reports go to security@ instead of a public issue.
   - name: 📦 Avyra app
     url: https://github.com/prasadpamidi/avyra
-    about: Aria is the SDK; Avyra is the iOS / iPadOS app built on it. App-specific bugs (chat UI, App Store install, settings flow) belong over there.
+    about: Halyard is the SDK; Avyra is the iOS / iPadOS app built on it. App-specific bugs (chat UI, App Store install, settings flow) belong over there.

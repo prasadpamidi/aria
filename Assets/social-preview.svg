@@ -3,19 +3,41 @@
 
   <!-- The mark, oversized and faint: brand presence without competing
        with the headline at feed size. -->
-  <g transform="translate(880,60) scale(1.05)" opacity="0.07"><g fill="none" stroke="#FAFAFA"><rect x="40" y="40" width="432" height="432" rx="112" stroke-width="24" opacity="1"/><rect x="122" y="122" width="268" height="268" rx="72" stroke-width="26" opacity="1"/></g><rect x="204" y="204" width="104" height="104" rx="32" fill="#FAFAFA"/></g>
+  <g transform="translate(860,60) scale(1.05)" opacity="0.07">
+  <g fill="none" stroke="#FAFAFA" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M226 120 C218 48 140 44 132 104 V420 M112 420 H152" stroke-width="22"/>
+    <path d="M180 100 V452 M180 404 H400" stroke-width="28"/>
+  </g>
+  <path d="M226 132 V352 H392 Z" fill="#FAFAFA" stroke="#FAFAFA" stroke-width="24" stroke-linejoin="round"/>
+  </g>
 
   <!-- Lockup -->
-  <g transform="translate(80,72) scale(0.135)">
-    <g transform="scale(0.5)"><g fill="none" stroke="#FAFAFA"><rect x="40" y="40" width="432" height="432" rx="112" stroke-width="24" opacity="0.38"/><rect x="122" y="122" width="268" height="268" rx="72" stroke-width="26" opacity="0.68"/></g><rect x="204" y="204" width="104" height="104" rx="32" fill="#FAFAFA"/></g>
-    <g transform="translate(312,-117)"><g fill="none" stroke="#FAFAFA" stroke-width="34" stroke-linecap="round" stroke-linejoin="round"><circle cx="100" cy="270" r="70"/><path d="M170 200 V340"/><path d="M234 200 V340"/><path d="M234 252 C234 216 262 200 296 200"/><path d="M360 200 V340"/><circle cx="494" cy="270" r="70"/><path d="M564 200 V340"/></g><circle cx="360" cy="152" r="19" fill="#FAFAFA"/></g>
+  <g transform="translate(80,72) scale(0.2)">
+  <g transform="translate(0,8) scale(0.5)">
+  <g fill="none" stroke="#FAFAFA" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M226 120 C218 48 140 44 132 104 V420 M112 420 H152" stroke-width="22" opacity="0.38"/>
+    <path d="M180 100 V452 M180 404 H400" stroke-width="28" opacity="0.68"/>
+  </g>
+  <path d="M226 132 V352 H392 Z" fill="#FAFAFA" stroke="#FAFAFA" stroke-width="24" stroke-linejoin="round"/>
+  </g>
+  <g transform="translate(300,9.6) scale(0.56)">
+  <g fill="none" stroke="#FAFAFA" stroke-width="34" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M30 110 V340 M30 262 C30 224 58 200 92 200 C126 200 154 224 154 262 V340"/>
+    <circle cx="288" cy="270" r="70"/><path d="M358 200 V340"/>
+    <path d="M422 110 V340"/>
+    <path d="M486 200 V270 C486 310 516 340 556 340 C596 340 626 310 626 270 M626 200 V370 C626 410 596 440 556 440 C531 440 511 432 498 418"/>
+    <circle cx="760" cy="270" r="70"/><path d="M830 200 V340"/>
+    <path d="M894 200 V340 M894 252 C894 216 922 200 956 200"/>
+    <circle cx="1090" cy="270" r="70"/><path d="M1160 110 V340"/>
+  </g>
+  </g>
   </g>
 
   <text x="80" y="286" font-family="-apple-system,BlinkMacSystemFont,'Helvetica Neue',Helvetica,Arial,sans-serif" font-size="56" font-weight="700" fill="#FAFAFA">Agents that survive a</text>
   <text x="80" y="356" font-family="-apple-system,BlinkMacSystemFont,'Helvetica Neue',Helvetica,Arial,sans-serif" font-size="56" font-weight="700" fill="#FAFAFA">4,096-token window.</text>
 
   <text x="80" y="428" font-family="-apple-system,BlinkMacSystemFont,'Helvetica Neue',Helvetica,Arial,sans-serif" font-size="27" fill="#8A8A94">Connect an MCP server and a bare FoundationModels session</text>
-  <text x="80" y="466" font-family="-apple-system,BlinkMacSystemFont,'Helvetica Neue',Helvetica,Arial,sans-serif" font-size="27" fill="#8A8A94">fails every turn. With Aria&#8217;s context layer, 83%.</text>
+  <text x="80" y="466" font-family="-apple-system,BlinkMacSystemFont,'Helvetica Neue',Helvetica,Arial,sans-serif" font-size="27" fill="#8A8A94">fails every turn. With Halyard&#8217;s context layer, 83%.</text>
 
   <rect x="80" y="524" width="118" height="4" rx="2" fill="#7C6CFF"/>
   <text x="80" y="576" font-family="-apple-system,BlinkMacSystemFont,'Helvetica Neue',Helvetica,Arial,sans-serif" font-size="23" fill="#8A8A94">Swift &#183; on-device first &#183; FoundationModels / MLX &#183; MIT</text>

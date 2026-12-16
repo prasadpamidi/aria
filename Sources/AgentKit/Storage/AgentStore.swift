@@ -6,7 +6,7 @@ import Foundation
 /// `WorkflowStore`. Backed by one JSON file per agent under
 /// `Application Support/avyra-agents/<id>.json`.
 ///
-/// The app target doesn't link GRDB directly (only AriaApple /
+/// The app target doesn't link GRDB directly (only HalyardApple /
 /// WorkflowKit do), and agents are low-volume (a handful of defaults
 /// + user-authored), so a file-per-agent store keeps the feature
 /// app-side with zero new dependencies and stays trivially

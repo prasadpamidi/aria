@@ -1,5 +1,5 @@
-import Aria
 import Foundation
+import Halyard
 
 // MARK: - WorkflowCompiler node-emission helpers
 
@@ -411,7 +411,7 @@ extension WorkflowCompiler {
 
     /// Inline-execution loop. The whole loop (predicate check,
     /// body run, optional early-break, iteration cap) is one
-    /// state-graph node because `Aria.StateGraph` builds DAGs —
+    /// state-graph node because `Halyard.StateGraph` builds DAGs —
     /// representing the loop as a cycle of nodes wouldn't fit
     /// the underlying primitive. Body nodes were filtered out
     /// of the main emission pass; they're invoked here via the

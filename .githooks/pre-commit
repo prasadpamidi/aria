@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# Aria pre-commit hook
+# Halyard pre-commit hook
 #
 # Runs SwiftFormat and SwiftLint against staged Swift files. Blocks the
 # commit if either reports issues. Skipped if the tools are not installed.

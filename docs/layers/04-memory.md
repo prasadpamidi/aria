@@ -1,6 +1,6 @@
 # Layer 4 — Memory
 
-Memory in Aria is split into four orthogonal protocols, each addressing one concern. Conflating them is a common LangChain mistake; Aria keeps them separate.
+Memory in Halyard is split into four orthogonal protocols, each addressing one concern. Conflating them is a common LangChain mistake; Halyard keeps them separate.
 
 | Protocol | Concern | Lifetime |
 |---|---|---|
@@ -39,7 +39,7 @@ public protocol ChatHistory: Sendable {
 
 **Design notes:**
 
-- `threadId` is opaque to Aria. Consumers choose: per-conversation, per-user, per-feature.
+- `threadId` is opaque to Halyard. Consumers choose: per-conversation, per-user, per-feature.
 - `limit` and `before` support paging for long histories.
 - `threads()` lets UIs list conversations.
 - No "edit message" or "delete message" — chat history is append-only by design. Edits are modeled as new messages.
@@ -228,7 +228,7 @@ public struct DefaultMemoryStore: MemoryStore {
 }
 ```
 
-This sits in `Aria` (core) because it's pure protocol composition. Apple platforms get `DefaultMemoryStore(embedder: NLEmbeddingEmbedder(), store: SQLiteVecVectorStore(...))`.
+This sits in `Halyard` (core) because it's pure protocol composition. Apple platforms get `DefaultMemoryStore(embedder: NLEmbeddingEmbedder(), store: SQLiteVecVectorStore(...))`.
 
 ## `HistoryRetentionPolicy`
 
@@ -372,7 +372,7 @@ building their own `FactSupersession(attributes:)`.
 
 ## What this layer does NOT include
 
-- Apple-specific storage (SwiftData, sqlite-vec) — those live in `AriaApple`.
+- Apple-specific storage (SwiftData, sqlite-vec) — those live in `HalyardApple`.
 - Encryption — opt-in at the implementation layer.
 - Sync (iCloud, server-backed) — implementation detail of specific stores.
 - Memory eviction policies for the in-memory defaults — they grow unbounded; consumers should use bounded impls in production.
@@ -394,7 +394,7 @@ let matches = try await memory.recall(query: "what units", namespace: ["user_42"
 XCTAssertFalse(matches.isEmpty)
 ```
 
-`HashEmbedder` is provided in `AriaTesting` — a deterministic, fast embedder for tests.
+`HashEmbedder` is provided in `HalyardTesting` — a deterministic, fast embedder for tests.
 
 ## Future considerations
 

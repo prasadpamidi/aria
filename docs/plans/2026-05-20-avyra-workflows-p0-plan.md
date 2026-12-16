@@ -2,11 +2,11 @@
 
 > **For Claude:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement this plan task-by-task.
 
-**Goal:** Ship the Avyra Workflows P0 surface: a workflow data model + compile-to-`Aria.StateGraph` engine, five native capabilities (Secrets, Calendar/Reminders, HealthKit, Location, Files), an expanded JS std lib, a linear-recipe editor with graph toggle, an in-app Runestone-based JS editor, an AppIntents bridge, and one Daily Brief built-in template + Weather JS plugin.
+**Goal:** Ship the Avyra Workflows P0 surface: a workflow data model + compile-to-`Halyard.StateGraph` engine, five native capabilities (Secrets, Calendar/Reminders, HealthKit, Location, Files), an expanded JS std lib, a linear-recipe editor with graph toggle, an in-app Runestone-based JS editor, an AppIntents bridge, and one Daily Brief built-in template + Weather JS plugin.
 
-**Architecture:** New `WorkflowKit` SPM target sits between Avyra UI and the existing Aria runtime. Workflows are Codable JSON persisted via GRDB; at run time `WorkflowCompiler` lowers them to `Aria.StateGraph<WorkflowState>`. A `CapabilityBroker` mediates every native + JS capability call against user-granted scopes. AppIntents are registered dynamically per "exposed" workflow.
+**Architecture:** New `WorkflowKit` SPM target sits between Avyra UI and the existing Halyard runtime. Workflows are Codable JSON persisted via GRDB; at run time `WorkflowCompiler` lowers them to `Halyard.StateGraph<WorkflowState>`. A `CapabilityBroker` mediates every native + JS capability call against user-granted scopes. AppIntents are registered dynamically per "exposed" workflow.
 
-**Tech Stack:** Swift 6 / SwiftUI / Aria + AriaApple + AriaToolsJS / GRDB / EventKit / HealthKit / CoreLocation / PDFKit / LocalAuthentication / Runestone (new SPM dep) / AppIntents.
+**Tech Stack:** Swift 6 / SwiftUI / Halyard + HalyardApple + HalyardToolsJS / GRDB / EventKit / HealthKit / CoreLocation / PDFKit / LocalAuthentication / Runestone (new SPM dep) / AppIntents.
 
 **Source design:** `docs/plans/2026-05-20-avyra-workflows-design.md` — referenced throughout; do not duplicate decisions captured there.
 
@@ -64,12 +64,12 @@ Detailed tasks below. Each task lists files to touch, the failing test first, th
 // targets
 .target(
     name: "WorkflowKit",
-    dependencies: ["Aria", "AriaTools", "AriaToolsJS"],
+    dependencies: ["Halyard", "HalyardTools", "HalyardToolsJS"],
     path: "Sources/WorkflowKit"
 ),
 .testTarget(
     name: "WorkflowKitTests",
-    dependencies: ["WorkflowKit", "AriaTesting"],
+    dependencies: ["WorkflowKit", "HalyardTesting"],
     path: "Tests/WorkflowKitTests"
 ),
 ```
@@ -384,7 +384,7 @@ Each task ≤ 5 minutes, ends with a passing test, commits independently.
 
 ## Slice 5 — WorkflowCompiler → StateGraph
 
-**Exit criterion:** A 3-node linear workflow (capability → llm → output) compiles to an `Aria.StateGraph` and runs end-to-end against mock provider + mock capability in a test.
+**Exit criterion:** A 3-node linear workflow (capability → llm → output) compiles to an `Halyard.StateGraph` and runs end-to-end against mock provider + mock capability in a test.
 
 ### Tasks (compressed)
 
@@ -452,7 +452,7 @@ Each task ≤ 5 minutes, ends with a passing test, commits independently.
 
 ## Slice 10 — JS std lib expansion
 
-Each module is a function family registered in `JSToolRuntime` (existing). Source files live under `Sources/AriaToolsJS/StdLib/`.
+Each module is a function family registered in `JSToolRuntime` (existing). Source files live under `Sources/HalyardToolsJS/StdLib/`.
 
 - **10.1** `storage` — `JSToolStorageModule.swift`. Sandboxed per `pluginId` via GRDB blob table.
 - **10.2** `secrets` — bridge to native `SecretsCapability`; injection point at runtime.
@@ -462,9 +462,9 @@ Each module is a function family registered in `JSToolRuntime` (existing). Sourc
 - **10.6** `prompt.user` — `NotificationCenter`-bridged to the active workflow UI; throws when no UI is attached (unattended run).
 - **10.7** `log` — captures into the active `SessionRecorder` + the test panel.
 
-Each module ships with `Tests/AriaToolsJSTests/StdLib/*Tests.swift` running through a hosted `JSContext`.
+Each module ships with `Tests/HalyardToolsJSTests/StdLib/*Tests.swift` running through a hosted `JSContext`.
 
-**Exit:** `swift test --filter AriaToolsJS` green.
+**Exit:** `swift test --filter HalyardToolsJS` green.
 
 ---
 

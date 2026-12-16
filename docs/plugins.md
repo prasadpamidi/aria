@@ -1,6 +1,6 @@
 # JS Plugin Tools
 
-`AriaToolsJS` is Aria's sandboxed JavaScript plugin runtime. It
+`HalyardToolsJS` is Halyard's sandboxed JavaScript plugin runtime. It
 lets a host app ship — and users author — tools the model can call
 without recompiling the app. Each plugin is a single
 `.aria-tool` JSON file with a manifest plus an
@@ -9,7 +9,7 @@ plugin into its own `JSContext`, wires a curated host-bridge object
 based on the manifest's declared capabilities, and vends the
 plugins as `[AnyTool]` ready to drop into `AgentConfig.tools`.
 
-`AriaToolsJS` is Apple-only — it requires `JavaScriptCore`. The
+`HalyardToolsJS` is Apple-only — it requires `JavaScriptCore`. The
 target's sources are guarded with `#if canImport(JavaScriptCore)`
 so the package still builds on Linux; the target just compiles
 empty there.
@@ -57,7 +57,7 @@ zipping for sharing.
     },
     "required": ["city"]
   },
-  "main": "async function call(input) {\n  const r = await Aria.http.get(`https://wttr.in/${encodeURIComponent(input.city)}?format=j1`);\n  if (r.status !== 200) {\n    throw new Error(`weather lookup failed: ${r.status}`);\n  }\n  const data = Aria.json.parse(r.body);\n  const current = data.current_condition[0];\n  return {\n    city: input.city,\n    tempC: parseFloat(current.temp_C),\n    description: current.weatherDesc[0].value,\n    humidity: parseFloat(current.humidity)\n  };\n}"
+  "main": "async function call(input) {\n  const r = await Halyard.http.get(`https://wttr.in/${encodeURIComponent(input.city)}?format=j1`);\n  if (r.status !== 200) {\n    throw new Error(`weather lookup failed: ${r.status}`);\n  }\n  const data = Halyard.json.parse(r.body);\n  const current = data.current_condition[0];\n  return {\n    city: input.city,\n    tempC: parseFloat(current.temp_C),\n    description: current.weatherDesc[0].value,\n    humidity: parseFloat(current.humidity)\n  };\n}"
 }
 ```
 
@@ -76,7 +76,7 @@ public final class JSToolProvider {
         bundlesDirectory: URL,
         httpClient: any HTTPClient = URLSessionHTTPClient(),
         bundleFileExtension: String = "aria-tool",
-        globalName: String = "Aria"
+        globalName: String = "Halyard"
     )
 
     public private(set) var loaded: [LoadedTool]
@@ -92,7 +92,7 @@ public final class JSToolProvider {
 ```
 
 `bundleFileExtension` defaults to `"aria-tool"` and `globalName`
-defaults to `"Aria"`. Hosts that want a branded namespace pass them
+defaults to `"Halyard"`. Hosts that want a branded namespace pass them
 explicitly (`bundleFileExtension: "niora-tool"`, `globalName:
 "Niora"`). Plugin sources reference whichever global the host
 configures — there's no default in the runtime itself, only the
@@ -107,15 +107,15 @@ permission-by-construction guarantee.
 
 | Capability | Bound surface | Backed by |
 | --- | --- | --- |
-| `.http` | `Aria.http.get(url, opts?)`, `Aria.http.post(url, body, opts?)`, `Aria.http.request(url, opts)` | Injected `HTTPClient` (default `URLSessionHTTPClient`). |
-| `.json` | `Aria.json.parse(text)`, `Aria.json.stringify(value)` | `JSONSerialization`. JS has these natively; the bridge exists for symmetry. |
-| `.clipboard` | `Aria.clipboard.set(text)`, `Aria.clipboard.get()` | `UIPasteboard.general`. |
-| `.share` | `Aria.share.present({ text, url })` | `UIActivityViewController` over the key window. |
-| `.notify` | `Aria.notify.banner({ title, body })` | `UNUserNotificationCenter` immediate banner. Requires the host app to have requested notification authorization. |
-| `.storage` | `Aria.storage.set(key, value)`, `Aria.storage.get(key)`, `Aria.storage.delete(key)` | `JSToolStorage` — a `UserDefaults` suite scoped to the tool id. |
+| `.http` | `Halyard.http.get(url, opts?)`, `Halyard.http.post(url, body, opts?)`, `Halyard.http.request(url, opts)` | Injected `HTTPClient` (default `URLSessionHTTPClient`). |
+| `.json` | `Halyard.json.parse(text)`, `Halyard.json.stringify(value)` | `JSONSerialization`. JS has these natively; the bridge exists for symmetry. |
+| `.clipboard` | `Halyard.clipboard.set(text)`, `Halyard.clipboard.get()` | `UIPasteboard.general`. |
+| `.share` | `Halyard.share.present({ text, url })` | `UIActivityViewController` over the key window. |
+| `.notify` | `Halyard.notify.banner({ title, body })` | `UNUserNotificationCenter` immediate banner. Requires the host app to have requested notification authorization. |
+| `.storage` | `Halyard.storage.set(key, value)`, `Halyard.storage.get(key)`, `Halyard.storage.delete(key)` | `JSToolStorage` — a `UserDefaults` suite scoped to the tool id. |
 
 The bridge object also carries two read-only metadata fields:
-`Aria.toolId` and `Aria.toolVersion`, useful for logging or telemetry
+`Halyard.toolId` and `Halyard.toolVersion`, useful for logging or telemetry
 inside the JS body.
 
 All HTTP and share / notify calls return JS `Promise`s — author
@@ -126,14 +126,14 @@ plugins with `await` and `try / catch`.
 Every capability the manifest doesn't claim corresponds to a
 property that is never assigned on the bridge object. A plugin
 that declares `["http", "json"]` and then tries to call
-`Aria.clipboard.set(...)` fails synchronously inside the
+`Halyard.clipboard.set(...)` fails synchronously inside the
 `JSContext` with `TypeError: undefined is not an object` — not as a
 runtime permission error.
 
 This makes review trivial (the manifest tells you everything the
 tool can reach) and makes accidental misuse impossible (calling an
 undefined function in JS throws on the spot). The
-`Tests/AriaToolsJSTests/` suite exercises the construction-time
+`Tests/HalyardToolsJSTests/` suite exercises the construction-time
 absence to make sure the guarantee holds.
 
 `Set<JSToolCapability>.userVisibleSideEffects` returns the subset
@@ -168,7 +168,7 @@ let provider = JSToolProvider(
 )
 ```
 
-Same instance powers `AriaTools.HTTPTool`, so behaviour parity
+Same instance powers `HalyardTools.HTTPTool`, so behaviour parity
 between native and JS calls is automatic.
 
 ## Per-tool storage
@@ -191,9 +191,9 @@ bundle can't leak keys into the eventual saved tool's real storage.
 ## Wiring into an agent
 
 ```swift
-import Aria
-import AriaApple
-import AriaToolsJS
+import Halyard
+import HalyardApple
+import HalyardToolsJS
 
 @MainActor
 func makeAgent() throws -> Agent {
@@ -240,5 +240,5 @@ argument; the resolved return value lands under the step's
 `outputBinding`.
 
 See [`docs/architecture.md`](architecture.md) for where
-`AriaToolsJS` sits in the layered package layout and the main
+`HalyardToolsJS` sits in the layered package layout and the main
 [README](../README.md) for the broader SDK overview.

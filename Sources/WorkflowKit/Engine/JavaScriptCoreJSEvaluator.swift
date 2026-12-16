@@ -1,6 +1,6 @@
 #if canImport(JavaScriptCore)
-    import Aria
     import Foundation
+    import Halyard
     import JavaScriptCore
 
     // MARK: - JavaScriptCoreJSEvaluator

@@ -1,12 +1,12 @@
 # Harness evals
 
-Aria's harness is a stack of layers (history, context assembly, memory,
+Halyard's harness is a stack of layers (history, context assembly, memory,
 recall, tool surfacing, the agent loop) that each rest on an assumption about
 how they behave together over a long conversation. The harness eval turns each
 assumption into a **hypothesis** that runs, measures, and reports a verdict,
 so a change to any layer can be judged by evidence instead of by reading code.
 
-Everything lives in `Sources/AriaTesting/Eval/` and runs on Linux with no
+Everything lives in `Sources/HalyardTesting/Eval/` and runs on Linux with no
 model, network or Apple framework: the model is `MockLLMProvider` replaying a
 script, embeddings come from a deterministic bag-of-words embedder, and fact
 extraction is a small pattern matcher.
@@ -25,9 +25,9 @@ extraction is a small pattern matcher.
 
 Candidate fixes are switched on per arm through
 `ReferenceStackConfiguration.candidates`, so a fix can be measured against
-today's behaviour before it is moved into `Sources/Aria`. The current
+today's behaviour before it is moved into `Sources/Halyard`. The current
 candidates are in `CandidateMiddleware.swift`; a candidate is deleted once its
-fix lands in Aria (R1's run-scoped history and F1's run-end extraction went
+fix lands in Halyard (R1's run-scoped history and F1's run-end extraction went
 that way).
 
 Scripts can seed memories before the first turn (`seedMemories`) so recall is
@@ -47,7 +47,7 @@ exercised even when extraction is broken, and a turn can end in a model error
 | R2b | loop | A model that keeps calling a made-up tool still answers the turn. |
 | D1 | cost | A turn that wants more model calls than its budget (8, hidden ones included) ends at the limit with an answer, not an error. |
 | D2 | cost | A serious-heat or Low Power turn caps replies at 384 tokens, a serious-heat turn leaves fact extraction to a later turn that catches it up, and a critical turn runs no model and is refused so the app can offer the cloud. |
-| D3 | loop | A turn whose model call overflows the window or comes back empty still answers, with at most one resend, whether Aria or the model runs the tools and with or without tools offered. |
+| D3 | loop | A turn whose model call overflows the window or comes back empty still answers, with at most one resend, whether Halyard or the model runs the tools and with or without tools offered. |
 | D3b | loop | A reply that overflows the window after part of it was shown ends with that part, not an error, with no resend, and the turn's tool results are kept. |
 | A1b | context | After its first three requests, the assembler's estimate of every request is within 15% of the model's own count, and no request needs more than the window less the reply reserve. |
 | D5 | tools | An offline turn offers no tool that needs the network and its request says why, local tools stay offered, and online turns offer the network tool again. |
@@ -68,7 +68,7 @@ exercised even when extraction is broken, and a turn can end in a model error
 | M5c | cost | A turn that summarizes and states two facts makes at most two hidden calls and still stores both facts. |
 | R6 | cost | History summaries are extended and reused, not recomputed on most turns. |
 | R6b | history | Every earlier user message reaches the model, in a summary or verbatim. |
-| G1 | loop | A tool that hangs or fails ends as a failed result within the timeout and the turn still answers, whether Aria or the model runs it. |
+| G1 | loop | A tool that hangs or fails ends as a failed result within the timeout and the turn still answers, whether Halyard or the model runs it. |
 | G1e | tools | A call that leaves out an argument the tool requires does not run, and the model reads that it should ask; a complete call runs. |
 | G2 | loop | Killed at any point of a turn, a side-effecting call never runs twice after relaunch, and one whose outcome is unknown is reported as unknown. |
 | G3 | loop | Every call to a tool that is not read-only is decided (rule, grant or user) before it runs, and read-only calls never ask. |
@@ -125,7 +125,7 @@ minimum score of 0.3.
 | M5c | cost | A turn that summarizes and states two facts makes at most two hidden calls and still stores both facts. | inconclusive | fails | holds |
 | R6 | cost | History summaries are extended and reused, not recomputed on most turns. | inconclusive | fails | holds |
 | R6b | history | Every earlier user message reaches the model, in a summary or verbatim. | holds | holds | holds |
-| G1 | loop | A tool that hangs or fails ends as a failed result within the timeout and the turn still answers, whether Aria or the model runs it. | fails | holds | holds |
+| G1 | loop | A tool that hangs or fails ends as a failed result within the timeout and the turn still answers, whether Halyard or the model runs it. | fails | holds | holds |
 | G2 | loop | Killed at any point of a turn, a side-effecting call never runs twice after relaunch, and one whose outcome is unknown is reported as unknown. | fails | fails | holds |
 | G3 | loop | Every call to a tool that is not read-only is decided (rule, grant or user) before it runs, and read-only calls never ask. | fails | fails | holds |
 | G3b | loop | A denied call does not run, reaches the model as a result, and the turn still answers. | inconclusive | inconclusive | holds |
@@ -139,14 +139,14 @@ minimum score of 0.3.
 | G7c | cost | Guardrails add no model calls, and redacting a 500 KB result takes under 50 ms. | holds | holds | holds |
 | D1 | cost | A turn that wants more model calls than its budget (8, hidden ones included) ends at the limit with an answer, not an error. | fails | fails | holds |
 | D2 | cost | A serious-heat or Low Power turn caps replies at 384 tokens, a serious-heat turn leaves fact extraction to a later turn that catches it up, and a critical turn runs no model and is refused so the app can offer the cloud. | fails | fails | holds |
-| D3 | loop | A turn whose model call overflows the window or comes back empty still answers, with at most one resend, whether Aria or the model runs the tools and with or without tools offered. | holds | holds | holds |
+| D3 | loop | A turn whose model call overflows the window or comes back empty still answers, with at most one resend, whether Halyard or the model runs the tools and with or without tools offered. | holds | holds | holds |
 | D3b | loop | A reply that overflows the window after part of it was shown ends with that part, not an error, with no resend, and the turn's tool results are kept. | holds | holds | holds |
 | A1b | context | After its first three requests, the assembler's estimate of every request is within 15% of the model's own count, and no request needs more than the window less the reply reserve. | fails | fails | holds |
 | D5 | tools | An offline turn offers no tool that needs the network and its request says why, local tools stay offered, and online turns offer the network tool again. | fails | fails | holds |
 | A2 | loop | A turn whose server model is out of quota, rate limited, offline or down is answered by the on-device model, with history intact and no tool call run twice. | fails | fails | holds |
 | A3 | context | With Private Cloud Compute available, hot, Low Power, critical and too-large turns run there and offline and small cool turns on device; no request exceeds its model's window, and a turn routed for size sends every earlier user message verbatim. | fails | fails | holds |
 
-Reading it: R6 is fixed in Aria. `HistorySummarizationMiddleware` keeps
+Reading it: R6 is fixed in Halyard. `HistorySummarizationMiddleware` keeps
 each thread's summary in a `HistorySummaryCache` together with the messages
 it covers. A later turn reuses it and sends the few messages since it
 verbatim; once `triggerAfterTurns - keepRecentTurns + 1` of them pile up it
@@ -320,7 +320,7 @@ the same `agentConfig(...)` from the session's parts. On control and
 avyra+fixes no verdict moves. On avyra-today exactly one does: R6 fails
 -> holds, because the session keeps its summary cache without the app
 handing one to each send. The side-by-side table is in
-`ARIA_SESSION_REPORT`. The per-send baseline and stress tier are
+`HALYARD_SESSION_REPORT`. The per-send baseline and stress tier are
 unchanged (timings only).
 
 ### Previous change (A3 routing)
@@ -397,7 +397,7 @@ Now an overflow after text was shown ends the reply there, as the reply
 cap would: the step keeps the text, saves the calls the provider already
 ran with their results, drops calls it was still asking for (never run),
 and finishes with `maxTokens`. A notice is logged on
-`com.aria.agent.recovery`. Any other failure after text is still thrown.
+`com.halyard.agent.recovery`. Any other failure after text is still thrown.
 
 The `cut-off-replies` scripts (a plain turn and a turn after a tool
 result whose reply overflows halfway, also with the model running its own
@@ -565,7 +565,7 @@ network, foreground), read once a turn through
 - Network and foreground are read and exposed (`TurnBudget.conditions`)
   but change nothing yet (D5, H3).
 
-`AriaApple` gets `SystemDeviceConditions` (ProcessInfo thermal state and
+`HalyardApple` gets `SystemDeviceConditions` (ProcessInfo thermal state and
 Low Power Mode, `os_proc_available_memory` on iOS, an `NWPathMonitor`).
 The eval's turns can carry `conditions`; the `.deviceConditions`
 candidate reads them and holds one backlog for the conversation. The
@@ -718,7 +718,7 @@ a result, not the result. Calls the FoundationModels session runs are
 audited the same way. A row that can't be written is dropped rather than
 failing a call that already ended. `SessionBundle.toolAudit` (optional,
 so older bundles still decode) carries the rows; `including(toolAudit:)`
-attaches a thread's rows for export. AriaApple adds `GRDBToolAuditLog`
+attaches a thread's rows for export. HalyardApple adds `GRDBToolAuditLog`
 (`GRDBStorage.toolAudit`, migration `v6.toolAudit`, `delete(threadId:)`).
 
 The `audited-chat-30` script (both shapes) makes 36 calls per shape that
@@ -746,7 +746,7 @@ answers within `timeout` (default 5 minutes) ends as the new
 is cancelled ends the same way and its card goes; a tap on a card that is
 no longer pending does nothing, so a stale notification can't run a call.
 `ToolGrantStore.grants(threadId:)` lists grants (`ToolGrant`) for
-Settings. AriaApple adds `GRDBToolGrantStore` (`GRDBStorage.toolGrants`,
+Settings. HalyardApple adds `GRDBToolGrantStore` (`GRDBStorage.toolGrants`,
 migration `v5.toolGrants`), so a grant survives a relaunch, and
 `ToolApprovalNotifications`, the lock-screen form of the card (category,
 actions, request, response to answer). AgentKit's `AgentRuntime.boot`
@@ -815,7 +815,7 @@ away, the user cancelling) left no trace of a call that had already sent
 an email, so the relaunched turn asked for it again and it ran twice.
 
 New core `ToolCallLedger` (`InMemoryToolCallLedger`; `GRDBToolCallLedger`
-in `AriaApple`, table `tool_call_ledger` in the history's SQLite file).
+in `HalyardApple`, table `tool_call_ledger` in the history's SQLite file).
 With `AgentConfig.toolCallLedger` set, the agent binds a `ToolCallScope`
 for the run, and every `ToolInvocationPipeline` made inside it, the
 FoundationModels provider's included, writes each call as pending before
@@ -833,7 +833,7 @@ repeat of an interrupted call from its record (the result, or "outcome
 unknown") instead of running it.
 
 The new G2 hypothesis kills the app at every point of a turn that sends an
-email and then creates an event (40 planned points, in both shapes: Aria
+email and then creates an event (40 planned points, in both shapes: Halyard
 runs the tools, or the model does): before each history write, ledger
 write, model event, and around each side effect. The killed turn's
 writes stop there; the next turn is the relaunch, with the same request
@@ -850,7 +850,7 @@ summary cache).
 
 ### Previous change (the G1 tool pipeline)
 
-Tool calls took two paths. When Aria's loop ran a tool, it applied a
+Tool calls took two paths. When Halyard's loop ran a tool, it applied a
 per-call timeout, turned a thrown error into a failed result with
 guidance, and bounded the result. When FoundationModels ran the tool
 itself (every typed tool on device, and Avyra's MCP bridge), only the
@@ -977,7 +977,7 @@ there is nothing whole to summarize and it leaves the history alone.
 
 ## History persistence matrix
 
-`Tests/AriaTests/Eval/HistoryPersistenceMatrixTests.swift` runs R1 across all
+`Tests/HalyardTests/Eval/HistoryPersistenceMatrixTests.swift` runs R1 across all
 18 combinations of summarization (off, 8/4, 2/0), window (off, 16, 1) and
 recall (off, on with seeded memories) over three scripts, and requires saved
 history to equal the conversation exactly. The tight settings trim the turn's
@@ -1316,8 +1316,8 @@ before it becomes a fix.
 
 ## Backgrounding (H3)
 
-`BackgroundEval` (AriaTesting) sends the app to the background at every
-point of a tool turn (40 points, about 34 reached with Aria running the
+`BackgroundEval` (HalyardTesting) sends the app to the background at every
+point of a tool turn (40 points, about 34 reached with Halyard running the
 tools and 22 with the model running them, as FoundationModels does), then
 either brings it back or kills it while away and relaunches. The turn
 emails Ana, adds a meeting (two side effects) and streams its reply in
@@ -1325,7 +1325,7 @@ three pieces. The scripted model reads the conversation as a real one
 would: it makes the first call the thread does not show done, then
 replies. A model event is a point when the agent reads it, so a stop
 lands on the event being read whatever the model made ahead.
-`BackgroundEvalTests` runs both arms; set `ARIA_BACKGROUND_REPORT` to keep
+`BackgroundEvalTests` runs both arms; set `HALYARD_BACKGROUND_REPORT` to keep
 the Markdown.
 
 **H3** (holds on `session+suspend`, fails on `today`): sent to the
@@ -1336,12 +1336,12 @@ user asking again.
 
 | Arm | Away | Points | Model calls / output while away | Run twice | Lost silently | Outcome unknown | Answered without asking again | Questions repeated | Started replies lost |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| today, Aria runs tools | back | 34 | 39 / 102 | 0 | 0 | 0 | 34 of 34 | 0 | - |
-| today, Aria runs tools | killed | 34 | 0 / 0 | 0 | 0 | 6 | 1 of 34 | 33 | 4 of 6 |
+| today, Halyard runs tools | back | 34 | 39 / 102 | 0 | 0 | 0 | 34 of 34 | 0 | - |
+| today, Halyard runs tools | killed | 34 | 0 / 0 | 0 | 0 | 6 | 1 of 34 | 33 | 4 of 6 |
 | today, model runs tools | back | 22 | 1 / 48 | 0 | 0 | 0 | 22 of 22 | 0 | - |
 | today, model runs tools | killed | 22 | 0 / 0 | 0 | 0 | 6 | 1 of 22 | 21 | 4 of 6 |
-| session+suspend, Aria runs tools | back | 34 | 0 / 0 | 0 | 0 | 0 | 34 of 34 | 0 | - |
-| session+suspend, Aria runs tools | killed | 34 | 0 / 0 | 0 | 0 | 0 | 34 of 34 | 0 | 0 of 7 |
+| session+suspend, Halyard runs tools | back | 34 | 0 / 0 | 0 | 0 | 0 | 34 of 34 | 0 | - |
+| session+suspend, Halyard runs tools | killed | 34 | 0 / 0 | 0 | 0 | 0 | 34 of 34 | 0 | 0 of 7 |
 | session+suspend, model runs tools | back | 22 | 0 / 0 | 0 | 0 | 0 | 22 of 22 | 0 | - |
 | session+suspend, model runs tools | killed | 22 | 0 / 0 | 0 | 0 | 0 | 22 of 22 | 0 | 0 of 7 |
 
@@ -1364,7 +1364,7 @@ Open, from H3:
   sessions (`FoundationModelsSessionCache`, H2) or MLX's KV cache (H4);
   an app that wants the memory back calls `closeAllSessions()` itself.
 - **H3d** (device): MLX must stop at a token boundary when its stream is
-  dropped. Check with `AriaMLX` in H4/A5; FoundationModels is checked by
+  dropped. Check with `HalyardMLX` in H4/A5; FoundationModels is checked by
   `BackgroundDeviceTests`.
 - **H3e** (not probed): a call waiting on an approval card (G4) counts as
   running, so `suspend` waits `toolWait` for it and then cuts it, leaving
@@ -1383,7 +1383,7 @@ again from the answer. The answer resumes the run with no repeated call and
 nothing held in memory. With the built-ins off, the tool cost doesn't change
 (T4).
 
-Tested in `Tests/AriaTests/Agent/BuiltInToolsTests.swift` (deterministic,
+Tested in `Tests/HalyardTests/Agent/BuiltInToolsTests.swift` (deterministic,
 Linux):
 
 - `ask_user` ends the turn after one model call. The saved turn is
@@ -1411,7 +1411,7 @@ side-effecting call parks, the user is told, and their answer resumes the
 parked run. Result: 0 self-approved calls, and the run resumes from the
 answer.
 
-`Tests/AriaTests/Agent/ApprovalInboxTests.swift` (deterministic, Linux):
+`Tests/HalyardTests/Agent/ApprovalInboxTests.swift` (deterministic, Linux):
 
 - **Park and resume.** A `Session` with `SessionParts(inbox:)` and gate
   `.auto` parks `mail__send`. The turn stops after the step (H3 cut turn).
@@ -1447,7 +1447,7 @@ fill the parent's window. With `delegate`, the parent's requests stay under
 60% of a 4K window, the digest is ≤ 200 tokens, and the total calls stay
 within the turn's budget.
 
-`Tests/AriaTests/Agent/DelegationTests.swift` (deterministic, Linux), three
+`Tests/HalyardTests/Agent/DelegationTests.swift` (deterministic, Linux), three
 fetches of about 4,000 characters each:
 
 | | Direct (control) | Delegated |
@@ -1480,7 +1480,7 @@ model.
 **Device (Mac, Examples/MLXProof, Qwen2.5 1.5B 4-bit, 12-turn chat, 2 rounds,
 three interleaved arms, at 491d3c9):**
 
-| | AriaMLX, reuse | AriaMLX, no reuse | Apple MLXLanguageModel |
+| | HalyardMLX, reuse | HalyardMLX, no reuse | Apple MLXLanguageModel |
 | --- | --- | --- | --- |
 | First token at turn 12 (ms) | 865, 255 | 2,040, 1,447 | 1,804, 1,718 |
 | First token over turns 1→12 | flat at 0.2–0.4 s, up to 0.9 s after long replies | 0.26 → 1.4–2.0 s | 0.24 → 1.7–1.8 s |
@@ -1513,7 +1513,7 @@ Open:
 
 ## Known issues
 
-`Tests/AriaTests/Eval/KnownIssueRegressionTests.swift` pins confirmed bugs as
+`Tests/HalyardTests/Eval/KnownIssueRegressionTests.swift` pins confirmed bugs as
 Swift Testing `withKnownIssue` tests. They pass while the bug exists and fail
 the moment it is fixed, which is the signal to delete the wrapper and keep the
 test as a regression guard. None are open today: R2b is an unwrapped
@@ -1655,7 +1655,7 @@ Full-tier numbers for avyra-today:
   `ToolResultStore`, and `read_tool_result` pages or searches it (S16).
 
 - **Tool results got cut from their calls (S12, fixed).** This is what broke the
-  device. FoundationModels runs tools itself, so Aria saves such a turn as
+  device. FoundationModels runs tools itself, so Halyard saves such a turn as
   the user message, one reply carrying the calls, then the results.
   Summarization keeps the last four *messages* and the window the last
   sixteen, so the cut can land between a call and its result, and the request
@@ -1696,9 +1696,9 @@ and tests pass and every deterministic verdict matches Linux.
   user: the cut had kept a tool result and dropped its call. A request that
   merely opens with a reply (S12b) was not what failed.
 - **Large results (S13).** FoundationModels runs a tool inside its own
-  session, so the result goes straight to the model and never meets Aria's
+  session, so the result goes straight to the model and never meets Halyard's
   window or assembler; Avyra's `MCPToolFMBridge` returns the server's text
-  whole. Raw 50 and 500 KB results failed every time. Cut to Aria's
+  whole. Raw 50 and 500 KB results failed every time. Cut to Halyard's
   per-result limit inside the bridge, most turns worked, but slowly: about
   10–17 s per turn, p95 26–59 s, and 2 of 8 still overflowed.
 - **Latency grows with the chat.** History only: about 1.5 s per turn at the
@@ -1960,7 +1960,7 @@ tool that throws gave a failed result and the turn answered in
   answered tool turn seen (about 25 s, a 500 KB digest on a warm Mac), but
   has not been measured on a hot phone. Answering from results after a
   stall still costs the 30 s.
-- **S15c** (device, measured): Aria's heuristic is off in both directions.
+- **S15c** (device, measured): Halyard's heuristic is off in both directions.
   On FoundationModels a single tool costs 2.0× the estimate (1.65× in
   Avyra's bridge shape), six tools about 1.0×, and 200 tools 0.69× (0.94×).
   The 46-token estimate for the system prompt measured 85. There is a fixed
@@ -1976,10 +1976,10 @@ tool that throws gave a failed result and the turn answered in
   device would show whether carded tools are still called with the right
   arguments.
 
-- **S13** (device, fixed in Aria, confirmed on the Mac): a tool that
+- **S13** (device, fixed in Halyard, confirmed on the Mac): a tool that
   FoundationModels calls itself handed its whole result to the model.
   `FoundationModelsProvider` now wraps every tool it gives its session with
-  its `toolResultPolicy`, so bridges built outside Aria (`MCPToolFMBridge`,
+  its `toolResultPolicy`, so bridges built outside Halyard (`MCPToolFMBridge`,
   `JSPluginFMBridge`, workflows) are bounded without changes.
 - **S12 on device** (fixed on Linux, device run pending): the isolation
   test (`testTokenizeIsolationOnDevice`) should now pass every stack for 30
@@ -2024,22 +2024,22 @@ tool that throws gave a failed result and the turn answered in
 
 ```bash
 bundle exec fastlane harness_evals                                  # quick tier, with the rest of the eval
-ARIA_STRESS_REPORT=/tmp/stress.md bundle exec fastlane harness_evals  # also writes its report
+HALYARD_STRESS_REPORT=/tmp/stress.md bundle exec fastlane harness_evals  # also writes its report
 bundle exec fastlane harness_stress                                 # Mac: full tier, then the on-device model
 bundle exec fastlane harness_stress device:false                    # Mac: full tier only
-ARIA_STRESS_DEVICE_TURNS=1000 ARIA_STRESS_DEVICE_REPORT=/tmp/device.md bundle exec fastlane harness_stress
+HALYARD_STRESS_DEVICE_TURNS=1000 HALYARD_STRESS_DEVICE_REPORT=/tmp/device.md bundle exec fastlane harness_stress
 ```
 
 The device runs take minutes (a 200-turn chat is 200 real model calls). The
 runner changes after the first Mac run (isolation test, bounded results,
 full errors with request shapes) ran on macOS once `GenerationOptions` was
-qualified as `Aria.GenerationOptions`, which the branch now does.
+qualified as `Halyard.GenerationOptions`, which the branch now does.
 
 ## Running
 
 ```bash
 bundle exec fastlane harness_evals                       # prints the report
-ARIA_EVAL_REPORT=/tmp/report.md bundle exec fastlane harness_evals  # also writes it
+HALYARD_EVAL_REPORT=/tmp/report.md bundle exec fastlane harness_evals  # also writes it
 ```
 
 `core_tests` runs the same tests as part of the Linux suite.
@@ -2053,7 +2053,7 @@ ARIA_EVAL_REPORT=/tmp/report.md bundle exec fastlane harness_evals  # also write
    the claim, and an `assess` that returns `inconclusive` when the arm cannot
    exercise the claim (for example no memory store).
 3. To compare a fix, add a `CandidateFix` and an arm that turns it on.
-4. When a fix lands in `Sources/Aria`, delete its candidate, unwrap its
+4. When a fix lands in `Sources/Halyard`, delete its candidate, unwrap its
    known-issue test, re-run the eval, and replace the baseline table here with
    a note on what moved.
 

@@ -1,6 +1,6 @@
 ---
 name: Bug report
-about: Aria misbehaves — agent stalls, tool fails, provider drops a stream, etc.
+about: Halyard misbehaves — agent stalls, tool fails, provider drops a stream, etc.
 title: ''
 labels: bug
 assignees: ''
@@ -14,7 +14,7 @@ assignees: ''
      string verbatim if you have one. -->
 
 **Repro**
-<!-- The smallest Swift snippet (or `swift run AriaCLI` invocation) that
+<!-- The smallest Swift snippet (or `swift run HalyardCLI` invocation) that
      triggers the bug. Less is more — we'd rather fix a 10-line example
      than guess at a 100-line one. -->
 
@@ -24,14 +24,14 @@ assignees: ''
 
 **Environment**
 
-- Aria version: <!-- e.g. 0.1.3 or commit SHA -->
+- Halyard version: <!-- e.g. 0.1.3 or commit SHA -->
 - Swift toolchain: <!-- `swift --version` output -->
 - Platform: <!-- macOS / iOS / Linux, version -->
 - Trait flags: <!-- `MLX`, `VoiceKokoro`, none -->
 - LLM provider: <!-- FoundationModels / MLX / OpenAI / Anthropic / Gemini -->
 
 **Logs**
-<!-- swift-log output, OSLog dump, or AriaCLI stderr. Wrap in a
+<!-- swift-log output, OSLog dump, or HalyardCLI stderr. Wrap in a
      <details> block if it's long. -->
 
 <details>

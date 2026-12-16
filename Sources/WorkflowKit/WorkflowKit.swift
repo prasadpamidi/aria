@@ -3,7 +3,7 @@ import Foundation
 // MARK: - WorkflowKitInfo
 
 /// Versioning sentinel for the `WorkflowKit` library. Used the same
-/// way `AriaInfo.version` is used at the Aria-core layer — a tiny
+/// way `HalyardInfo.version` is used at the Halyard-core layer — a tiny
 /// always-present symbol so consumers (and the smoke test) have
 /// something concrete to link and reference even before the full
 /// surface lands.

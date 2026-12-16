@@ -1,11 +1,11 @@
-import Aria
 import Foundation
+import Halyard
 
 // MARK: - AgentRunEvent
 
 /// The avyra-level event stream a run surfaces to the UI / Live
-/// Activity. Maps aria's `AgentEvent` 1:1 where it can and adds the
-/// run-lifecycle events aria doesn't model: checkpoint writes,
+/// Activity. Maps Halyard's `AgentEvent` 1:1 where it can and adds the
+/// run-lifecycle events Halyard doesn't model: checkpoint writes,
 /// approval parking, pause, and a terminal `finished`/`failed` that
 /// folds in the accumulated output.
 public enum AgentRunEvent: Sendable {

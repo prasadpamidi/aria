@@ -1,7 +1,7 @@
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="Assets/aria-lockup-dark.svg">
-    <img src="Assets/aria-lockup-light.svg" alt="Aria" height="64">
+    <source media="(prefers-color-scheme: dark)" srcset="Assets/halyard-lockup-dark.svg">
+    <img src="Assets/halyard-lockup-light.svg" alt="Halyard" height="64">
   </picture>
 </p>
 
@@ -14,7 +14,11 @@
 
 **Agents that run on the user's device, and survive contact with a 4,096-token window.**
 
-Aria is a Swift library for building agent-driven apps on Apple platforms. The
+> **Renamed from Aria in 0.14.0.** Modules are now `Halyard`, `HalyardApple`,
+> `HalyardMLX` and so on; `AgentKit` and `WorkflowKit` keep their names. See the
+> [migration notes](CHANGELOG.md) for the one-line import change.
+
+Halyard is a Swift library for building agent-driven apps on Apple platforms. The
 default path runs on-device via FoundationModels or MLX; the same `Agent` surface
 drives OpenAI / Anthropic / Gemini when you need to reach further.
 
@@ -30,7 +34,7 @@ for try await event in agent.stream(.message(.user("What's the weather in Berlin
 }
 ```
 
-That much you could write against Apple's API directly. What Aria adds is
+That much you could write against Apple's API directly. What Halyard adds is
 everything that goes wrong afterwards.
 
 ## The number
@@ -39,7 +43,7 @@ Same six tasks, same on-device model, same prompts. One arm is a bare
 `FoundationModelsProvider`; the other adds a context assembler and a per-turn
 tool budget. Three trials of the corpus each:
 
-| tool surface | bare provider | with Aria's context layer |
+| tool surface | bare provider | with Halyard's context layer |
 |---|---|---|
 | 12 tools — fits the window | **83%** | 78% |
 | 50 tools — does not fit | **0%** (every turn refused) | **83%** |
@@ -68,10 +72,10 @@ cases to see", not "no effect".
 The second row is the reason this package exists. Connect one MCP server and
 fifty tools arrive at once; the request crosses 4,096 tokens and
 FoundationModels throws `exceededContextWindowSize` rather than truncating.
-Not a worse answer — no answer, on every single turn. That is the wall Aria
+Not a worse answer — no answer, on every single turn. That is the wall Halyard
 is built for, and the crossover is the whole story.
 
-Run it yourself: `ARIA_RUN_EVALS=1 swift test --filter TaskEvalTests`.
+Run it yourself: `HALYARD_RUN_EVALS=1 swift test --filter TaskEvalTests`.
 
 ## Why this exists
 
@@ -81,7 +85,7 @@ memory store, and a 4,096-token ceiling that **refuses** rather than truncates.
 Every item below is a failure observed in a shipping app, and the fix is in the
 box:
 
-| What goes wrong | What Aria does |
+| What goes wrong | What Halyard does |
 |---|---|
 | Request refused at 4,096 tokens, whole turn lost | `ContextAssembler` budgets prompt + tools + history together, and reports where every token went |
 | 30 tools in the prompt; the model calls the wrong one | `ToolSelector` ranks per turn — lexical, embedding, or fused |
@@ -96,7 +100,7 @@ carry the traces.
 ## Measure it, don't trust it
 
 Tool selection is the part most likely to be wrong for *your* tool surface, so
-`AriaTesting` ships the harness rather than just the numbers:
+`HalyardTesting` ships the harness rather than just the numbers:
 
 ```swift
 let report = await ToolSelectionEval(corpus: myTools, cases: myQueries)
@@ -146,7 +150,7 @@ thing you only learn by measuring, which is why the harness ships.
   regression tests.
 
 Core is platform-agnostic and builds on Linux. Apple-specific implementations
-live in `AriaApple`.
+live in `HalyardApple`.
 
 > **Status:** 0.x and moving. Used in production by two apps. Breaking changes
 > land on minor versions and are listed in the release notes.
@@ -184,7 +188,7 @@ live in `AriaApple`.
                    └─────────────┬────────────────────┘
                                  ▼
         ┌────────────────────────────────────────────────────────┐
-        │                       Aria (core)                      │
+        │                       Halyard (core)                      │
         │  Layer 6:  StateGraph     (optional graphs)            │
         │  Layer 5:  Agent          (tool-calling loop)          │
         │  Layer 4:  Memory         (history, vectors)           │
@@ -195,7 +199,7 @@ live in `AriaApple`.
                                  ▲
                                  │ binds to platform-specific impls
         ┌────────────────────────┴───────────────────────────────┐
-        │  AriaApple   AriaMLX*   AriaVoice   AriaVoiceKokoro*   │
+        │  HalyardApple   HalyardMLX*   HalyardVoice   HalyardVoiceKokoro*   │
         │  ──────────  ────────   ─────────   ─────────────────  │
         │  FoundationModels      Speech + AVSpeech    Kokoro 82M │
         │  GRDB memory           STT/TTS              TTS        │
@@ -203,32 +207,32 @@ live in `AriaApple`.
         └────────────────────────────────────────────────────────┘
 ```
 
-**Mental model:** the bottom (`Aria` core) is platform-agnostic
+**Mental model:** the bottom (`Halyard` core) is platform-agnostic
 and Linux-buildable; the platform tier binds it to Apple APIs;
 **WorkflowKit + AgentKit** are two peer runtimes sitting above
 that — `WorkflowKit` runs *recipes you wrote*, `AgentKit` runs
-*goals you delegated*. Both compose Aria's `Agent` loop +
+*goals you delegated*. Both compose Halyard's `Agent` loop +
 middleware; both call into `CapabilityBroker` for native side
 effects. Host apps pick either or both.
 
-Within Aria, a layer depends only on layers below. See
+Within Halyard, a layer depends only on layers below. See
 [`docs/architecture.md`](docs/architecture.md).
 
 ## Package layout
 
 ```
 Sources/
-├── Aria/                Layers 1–6, platform-agnostic (Linux-buildable)
-├── AriaTesting/         Mocks, fixtures, SessionReplayer
-├── AriaApple/           FoundationModels + GRDB-backed memory (Apple-only)
-├── AriaTools/           Cross-platform tool implementations (HTTP, JSON, Regex, …)
-├── AriaToolsJS/         JavaScriptCore-sandboxed user plugin runtime
-├── AriaVoice/           Speech.framework STT + AVSpeechSynthesizer TTS
-├── AriaMLX/             MLX-backed LLMProvider          (opt-in via `MLX` trait)
-├── AriaVoiceKokoro/     On-device Kokoro 82M TTS        (opt-in via `VoiceKokoro` trait)
+├── Halyard/                Layers 1–6, platform-agnostic (Linux-buildable)
+├── HalyardTesting/         Mocks, fixtures, SessionReplayer
+├── HalyardApple/           FoundationModels + GRDB-backed memory (Apple-only)
+├── HalyardTools/           Cross-platform tool implementations (HTTP, JSON, Regex, …)
+├── HalyardToolsJS/         JavaScriptCore-sandboxed user plugin runtime
+├── HalyardVoice/           Speech.framework STT + AVSpeechSynthesizer TTS
+├── HalyardMLX/             MLX-backed LLMProvider          (opt-in via `MLX` trait)
+├── HalyardVoiceKokoro/     On-device Kokoro 82M TTS        (opt-in via `VoiceKokoro` trait)
 ├── WorkflowKit/         Workflow runtime + CapabilityBroker + skills + plugin steps
 ├── AgentKit/            Agent runtime + AgentDefinition + ProposeTool + checkpoints
-└── AriaCLI/             Demo CLI — records a run, prints the bundle, replays it
+└── HalyardCLI/             Demo CLI — records a run, prints the bundle, replays it
 ```
 
 WorkflowKit and AgentKit are independent of each other; either
@@ -237,13 +241,13 @@ deterministic tile-tap tasks, agents for delegated goals.
 
 ## Traits — opt-in heavy dependencies
 
-Aria exposes two SPM traits (SE-0480, Swift 6.1+) for code paths
+Halyard exposes two SPM traits (SE-0480, Swift 6.1+) for code paths
 with large transitive dependency graphs:
 
 | Trait | Pulls in | Enables |
 | --- | --- | --- |
-| `MLX` | `mlx-swift-lm`, `swift-huggingface-mlx`, `swift-transformers-mlx` | `AriaMLX` — on-device LLM via MLX |
-| `VoiceKokoro` | `kokoro-ios`, `mlx-swift`, `MLXUtilsLibrary` | `AriaVoiceKokoro` — Kokoro 82M TTS |
+| `MLX` | `mlx-swift-lm`, `swift-huggingface-mlx`, `swift-transformers-mlx` | `HalyardMLX` — on-device LLM via MLX |
+| `VoiceKokoro` | `kokoro-ios`, `mlx-swift`, `MLXUtilsLibrary` | `HalyardVoiceKokoro` — Kokoro 82M TTS |
 
 Neither trait is on by default. SwiftPM still resolves the
 dependency packages (they appear in `Package.resolved`), but the
@@ -256,13 +260,13 @@ Enable from a consumer's `Package.swift`:
 ```swift
 .package(
     url: "https://github.com/prasadpamidi/aria.git",
-    from: "0.1.0",
+    from: "0.14.0",
     traits: ["MLX", "VoiceKokoro"]
 )
 ```
 
 Or in an Xcode project's "Add Package Dependency" dialog — tick
-the trait checkboxes when adding Aria.
+the trait checkboxes when adding Halyard.
 
 ## Building the SDK
 
@@ -280,8 +284,8 @@ bundle exec fastlane quality                    # swiftformat + swiftlint
 ## Quick start
 
 ```swift
-import Aria
-import AriaApple
+import Halyard
+import HalyardApple
 
 let storage = try GRDBStorage()
 let timeKit = registerFoundationModelsTool(CurrentTimeTool())
@@ -306,13 +310,13 @@ for try await event in agent.stream(.message(.user("What's the time in Tokyo?"))
 
 ### Custom Apple language models (iOS 27+)
 
-`AriaApple` accepts any Foundation Models `LanguageModel`, so an app can run a
+`HalyardApple` accepts any Foundation Models `LanguageModel`, so an app can run a
 Core AI model through the same `LLMProvider`, agent, tool, memory, and middleware
 surfaces as Apple's system model:
 
 ```swift
-import Aria
-import AriaApple
+import Halyard
+import HalyardApple
 import CoreAILanguageModels
 import FoundationModels
 
@@ -328,7 +332,7 @@ let provider = FoundationModelsProvider(
 ```
 
 The app owns the Core AI package dependency, model resources, device-eligibility
-checks, and fallback policy. Aria depends only on Foundation Models protocols and
+checks, and fallback policy. Halyard depends only on Foundation Models protocols and
 does not silently replace an injected model when it cannot load or execute.
 
 ### Production-grade middleware stack
@@ -338,8 +342,8 @@ durable memory layer. Compose the built-in middlewares — order matters
 (load → summarize → window → recall → extract):
 
 ```swift
-import Aria
-import AriaApple
+import Halyard
+import HalyardApple
 
 let storage = try GRDBStorage()
 let embedder = NLEmbeddingEmbedder()!
@@ -391,7 +395,7 @@ try await HistoryRetentionPolicy(maxThreadAgeDays: 90, maxThreadCount: 20)
 `Agent.respond(_:as:)` works against FoundationModels **and** any cloud
 `LLMProvider` — the agent layer derives the schema from the `Generable`
 type and injects it as `ResponseFormat.schema(...)` (or `.rawSchema(...)`
-for opaque JSON Schemas that don't round-trip through Aria's typed
+for opaque JSON Schemas that don't round-trip through Halyard's typed
 `JSONSchema`):
 
 ```swift
@@ -415,8 +419,8 @@ for try await event in agent.respond(.message(.user("Suggest something fun")),
 A complete record + replay loop in 20 lines (cross-platform, no Apple deps):
 
 ```swift
-import Aria
-import AriaTesting
+import Halyard
+import HalyardTesting
 
 // 1. Record an agent run
 let recorder = SessionRecorder()
@@ -440,12 +444,12 @@ let replayedAgent = Agent(config: AgentConfig(provider: replay, tools: [], threa
 Run the same flow as a CLI demo:
 
 ```bash
-swift run AriaCLI    # records, prints the JSON bundle, replays it
+swift run HalyardCLI    # records, prints the JSON bundle, replays it
 ```
 
 ## Remote-LLM orchestration
 
-Aria's `Agent` and `WorkflowKit` runtime accept any `LLMProvider`
+Halyard's `Agent` and `WorkflowKit` runtime accept any `LLMProvider`
 conformer — the on-device FoundationModels / MLX providers are the
 default path, but cloud OpenAI / Anthropic / Gemini /
 OpenAI-compatible endpoints work the same way. A workflow step
@@ -476,7 +480,7 @@ Known limitations / pending work:
   schema-level adapter per provider.
 - **Streaming semantics** vary by provider (OpenAI's chunked
   `data:` SSE vs Anthropic's event-typed SSE vs Gemini's protobuf
-  responses). Aria normalizes to a single `ProviderEvent` stream;
+  responses). Halyard normalizes to a single `ProviderEvent` stream;
   edge cases like mid-stream tool calls in newer Anthropic
   `tool_use` events are still being hardened.
 - **MCP servers** are integrated as a tool surface but rate
@@ -495,8 +499,8 @@ resolver shape and a worked OpenAI + on-device hybrid example.
 swift build                                # build the package (default traits)
 swift build --traits MLX,VoiceKokoro       # build with the heavy traits
 swift test                                 # run all tests
-swift test --filter AriaTests              # core tests (Linux-safe)
-swift run AriaCLI                          # run the CLI demo
+swift test --filter HalyardTests              # core tests (Linux-safe)
+swift run HalyardCLI                          # run the CLI demo
 ```
 
 ### Local setup (one-time)
@@ -515,7 +519,7 @@ Routine work goes through Fastlane lanes:
 bundle exec fastlane package_build         # swift build (default traits)
 bundle exec fastlane package_build_all     # all trait variants
 bundle exec fastlane package_tests         # swift test
-bundle exec fastlane cli_demo              # swift run AriaCLI
+bundle exec fastlane cli_demo              # swift run HalyardCLI
 bundle exec fastlane lint                  # SwiftLint
 bundle exec fastlane format                # SwiftFormat (in place)
 bundle exec fastlane quality               # format --lint + lint
@@ -526,7 +530,7 @@ See [`AGENTS.md`](AGENTS.md) for the full lane reference.
 
 ## Documentation
 
-- [`docs/overview.md`](docs/overview.md) — what Aria is, who it's for
+- [`docs/overview.md`](docs/overview.md) — what Halyard is, who it's for
 - [`docs/principles.md`](docs/principles.md) — architectural principles
 - [`docs/architecture.md`](docs/architecture.md) — layered design and module layout
 - [`docs/traits.md`](docs/traits.md) — SPM traits (MLX, VoiceKokoro)
@@ -542,7 +546,7 @@ See [`AGENTS.md`](AGENTS.md) for the full lane reference.
 
 ## Contributing
 
-See [`CONTRIBUTING.md`](CONTRIBUTING.md) and [`AGENTS.md`](AGENTS.md). Aria is a clean-room implementation; please read [`NOTICE.md`](NOTICE.md) before contributing.
+See [`CONTRIBUTING.md`](CONTRIBUTING.md) and [`AGENTS.md`](AGENTS.md). Halyard is a clean-room implementation; please read [`NOTICE.md`](NOTICE.md) before contributing.
 
 ## License
 

@@ -1,6 +1,6 @@
 # Harness internals: one turn, end to end
 
-This is how Aria runs one chat turn on a phone, piece by piece, and why
+This is how Halyard runs one chat turn on a phone, piece by piece, and why
 each piece is there. [architecture.md](architecture.md) says where the
 code lives; this says what happens when a user taps Send.
 
@@ -51,7 +51,7 @@ App ─► Harness ─► Session (one per thread, one turn at a time)
                     ▼
                Provider stream under RunawayGuard + RepeatGuard
                     │  FoundationModels / Private Cloud Compute /
-                    │  MLX (Apple engine or AriaMLX + prefix cache) / cloud
+                    │  MLX (Apple engine or HalyardMLX + prefix cache) / cloud
                     ▼
                tool calls ─► ToolInvocationPipeline
                     │  guardrails ► count ► required args ► gate
@@ -80,7 +80,7 @@ waiting on, and `resume()` writes back calls an earlier run left open.
 
 At the start of a turn the session reads `DeviceConditions` once:
 thermal state, Low Power Mode, available memory, network and whether
-the app is in front. `AriaApple.SystemDeviceConditions` reads the real
+the app is in front. `HalyardApple.SystemDeviceConditions` reads the real
 values; tests use `FixedDeviceConditions`.
 
 `ModelRouter` turns those, and the size of the conversation, into a
@@ -141,7 +141,7 @@ tokens. The heuristic alone was off by 0.69x to 2x.
 | `FoundationModelsProvider` | on device | Runs tools in its own session; every session tool is wrapped by the pipeline; keeps its model session warm across turns (H2); reply cap 768 tokens |
 | `PrivateCloudComputeProvider` | Apple servers | Same session model and pipeline, larger window; quota and rate errors map to cooldown |
 | `AppleMLX` (`MLXEngine.apple`) | on device, iOS/macOS 27 | Apple's `MLXLanguageModel` behind the FoundationModels provider: same transcript, tools and guards |
-| `MLXProvider` (`MLXEngine.aria`) | on device | Aria's own MLX loop; reuses the prompt prefix's KV cache across turns (H4); fallback below 27 |
+| `MLXProvider` (`MLXEngine.halyard`) | on device | Halyard's own MLX loop; reuses the prompt prefix's KV cache across turns (H4); fallback below 27 |
 | Cloud providers | server | Through `TieredLLMProvider` and the router |
 
 Every stream runs under two guards:
@@ -161,7 +161,7 @@ instead (D3b).
 
 ### 6. The tool invocation pipeline (G1–G7)
 
-Every tool call takes one path, whether Aria's loop runs it or the
+Every tool call takes one path, whether Halyard's loop runs it or the
 provider's own session does:
 
 1. **Guardrails, before the call (G7).** Rules, not model calls: block,
@@ -251,6 +251,6 @@ Large MCP results go through the same digest path as any other tool.
 
 The open hypotheses live in [evals.md](evals.md#open-hypotheses). The
 largest remaining items: wiring the session, router, device conditions,
-inbox and shared caches into Avyra once Aria is released; testing
+inbox and shared caches into Avyra once Halyard is released; testing
 Private Cloud Compute with a signed, entitled app; and the per-reply
 re-prefill on MLX (H4b).

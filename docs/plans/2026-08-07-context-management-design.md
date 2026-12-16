@@ -2,7 +2,7 @@
 
 **Status:** proposed
 **Date:** 2026-08-07
-**Affects:** `Aria` (core), `AriaMLX`, and every consumer — Avyra, Niora, future apps
+**Affects:** `Halyard` (core), `HalyardMLX`, and every consumer — Avyra, Niora, future apps
 
 ## Why this exists
 
@@ -12,7 +12,7 @@ four-word greeting ("How is it going?") answered with a fabricated user
 profile.
 
 The immediate cause turned out to be prompt construction, not model
-quality. But investigating it surfaced a structural problem: **Aria has
+quality. But investigating it surfaced a structural problem: **Halyard has
 no working notion of a context budget.** The component named for the job
 cannot see most of what it is supposed to budget.
 
@@ -51,7 +51,7 @@ while it runs where it runs.
 `ProviderCapabilities.maxContextTokens` is populated by every provider
 and read by nobody. A repository-wide search returns only assignments.
 
-Worse, the value would be misleading if used. `AriaMLX` populates it
+Worse, the value would be misleading if used. `HalyardMLX` populates it
 from the model's `config.json`, so LFM2.5 reports 128,000 — its trained
 maximum, not a number achievable on a phone, where KV cache is bounded
 by memory long before the model's architecture is.
@@ -106,10 +106,10 @@ the content we most need to count.
 ### F7 — The defect is not app-specific
 
 Niora reproduces it independently at
-`iOS/Niora/LLMs/Aria/AriaContext.swift:107`, using the same
+`iOS/Niora/LLMs/Halyard/HalyardContext.swift:107`, using the same
 `HistoryWindowMiddleware(maxTurns: 16, maxTokens: 4000)` with the same
 blindness. Any future consumer wiring the documented pattern inherits
-it. **The fix belongs in Aria, not in the apps.**
+it. **The fix belongs in Halyard, not in the apps.**
 
 ## Design
 
@@ -201,8 +201,8 @@ Two correctness requirements that outrank ranking quality:
    selection. Gateway tools such as `load_skill` are self-defeating to
    retrieve away.
 
-`maxTools` is a plain integer on the budget. Aria core does not know
-about `MLXModelReliability` — that is an `AriaMLX` concept, and core
+`maxTools` is a plain integer on the budget. Halyard core does not know
+about `MLXModelReliability` — that is an `HalyardMLX` concept, and core
 must not depend on it. The **consumer** maps tier to number
 (`.low` → 5, `.medium` → 12, `.high` → nil). This makes F4's tier
 load-bearing without leaking MLX types into core.
@@ -226,7 +226,7 @@ no longer crowd out the conversation.
 **Phrasing.** Guidance is rewritten in positive, imperative form and
 kept short. For low-capability profiles the assembler may reduce it to a
 single line. The current four sentences of negation are precisely what
-sub-2B models fail at, by Aria's own documentation.
+sub-2B models fail at, by Halyard's own documentation.
 
 **Embeddings.** `Embedder` is already a protocol, so
 LFM2.5-Embedding-350M is a conforming implementation once
@@ -242,19 +242,19 @@ before anyone flips the default — not after.
 `HistoryWindowMiddleware` remains public and functional, marked
 deprecated only once the assembler path has proven out.
 
-This matters because consumers pin Aria by `exactVersion`. A breaking
+This matters because consumers pin Halyard by `exactVersion`. A breaking
 change here would be self-inflicted.
 
 Order:
 
-1. **Aria core** — `ContextBudget`, `ContextAssembler` + default,
+1. **Halyard core** — `ContextBudget`, `ContextAssembler` + default,
    `TokenCounter`, `ToolSelector` + lexical, `ToolDefinition.promptGuidance`.
-2. **AriaMLX** — `usableContextTokens` on catalog entries.
-3. **Aria core** — RAG candidates in state, behind the assembler path.
+2. **HalyardMLX** — `usableContextTokens` on catalog entries.
+3. **Halyard core** — RAG candidates in state, behind the assembler path.
 4. **Avyra** — adopt the assembler; map reliability to `maxTools`; move
    the memory policy onto `RememberTool`; delete the hand-written policy
    block; gate JS/MCP tools from the Tools screen.
-5. **Niora** — adopt at `AriaContext.swift`.
+5. **Niora** — adopt at `HalyardContext.swift`.
 6. **Later** — `ColBERTToolSelector`, LFM2.5 embedder, `find_tools`
    escape hatch.
 

@@ -1,7 +1,7 @@
 #if canImport(FoundationModels)
     @testable import AgentKit
-    import Aria
-    import AriaTesting
+    import Halyard
+    import HalyardTesting
     import Foundation
     import Testing
     import WorkflowKit

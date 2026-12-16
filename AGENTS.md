@@ -1,14 +1,14 @@
-# AGENTS.md — Guidance for AI Agents Working on Aria
+# AGENTS.md — Guidance for AI Agents Working on Halyard
 
-This document is the primary guide for AI coding assistants (Claude, Copilot, Cursor, Codex, etc.) contributing to the Aria codebase. It describes the project, the architecture, the conventions, and the rules that contributors — human or otherwise — must follow.
+This document is the primary guide for AI coding assistants (Claude, Copilot, Cursor, Codex, etc.) contributing to the Halyard codebase. It describes the project, the architecture, the conventions, and the rules that contributors — human or otherwise — must follow.
 
-> **Independence statement (read this first).** Aria is an independent design and implementation. Do not copy, paste, or transliterate code or documentation from LangChain.js, LangGraph.js, Python LangChain, LlamaIndex, or any other agent/LLM framework. See [NOTICE.md](NOTICE.md) for the full statement. If you are unsure whether something would constitute copying, ask before producing it.
+> **Independence statement (read this first).** Halyard is an independent design and implementation. Do not copy, paste, or transliterate code or documentation from LangChain.js, LangGraph.js, Python LangChain, LlamaIndex, or any other agent/LLM framework. See [NOTICE.md](NOTICE.md) for the full statement. If you are unsure whether something would constitute copying, ask before producing it.
 
-## What Aria is
+## What Halyard is
 
-Aria is a Swift library for building agent-driven applications that run on-device on Apple platforms. It provides a tool-calling agent runtime, a clean abstraction over local LLMs (FoundationModels, MLX, Core ML), memory primitives, and an optional graph orchestration layer.
+Halyard is a Swift library for building agent-driven applications that run on-device on Apple platforms. It provides a tool-calling agent runtime, a clean abstraction over local LLMs (FoundationModels, MLX, Core ML), memory primitives, and an optional graph orchestration layer.
 
-The core (`Aria` target) is platform-agnostic and builds on Linux. Apple-specific implementations live in `AriaApple`.
+The core (`Halyard` target) is platform-agnostic and builds on Linux. Apple-specific implementations live in `HalyardApple`.
 
 For the full design, read `docs/` in this order:
 
@@ -25,16 +25,16 @@ For the full design, read `docs/` in this order:
 aria/
 ├── docs/                       Architecture & design documentation
 ├── Sources/
-│   ├── Aria/                   Layer 1–6, platform-agnostic (Linux-buildable)
-│   ├── AriaTesting/            Mocks, fixtures, test helpers
-│   ├── AriaApple/              Apple-specific implementations
-│   └── AriaTools/              Cross-platform tool implementations
+│   ├── Halyard/                   Layer 1–6, platform-agnostic (Linux-buildable)
+│   ├── HalyardTesting/            Mocks, fixtures, test helpers
+│   ├── HalyardApple/              Apple-specific implementations
+│   └── HalyardTools/              Cross-platform tool implementations
 ├── Tests/
-│   ├── AriaTests/              Run on Linux + Apple
-│   └── AriaAppleTests/         Run on Apple only
+│   ├── HalyardTests/              Run on Linux + Apple
+│   └── HalyardAppleTests/         Run on Apple only
 ├── Apps/
-│   ├── AriaCLI/                CLI demo (executable target)
-│   └── AvyraApp/               Avyra — the SwiftUI iOS app built on Aria
+│   ├── HalyardCLI/                CLI demo (executable target)
+│   └── AvyraApp/               Avyra — the SwiftUI iOS app built on Halyard
 ├── Package.swift
 ├── README.md
 ├── LICENSE
@@ -53,16 +53,16 @@ CI, and vice versa. Do not invoke `swift build`, `swift test`, or
 `xcodebuild` directly; use the lane instead.
 
 ```bash
-# Package — Swift Package (core + AriaApple + AriaTesting + AriaTools)
+# Package — Swift Package (core + HalyardApple + HalyardTesting + HalyardTools)
 bundle exec fastlane package_build       # build all targets
 bundle exec fastlane package_tests       # run all tests
-bundle exec fastlane package_tests_ios   # all tests on an iOS simulator (Mac only; device:'iPhone 17 Pro', only:'AriaTests')
+bundle exec fastlane package_tests_ios   # all tests on an iOS simulator (Mac only; device:'iPhone 17 Pro', only:'HalyardTests')
 bundle exec fastlane core_tests          # core tests only (Linux-safe)
 bundle exec fastlane harness_evals       # harness eval report, quick stress tier + known-issue tests (Linux-safe)
 bundle exec fastlane harness_stress      # heavy stress tier + on-device model runs (Mac only)
 bundle exec fastlane cli_demo            # run the CLI demo
 
-# App — Avyra (iOS, depends on Aria)
+# App — Avyra (iOS, depends on Halyard)
 bundle exec fastlane app_local_build                                  # build for generic iOS Simulator
 bundle exec fastlane app_local_build device:'iPhone 17 Pro' clean:true # named device, clean build
 bundle exec fastlane app_tests                                        # run Avyra tests on Simulator (named device required)
@@ -121,9 +121,9 @@ The pre-commit hook runs `swiftformat --lint` and `swiftlint --strict` against s
 
 ## The platform boundary (CRITICAL)
 
-The `Aria` target compiles, links, and tests on Linux. This is the single most important architectural rule.
+The `Halyard` target compiles, links, and tests on Linux. This is the single most important architectural rule.
 
-**Banned in `Aria`:**
+**Banned in `Halyard`:**
 - `import UIKit`, `import AppKit`, `import SwiftUI`, `import WatchKit`
 - `import FoundationModels`, `import CoreML`, `import NaturalLanguage`
 - `import Combine` (use `AsyncSequence`)
@@ -136,7 +136,7 @@ The `Aria` target compiles, links, and tests on Linux. This is the single most i
 - `NSRegularExpression` (use Swift `Regex`)
 - `DispatchQueue` (use Swift Concurrency)
 
-**Allowed in `Aria`:**
+**Allowed in `Halyard`:**
 - Swift Standard Library
 - Swift Concurrency (`Task`, `actor`, `AsyncSequence`, `AsyncStream`, `AsyncThrowingStream`, `Sendable`)
 - `Codable`, `Data`, `URL`, `Date`, `UUID`, `ContinuousClock`, `Duration`
@@ -144,9 +144,9 @@ The `Aria` target compiles, links, and tests on Linux. This is the single most i
 - `swift-collections`
 - Swift `Regex`
 
-If you find yourself wanting an Apple-only API in `Aria`, the answer is one of:
-1. Define a protocol in `Aria` and put the implementation in `AriaApple`.
-2. Move the type to `AriaApple` entirely.
+If you find yourself wanting an Apple-only API in `Halyard`, the answer is one of:
+1. Define a protocol in `Halyard` and put the implementation in `HalyardApple`.
+2. Move the type to `HalyardApple` entirely.
 3. Reconsider whether the feature belongs in core.
 
 See `docs/platform-boundary.md` for the full rule set.
@@ -166,7 +166,7 @@ Summarized from `docs/principles.md`:
 9. **Errors are values, not exceptions.** Throw for unrecoverable failures; emit events for expected outcomes.
 10. **No global state, no singletons.** Inject dependencies.
 11. **Small foundation, additive everything else.** Optional layers stay optional.
-12. **Observability is hooks, not platform.** Aria does not build a tracing platform.
+12. **Observability is hooks, not platform.** Halyard does not build a tracing platform.
 
 ## Code style
 
@@ -185,13 +185,13 @@ Summarized from `docs/principles.md`:
 - Mutable shared state lives in `actor`s.
 - All public types are `Sendable` unless they are explicitly mutable (rare).
 - Use `AsyncStream` and `AsyncThrowingStream` for streaming; never custom callback APIs.
-- `@MainActor` is for UI code (which lives in consumers, not Aria). Do not mark library code `@MainActor`.
+- `@MainActor` is for UI code (which lives in consumers, not Halyard). Do not mark library code `@MainActor`.
 
 ## Testing
 
-- Tests for `Aria` and `AriaTests` must run on Linux. If a test requires an Apple framework, it belongs in `AriaAppleTests`.
-- Use `MockLLMProvider` (in `AriaTesting`) for agent tests.
-- Use `HashEmbedder` (in `AriaTesting`) for embedder tests.
+- Tests for `Halyard` and `HalyardTests` must run on Linux. If a test requires an Apple framework, it belongs in `HalyardAppleTests`.
+- Use `MockLLMProvider` (in `HalyardTesting`) for agent tests.
+- Use `HashEmbedder` (in `HalyardTesting`) for embedder tests.
 - Tests should be deterministic. No real network calls, no real model inference, no time-dependent assertions without explicit clocks.
 
 ## Commits and PRs
@@ -213,7 +213,7 @@ Do not invent new abstractions speculatively. Add abstractions when the second c
 ## What to never do
 
 - Copy code from another framework. (See independence statement above.)
-- Add Apple imports to `Aria`.
+- Add Apple imports to `Halyard`.
 - Introduce singletons, globals, or service locators.
 - Add `[String: Any]` to public APIs except as user-supplied metadata.
 - Add features for hypothetical future requirements.

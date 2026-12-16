@@ -1,5 +1,5 @@
 #if canImport(JavaScriptCore)
-    import Aria
+    import Halyard
     import Foundation
     import Testing
     @testable import WorkflowKit
@@ -8,7 +8,7 @@
 
     /// Coverage for `PluginToolStep` compiler emission via a
     /// stub `PluginToolBroker`. The real `JSPluginToolBroker`
-    /// (which wraps `AriaToolsJS.JSToolProvider`) is integration-
+    /// (which wraps `HalyardToolsJS.JSToolProvider`) is integration-
     /// tested implicitly through the app build; the unit tests
     /// here verify the lowering / argument templating /
     /// missing-broker behavior in isolation.

@@ -1,10 +1,10 @@
-import Aria
 import Foundation
+import Halyard
 
 // MARK: - WorkflowCompiler
 
 /// Lowers a user-authored `Workflow` into a runnable
-/// `Aria.CompiledStateGraph<WorkflowState>`. The editor never
+/// `Halyard.CompiledStateGraph<WorkflowState>`. The editor never
 /// speaks StateGraph directly — it edits `Workflow` JSON, persists
 /// to GRDB, and the compiler does the lowering on demand.
 ///
@@ -144,7 +144,7 @@ public struct WorkflowCompiler: Sendable {
     let serverLLMResolver: ServerLLMProviderResolver?
     /// Optional bridge to the app's `MLXModelManager`. When set,
     /// LLM steps whose `mlxModelID` names a downloaded MLX model
-    /// run against an `AriaMLX`-backed adapter; otherwise the step
+    /// run against an `HalyardMLX`-backed adapter; otherwise the step
     /// falls back to `llmProvider`. Lower precedence than
     /// `serverLLMResolver` — server providers win when both are
     /// set on the same step.

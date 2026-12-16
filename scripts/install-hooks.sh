@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# Installs Aria's git hooks by pointing `core.hooksPath` at the tracked
+# Installs Halyard's git hooks by pointing `core.hooksPath` at the tracked
 # `.githooks/` directory. Run this once per clone.
 #
 # Uninstall:

@@ -1,6 +1,6 @@
 # WorkflowKit
 
-WorkflowKit is Aria's workflow runtime. It's the layer that turns a
+WorkflowKit is Halyard's workflow runtime. It's the layer that turns a
 user-editable, Codable `Workflow` value into something that streams
 events out of a `StateGraph<WorkflowState>`. The runtime owns four
 moving parts:
@@ -10,7 +10,7 @@ moving parts:
 - A **GRDB-backed persistence layer** (`WorkflowStore`,
   `WorkflowCatalog`) for user-authored and shipped workflows.
 - A **compiler** (`WorkflowCompiler`) that lowers `Workflow` JSON
-  into `Aria.CompiledStateGraph<WorkflowState>`, and a thin
+  into `Halyard.CompiledStateGraph<WorkflowState>`, and a thin
   **runner** (`WorkflowRunner`) that drives it.
 - A **capability broker** (`CapabilityBroker`) that mediates every
   side-effecting call (Calendar, Health, Files, Notifications…) and
@@ -18,8 +18,8 @@ moving parts:
 
 Everything lives in `Sources/WorkflowKit/` under `Model/`, `Engine/`,
 `Capabilities/`, `Storage/`, and `Seed/`. WorkflowKit sits one layer
-above Aria's core (`Layers 1–6` — see [`architecture.md`](architecture.md))
-and depends only on `Aria` plus `GRDB`.
+above Halyard's core (`Layers 1–6` — see [`architecture.md`](architecture.md))
+and depends only on `Halyard` plus `GRDB`.
 
 ## Workflow shape
 
@@ -174,7 +174,7 @@ and streaming-semantics edge cases.
 
 `PluginToolStep` invokes a JS plugin without going through the LLM.
 `PluginToolBroker` (typically `JSPluginToolBroker` backed by an
-`AriaToolsJS.JSToolProvider`) looks up the loaded plugin by id and
+`HalyardToolsJS.JSToolProvider`) looks up the loaded plugin by id and
 forwards the JSON input to its `call(input)` function. The same
 `.aria-tool` bundle a chat agent calls is callable as a workflow
 step — see [`docs/plugins.md`](plugins.md) for the bundle format
@@ -230,8 +230,8 @@ A workflow that reads today's events, summarises them on-device,
 and writes tomorrow's prep reminder.
 
 ```swift
-import Aria
-import AriaApple
+import Halyard
+import HalyardApple
 import WorkflowKit
 
 let events = CapabilityStep(

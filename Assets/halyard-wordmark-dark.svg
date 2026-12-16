@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 93 1194 364" role="img" aria-label="Halyard">
+  <g fill="none" stroke="#FAFAFA" stroke-width="34" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M30 110 V340 M30 262 C30 224 58 200 92 200 C126 200 154 224 154 262 V340"/>
+    <circle cx="288" cy="270" r="70"/><path d="M358 200 V340"/>
+    <path d="M422 110 V340"/>
+    <path d="M486 200 V270 C486 310 516 340 556 340 C596 340 626 310 626 270 M626 200 V370 C626 410 596 440 556 440 C531 440 511 432 498 418"/>
+    <circle cx="760" cy="270" r="70"/><path d="M830 200 V340"/>
+    <path d="M894 200 V340 M894 252 C894 216 922 200 956 200"/>
+    <circle cx="1090" cy="270" r="70"/><path d="M1160 110 V340"/>
+  </g>
+</svg>

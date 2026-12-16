@@ -7,7 +7,7 @@
 
 ## North star
 
-Avyra becomes a personal automation runtime on top of Aria. End users assemble workflows from templates; tinkerers author both visual workflows and JS plugins in-app. Workflows trigger from anywhere in iOS (Shortcuts, Siri, widgets, URL schemes).
+Avyra becomes a personal automation runtime on top of Halyard. End users assemble workflows from templates; tinkerers author both visual workflows and JS plugins in-app. Workflows trigger from anywhere in iOS (Shortcuts, Siri, widgets, URL schemes).
 
 **Headline demo:** *"Hey Siri, daily brief"* → a multi-step agent that pulls Calendar + HealthKit + Location, calls a weather JS plugin (using a Keychain-stored API key), narrates a 30-second summary aloud.
 
@@ -21,7 +21,7 @@ End users **and** power-user tinkerers. Layered surface:
 ## P0 scope (~8 weeks)
 
 In-scope:
-- Workflow data model + compile-to-`Aria.StateGraph` engine
+- Workflow data model + compile-to-`Halyard.StateGraph` engine
 - Linear recipe editor with graph-toggle escape
 - In-app JS code editor (Runestone)
 - Five native capabilities: **Secrets**, **Calendar/Reminders**, **HealthKit**, **Location**, **Files (read-only)**
@@ -38,7 +38,7 @@ Deferred:
 
 ## Architecture
 
-Three new modules between the Avyra UI and the existing Aria runtime:
+Three new modules between the Avyra UI and the existing Halyard runtime:
 
 ```
 Avyra UI (SwiftUI)
@@ -46,7 +46,7 @@ Avyra UI (SwiftUI)
 WorkflowKit       — Workflow model, GRDB persistence, StateGraph compiler,
                     TriggerDispatcher, CapabilityBroker
        │
-Aria runtime      — Agent / StateGraph / AriaToolsJS (unchanged)
+Halyard runtime      — Agent / StateGraph / HalyardToolsJS (unchanged)
        │
 Native capabilities — Secrets, Health, Calendar/Reminders, Location, Files
 ```
@@ -80,7 +80,7 @@ enum WorkflowNode: Codable {
 
 ### Compile pipeline
 
-At run time, `WorkflowCompiler.compile(workflow)` walks the nodes and produces an `Aria.StateGraph<WorkflowState>`. Edges become transitions. The agent runs through `StateGraphRunner` — tracing, checkpointing, parallelism, recording are inherited from Aria.
+At run time, `WorkflowCompiler.compile(workflow)` walks the nodes and produces an `Halyard.StateGraph<WorkflowState>`. Edges become transitions. The agent runs through `StateGraphRunner` — tracing, checkpointing, parallelism, recording are inherited from Halyard.
 
 The editor never speaks StateGraph directly; it edits `Workflow` JSON, persists to GRDB, compiles only at run time. Sharing is JSON export.
 

@@ -1,7 +1,7 @@
-import Aria
-import AriaApple
-import AriaMLX
-import AriaTesting
+import Halyard
+import HalyardApple
+import HalyardMLX
+import HalyardTesting
 import Foundation
 import FoundationModels
 import MLXFoundationModels
@@ -10,8 +10,8 @@ import XCTest
 
 // MARK: - MLXProofTests
 
-/// A5: Apple's `MLXLanguageModel` beside AriaMLX's `MLXProvider`, on the
-/// same weights and the same Aria session. See README.md.
+/// A5: Apple's `MLXLanguageModel` beside HalyardMLX's `MLXProvider`, on the
+/// same weights and the same Halyard session. See README.md.
 @available(iOS 27.0, macOS 27.0, *)
 final class MLXProofTests: XCTestCase {
     // MARK: Internal
@@ -19,22 +19,22 @@ final class MLXProofTests: XCTestCase {
     override func setUp() async throws {
         try await super.setUp()
         try XCTSkipUnless(
-            ProcessInfo.processInfo.environment["MLX_ARIA_PROOF"] == "1",
-            "Set MLX_ARIA_PROOF=1 to run the MLX comparison"
+            ProcessInfo.processInfo.environment["MLX_HALYARD_PROOF"] == "1",
+            "Set MLX_HALYARD_PROOF=1 to run the MLX comparison"
         )
     }
 
-    func testAppleMLXBesideAriaMLX() async throws {
+    func testAppleMLXBesideHalyardMLX() async throws {
         let environment = ProcessInfo.processInfo.environment
-        let id = environment["MLX_ARIA_PROOF_MODEL"] ?? "mlx-community/Qwen2.5-1.5B-Instruct-4bit"
-        let rounds = environment["MLX_ARIA_PROOF_ROUNDS"].flatMap(Int.init) ?? 3
-        let entry = try XCTUnwrap(MLXModelCatalog.entry(for: id), "\(id) is not in AriaMLX's catalog")
+        let id = environment["MLX_HALYARD_PROOF_MODEL"] ?? "mlx-community/Qwen2.5-1.5B-Instruct-4bit"
+        let rounds = environment["MLX_HALYARD_PROOF_ROUNDS"].flatMap(Int.init) ?? 3
+        let entry = try XCTUnwrap(MLXModelCatalog.entry(for: id), "\(id) is not in HalyardMLX's catalog")
         let store = MLXModelStore()
-        // Both arms read the weights AriaMLX downloads and loads.
+        // Both arms read the weights HalyardMLX downloads and loads.
         _ = try await store.container(for: id)
 
         var lines = [
-            "## MLXLanguageModel beside AriaMLX (A5/A6)",
+            "## MLXLanguageModel beside HalyardMLX (A5/A6)",
             "",
             "Model \(id), \(rounds) rounds, arms interleaved.",
             "",
@@ -44,7 +44,7 @@ final class MLXProofTests: XCTestCase {
         var problems: [String] = []
         for round in 1...rounds {
             // Rotate the three arms so none always runs first.
-            let arms: [Arm] = [.aria, .apple, .ariaNoReuse]
+            let arms: [Arm] = [.halyard, .apple, .halyardNoReuse]
             let shift = (round - 1) % arms.count
             let order = Array(arms[shift...] + arms[..<shift])
             for arm in order {
@@ -57,7 +57,7 @@ final class MLXProofTests: XCTestCase {
         lines += problems.map { "- \($0)" }
         let markdown = lines.joined(separator: "\n")
         print("\n" + markdown + "\n")
-        if let path = environment["MLX_ARIA_PROOF_REPORT"] {
+        if let path = environment["MLX_HALYARD_PROOF_REPORT"] {
             let existing = (try? String(contentsOfFile: path, encoding: .utf8)).map { $0 + "\n\n" } ?? ""
             try (existing + markdown).write(toFile: path, atomically: true, encoding: .utf8)
         }
@@ -66,9 +66,9 @@ final class MLXProofTests: XCTestCase {
     // MARK: Private
 
     private enum Arm: String {
-        case aria = "AriaMLX MLXProvider"
+        case halyard = "HalyardMLX MLXProvider"
         case apple = "Apple MLXLanguageModel"
-        case ariaNoReuse = "AriaMLX, no prefix reuse"
+        case halyardNoReuse = "HalyardMLX, no prefix reuse"
     }
 
     private struct RunResult {
@@ -93,9 +93,9 @@ final class MLXProofTests: XCTestCase {
         "Summarize the whole weekend as a list.",
     ]
 
-    /// MLX_ARIA_PROOF_TURNS (6 by default, 12 at most): how long the chat runs.
+    /// MLX_HALYARD_PROOF_TURNS (6 by default, 12 at most): how long the chat runs.
     private static let chat: [String] = {
-        let turns = ProcessInfo.processInfo.environment["MLX_ARIA_PROOF_TURNS"].flatMap(Int.init) ?? 6
+        let turns = ProcessInfo.processInfo.environment["MLX_HALYARD_PROOF_TURNS"].flatMap(Int.init) ?? 6
         return Array(chatScript.prefix(max(1, min(turns, chatScript.count))))
     }()
 
@@ -107,11 +107,11 @@ final class MLXProofTests: XCTestCase {
         kit: FoundationModelsToolKit
     ) -> any LLMProvider {
         switch arm {
-        case .aria, .ariaNoReuse:
+        case .halyard, .halyardNoReuse:
             // Same reply cap as the Apple arm (FoundationModelsProvider's
             // default), so chat time compares engines, not answer lengths.
-            // MLX_ARIA_PROOF_UNCAPPED=1 restores the A5 first-run setup.
-            let uncapped = ProcessInfo.processInfo.environment["MLX_ARIA_PROOF_UNCAPPED"] == "1"
+            // MLX_HALYARD_PROOF_UNCAPPED=1 restores the A5 first-run setup.
+            let uncapped = ProcessInfo.processInfo.environment["MLX_HALYARD_PROOF_UNCAPPED"] == "1"
             let parameters = GenerateParameters(
                 maxTokens: uncapped ? nil : FoundationModelsProvider.defaultMaximumResponseTokens
             )
@@ -120,7 +120,7 @@ final class MLXProofTests: XCTestCase {
                 store: store,
                 defaultInstructions: Self.systemPrompt,
                 generationParameters: parameters,
-                reusesPromptPrefix: arm == .aria
+                reusesPromptPrefix: arm == .halyard
             )
         case .apple:
             // The A6 factory, so this run also checks it builds.

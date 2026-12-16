@@ -1,6 +1,6 @@
 # Architecture
 
-Aria is organized as six strictly-layered components, a harness layer that holds a conversation across turns, and platform-specific implementation modules. This document describes the layers, the dependency graph, and the Swift Package layout.
+Halyard is organized as six strictly-layered components, a harness layer that holds a conversation across turns, and platform-specific implementation modules. This document describes the layers, the dependency graph, and the Swift Package layout.
 
 For what happens inside one turn on a phone, and why each piece exists, read [harness-internals.md](harness-internals.md).
 
@@ -145,7 +145,7 @@ The repository is a single Swift Package with multiple targets. Targets map to l
 aria/
 ├── Package.swift
 ├── Sources/
-│   ├── Aria/                    ← Layers 1–6 + harness, platform-agnostic (Linux-buildable)
+│   ├── Halyard/                    ← Layers 1–6 + harness, platform-agnostic (Linux-buildable)
 │   │   ├── Foundation/
 │   │   ├── Providers/           (protocols, router, tiers, stream guards)
 │   │   ├── Memory/              (protocols + in-memory defaults)
@@ -156,9 +156,9 @@ aria/
 │   │   ├── Observability/       (metrics, session recorder)
 │   │   └── StateGraph/
 │   │
-│   ├── AriaTesting/             ← Mocks, fixtures, SessionReplayer, the harness eval (Eval/)
+│   ├── HalyardTesting/             ← Mocks, fixtures, SessionReplayer, the harness eval (Eval/)
 │   │
-│   ├── AriaApple/               ← Apple-platform implementations (Apple-only)
+│   ├── HalyardApple/               ← Apple-platform implementations (Apple-only)
 │   │   ├── Providers/           (FoundationModelsProvider, PrivateCloudComputeProvider,
 │   │   │                         session cache, transcript, tool-result wrapping)
 │   │   ├── Memory/              (GRDB history, checkpointer, vectors, ledger, audit,
@@ -166,21 +166,21 @@ aria/
 │   │   ├── Device/              (SystemDeviceConditions: thermal, Low Power, memory, network)
 │   │   └── Approvals/           (approval cards as notifications)
 │   │
-│   ├── AriaTools/               ← Cross-platform tool implementations
+│   ├── HalyardTools/               ← Cross-platform tool implementations
 │   │   ├── HTTPTool.swift       (uses injected HTTPClient)
 │   │   ├── CalculatorTool.swift
 │   │   ├── JSONPathTool.swift
 │   │   └── RegexTool.swift
 │   │
-│   ├── AriaToolsJS/             ← JS plugin tools (`.aria-tool` sandbox)
+│   ├── HalyardToolsJS/             ← JS plugin tools (`.aria-tool` sandbox)
 │   │   ├── JSToolProvider.swift
 │   │   ├── JSContextHost.swift
 │   │   └── PluginManifest.swift
 │   │
-│   ├── AriaVoice/               ← Speech.framework STT + AVSpeech TTS
-│   ├── AriaMLX/                 ← MLX models (trait: `MLX`): `MLXProvider` with prompt-prefix
+│   ├── HalyardVoice/               ← Speech.framework STT + AVSpeech TTS
+│   ├── HalyardMLX/                 ← MLX models (trait: `MLX`): `MLXProvider` with prompt-prefix
 │   │                              reuse, `AppleMLX` over Apple's MLXLanguageModel (iOS/macOS 27)
-│   ├── AriaVoiceKokoro/         ← Kokoro 82M TTS (trait: `VoiceKokoro`)
+│   ├── HalyardVoiceKokoro/         ← Kokoro 82M TTS (trait: `VoiceKokoro`)
 │   │
 │   ├── WorkflowKit/             ← Recipes-you-write runtime
 │   │   ├── Model/               (Codable Workflow + step kinds)
@@ -196,11 +196,11 @@ aria/
 │   │   ├── Runtime/             (AgentRuntime, AgentRunEvent, CheckpointMiddleware)
 │   │   └── Catalog/             (AgentCatalog, AgentPersona)
 │   │
-│   └── AriaCLI/                 ← Demo CLI: record + replay a run
+│   └── HalyardCLI/                 ← Demo CLI: record + replay a run
 │
 └── Tests/
-    ├── AriaTests/               ← Run on Linux + Apple
-    ├── AriaAppleTests/          ← macOS only
+    ├── HalyardTests/               ← Run on Linux + Apple
+    ├── HalyardAppleTests/          ← macOS only
     └── WorkflowKitTests/        ← Includes NotificationsCapabilityTests etc.
 ```
 
@@ -208,24 +208,24 @@ aria/
 
 | Target | Depends on | Builds on |
 |---|---|---|
-| `Aria` | (only stdlib + Foundation subset + swift-log) | Linux, macOS, iOS |
-| `AriaTesting` | `Aria` | Linux, macOS, iOS |
-| `AriaApple` | `Aria`, FoundationModels, GRDB | macOS 15+, iOS 18+, watchOS, tvOS, visionOS |
-| `AriaTools` | `Aria` | Linux, macOS, iOS |
-| `AriaToolsJS` | `Aria`, JavaScriptCore | Apple-only |
-| `AriaVoice` | `Aria`, Speech, AVFoundation | Apple-only |
-| `AriaMLX` (trait) | `Aria`, `AriaApple` (Apple platforms), mlx-swift-lm ≥ 3.33 incl. `MLXFoundationModels` | Apple Silicon |
-| `AriaVoiceKokoro` (trait) | `Aria`, kokoro-ios | Apple Silicon |
-| `WorkflowKit` | `Aria`, `AriaApple` (GRDB), `AriaTools` | Apple-only |
-| `AgentKit` | `Aria`, `AriaApple`, `WorkflowKit` | Apple-only (iOS 26+) |
-| `AriaCLI` | `Aria`, `AriaTesting` | macOS, Linux |
+| `Halyard` | (only stdlib + Foundation subset + swift-log) | Linux, macOS, iOS |
+| `HalyardTesting` | `Halyard` | Linux, macOS, iOS |
+| `HalyardApple` | `Halyard`, FoundationModels, GRDB | macOS 15+, iOS 18+, watchOS, tvOS, visionOS |
+| `HalyardTools` | `Halyard` | Linux, macOS, iOS |
+| `HalyardToolsJS` | `Halyard`, JavaScriptCore | Apple-only |
+| `HalyardVoice` | `Halyard`, Speech, AVFoundation | Apple-only |
+| `HalyardMLX` (trait) | `Halyard`, `HalyardApple` (Apple platforms), mlx-swift-lm ≥ 3.33 incl. `MLXFoundationModels` | Apple Silicon |
+| `HalyardVoiceKokoro` (trait) | `Halyard`, kokoro-ios | Apple Silicon |
+| `WorkflowKit` | `Halyard`, `HalyardApple` (GRDB), `HalyardTools` | Apple-only |
+| `AgentKit` | `Halyard`, `HalyardApple`, `WorkflowKit` | Apple-only (iOS 26+) |
+| `HalyardCLI` | `Halyard`, `HalyardTesting` | macOS, Linux |
 
-**Typical iOS app**: depends on `Aria` + `AriaApple` + `AriaTools`
-+ `AriaToolsJS` + `WorkflowKit`. Add `AgentKit` if shipping
+**Typical iOS app**: depends on `Halyard` + `HalyardApple` + `HalyardTools`
++ `HalyardToolsJS` + `WorkflowKit`. Add `AgentKit` if shipping
 agent-style features. Flip the `MLX` / `VoiceKokoro` traits on
 for on-device 8B+ LLMs or Kokoro TTS.
 
-**Portable / Linux**: depends on `Aria` only. Provides own
+**Portable / Linux**: depends on `Halyard` only. Provides own
 platform implementations of `LLMProvider`, `ChatHistory`,
 `VectorStore`, etc.
 
@@ -233,15 +233,15 @@ platform implementations of `LLMProvider`, `ChatHistory`,
 
 | Test target | Runs on | Tests what |
 |---|---|---|
-| `AriaTests` | Linux CI + Apple CI | Layers 1–6 using `MockLLMProvider`, in-memory memory, fixture tools |
-| `AriaAppleTests` | Apple only | FoundationModels, Private Cloud Compute mapping, GRDB stores, device conditions |
-| `AriaMLXTests` | Apple Silicon, `MLX` trait | MLX engines, prefix-cache planning |
-| Harness eval (`Tests/AriaTests/Eval`) | Linux + Apple | Every harness hypothesis in [evals.md](evals.md), three arms each |
+| `HalyardTests` | Linux CI + Apple CI | Layers 1–6 using `MockLLMProvider`, in-memory memory, fixture tools |
+| `HalyardAppleTests` | Apple only | FoundationModels, Private Cloud Compute mapping, GRDB stores, device conditions |
+| `HalyardMLXTests` | Apple Silicon, `MLX` trait | MLX engines, prefix-cache planning |
+| Harness eval (`Tests/HalyardTests/Eval`) | Linux + Apple | Every harness hypothesis in [evals.md](evals.md), three arms each |
 | Stress + device tier | Mac (`harness_stress`) | The eval at scale, and on the real on-device model |
 
 Every Apple test also runs on the iOS simulator through the `package_tests_ios` lane.
 
-The Linux build of `AriaTests` is the **mechanical enforcement** of the platform boundary. If anyone introduces an Apple-only import into `Aria`, the Linux CI breaks.
+The Linux build of `HalyardTests` is the **mechanical enforcement** of the platform boundary. If anyone introduces an Apple-only import into `Halyard`, the Linux CI breaks.
 
 ## Mobile adaptations
 
@@ -256,12 +256,12 @@ Avyra ships on iPhone, so the harness is shaped by the phone: a 4K on-device win
 ## Why this layout
 
 - **One package, multiple modules.** Easier to version, easier for consumers to pin a single version. Modular consumption stays clean via library products.
-- **`AriaApple` is a single module, not multiple.** Splitting `AriaAppleProviders`, `AriaAppleMemory`, etc. is premature. If the module grows past ~50 files, revisit.
-- **`AriaTools` is cross-platform.** Tools that need Apple frameworks (Calendar, HealthKit) will live in `AriaApple` under a `Tools/` subfolder. The split is platform, not feature.
-- **`AriaTesting` is a public target.** Consumers writing their own provider implementations should be able to test against Aria's mocks. This is a first-class use case.
+- **`HalyardApple` is a single module, not multiple.** Splitting `HalyardAppleProviders`, `HalyardAppleMemory`, etc. is premature. If the module grows past ~50 files, revisit.
+- **`HalyardTools` is cross-platform.** Tools that need Apple frameworks (Calendar, HealthKit) will live in `HalyardApple` under a `Tools/` subfolder. The split is platform, not feature.
+- **`HalyardTesting` is a public target.** Consumers writing their own provider implementations should be able to test against Halyard's mocks. This is a first-class use case.
 
 ## What's not in this picture (yet)
 
-- **`AriaAndroid`**: when (if) Android support comes via Skip, KMP, or the Swift Android toolchain, it gets its own module. The protocol contracts in `Aria` already accommodate this.
-- **`AriaServer`**: not planned. If a server use case emerges, a thin module could provide HTTP-based provider and tool implementations.
-- **`AriaUI`**: not planned. UI is the application's job. Aria emits events; SwiftUI views render them.
+- **`HalyardAndroid`**: when (if) Android support comes via Skip, KMP, or the Swift Android toolchain, it gets its own module. The protocol contracts in `Halyard` already accommodate this.
+- **`HalyardServer`**: not planned. If a server use case emerges, a thin module could provide HTTP-based provider and tool implementations.
+- **`HalyardUI`**: not planned. UI is the application's job. Halyard emits events; SwiftUI views render them.

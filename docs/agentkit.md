@@ -1,11 +1,11 @@
 # AgentKit
 
 The reusable agent runtime that sits alongside `WorkflowKit` in
-the Aria SDK. Where `WorkflowKit` runs **recipes you wrote**
+the Halyard SDK. Where `WorkflowKit` runs **recipes you wrote**
 (deterministic, author-defined step sequences), `AgentKit` runs
 **goals you delegated** (open-ended, model-driven loops that
 pick their own steps toward an outcome). Both compose the core
-`Agent` loop from `Aria`; both call into the same
+`Agent` loop from `Halyard`; both call into the same
 `CapabilityBroker`; either can be used standalone or together.
 
 This doc covers the public surface, the runtime model, the
@@ -13,7 +13,7 @@ human-in-the-loop story, and the host-injection points
 downstream consumers (avyra, niora, your app) wire up.
 
 > **Platform:** Apple-only. The runtime is `@available(iOS 26,
-> macOS 26)` because it depends on `FoundationModels`, `AriaApple`,
+> macOS 26)` because it depends on `FoundationModels`, `HalyardApple`,
 > and Apple-specific host integrations through `WorkflowKit`'s
 > `CapabilityBroker`. The Codable model types (`AgentDefinition`,
 > `AgentRunRecord`) work on Linux too, but you can't actually
@@ -23,7 +23,7 @@ downstream consumers (avyra, niora, your app) wire up.
 
 ## Mental model: recipes vs. goals
 
-Aria's two runtimes solve different problems:
+Halyard's two runtimes solve different problems:
 
 ```
 ┌─────────────────────────────┬─────────────────────────────────┐
@@ -36,7 +36,7 @@ Aria's two runtimes solve different problems:
 │  • Same steps every run     │  • Different path every run     │
 │  • LLM steps + branches +   │  • One LLM call, many tool      │
 │    loops + capability calls │    iterations, ends when done   │
-│  • Compiled to StateGraph   │  • Composes Aria's Agent loop   │
+│  • Compiled to StateGraph   │  • Composes Halyard's Agent loop   │
 │  • Best when the procedure  │  • Best when the procedure is   │
 │    is known up front        │    open-ended or judgment-driven│
 └─────────────────────────────┴─────────────────────────────────┘
@@ -96,7 +96,7 @@ a workflow.
 │  runStreaming(agentID:input:threadId:)                       │
 │      → AsyncThrowingStream<AgentRunEvent, Error>             │
 │        1. Load AgentDefinition from store                    │
-│        2. Compile via AgentCompiler → Aria.Agent             │
+│        2. Compile via AgentCompiler → Halyard.Agent             │
 │        3. Drive the stream, persist run record               │
 │        4. Yield events (runStarted, stepStart, toolCall,     │
 │           awaitingApproval, checkpointSaved, finished, …)    │
@@ -108,7 +108,7 @@ a workflow.
                               │
                               ▼
 ┌──────────────────────────────────────────────────────────────┐
-│  Aria.Agent  +  middleware chain                             │
+│  Halyard.Agent  +  middleware chain                             │
 │  ──────────────────────────────────────────────────────────  │
 │  [ HistoryMiddleware,                                        │
 │    HistoryWindowMiddleware,                                  │
@@ -132,7 +132,7 @@ A single Swift value type that fully describes an agent.
 Round-trips through JSON, persists in `AgentStore`, ships in
 seed content, can be cloned and edited. The host doesn't store
 behaviour as code — it stores `AgentDefinition`s as data and
-recompiles to a fresh `Aria.Agent` every run.
+recompiles to a fresh `Halyard.Agent` every run.
 
 ```swift
 public struct AgentDefinition: Codable, Sendable, Identifiable, Equatable {
@@ -204,12 +204,12 @@ public final class AgentRunStore {
 }
 ```
 
-### `AgentCompiler` — definition → `Aria.Agent`
+### `AgentCompiler` — definition → `Halyard.Agent`
 
 Lowering. Resolves capabilities → tools (via
 `CapabilityToolKitBuilder`), pulls extra tools from the host's
 closure, builds the middleware chain, picks an `LLMProvider`,
-and assembles an `AgentConfig`. Returns a fresh `Aria.Agent`
+and assembles an `AgentConfig`. Returns a fresh `Halyard.Agent`
 ready to stream.
 
 The compiler stamps a **date anchor** at the top of every
@@ -404,8 +404,8 @@ strategies). AgentKit just wants the typed kits.
 
 ```swift
 import AgentKit
-import Aria
-import AriaApple
+import Halyard
+import HalyardApple
 import WorkflowKit
 
 @MainActor
@@ -526,7 +526,7 @@ for try await event in runtime.resumeStreaming(
 
 ## Related docs
 
-- [`architecture.md`](architecture.md) — the six-layer Aria core
+- [`architecture.md`](architecture.md) — the six-layer Halyard core
   AgentKit sits above
 - [`workflowkit.md`](workflowkit.md) — the recipes-side runtime
   AgentKit's host typically also ships
@@ -535,6 +535,6 @@ for try await event in runtime.resumeStreaming(
 - [`plugins.md`](plugins.md) — how JS plugin tools get into the
   `extraTools` kit list
 - [`layers/05-agent.md`](layers/05-agent.md) — the underlying
-  `Aria.Agent` loop AgentKit composes
+  `Halyard.Agent` loop AgentKit composes
 - [`layers/04-memory.md`](layers/04-memory.md) — message history
   + checkpoints + vectors AgentKit reads

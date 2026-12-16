@@ -1,9 +1,9 @@
-import Aria
 import Foundation
+import Halyard
 
 #if canImport(FoundationModels)
-    import AriaApple
     import FoundationModels
+    import HalyardApple
 
     // MARK: - Injected closures
 

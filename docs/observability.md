@@ -1,10 +1,10 @@
 # Observability
 
-Aria ships an OpenTelemetry-compatible observability layer plus a self-contained session-recording format. The two compose: one is for live monitoring, the other for offline replay.
+Halyard ships an OpenTelemetry-compatible observability layer plus a self-contained session-recording format. The two compose: one is for live monitoring, the other for offline replay.
 
 ```
 ┌────────────────────────┐    ┌─────────────────────────┐
-│  Live (OpenTelemetry)  │    │   Offline (Aria)        │
+│  Live (OpenTelemetry)  │    │   Offline (Halyard)        │
 │  swift-distributed-    │    │   SessionBundle JSON    │
 │  tracing + swift-      │    │   ship anywhere,        │
 │  metrics → swift-otel  │    │   replay anywhere       │
@@ -17,7 +17,7 @@ Aria ships an OpenTelemetry-compatible observability layer plus a self-contained
 
 ## Live tracing + metrics
 
-Aria emits spans and metrics through the standard Swift Server packages. Defaults are no-op; consumers wire up a backend at process start.
+Halyard emits spans and metrics through the standard Swift Server packages. Defaults are no-op; consumers wire up a backend at process start.
 
 ### Wiring up swift-otel
 
@@ -29,7 +29,7 @@ import ServiceLifecycle
 import Tracing
 
 let resource = OTelResource(attributes: [
-    "service.name": "my-aria-app",
+    "service.name": "my-halyard-app",
     "service.version": "1.0",
 ])
 
@@ -48,7 +48,7 @@ let metrics = try OTelMetrics(
 )
 MetricsSystem.bootstrap(metrics)
 
-// Aria emits everything below automatically once bootstrapped.
+// Halyard emits everything below automatically once bootstrapped.
 ```
 
 ### Span tree
@@ -76,7 +76,7 @@ memory.remember                    aria.memory.namespace,
                                    aria.memory.item.id
 ```
 
-All span names + attribute keys live in `Aria.AriaSemConv` so dashboards, alerts, and instrumentation tests reference the same identifiers.
+All span names + attribute keys live in `Halyard.HalyardSemConv` so dashboards, alerts, and instrumentation tests reference the same identifiers.
 
 ### Metrics
 
@@ -93,13 +93,13 @@ All span names + attribute keys live in `Aria.AriaSemConv` so dashboards, alerts
 
 ### GenAI semantic conventions
 
-Aria emits OpenTelemetry's [GenAI semantic conventions](https://opentelemetry.io/docs/specs/semconv/gen-ai/) where they apply (`gen_ai.system`, `gen_ai.request.model`, `gen_ai.usage.*`, `gen_ai.tool.*`). LLM-aware backends (Phoenix, Arize, Helicone) recognize these and auto-render runs as conversation traces — no custom dashboards required.
+Halyard emits OpenTelemetry's [GenAI semantic conventions](https://opentelemetry.io/docs/specs/semconv/gen-ai/) where they apply (`gen_ai.system`, `gen_ai.request.model`, `gen_ai.usage.*`, `gen_ai.tool.*`). LLM-aware backends (Phoenix, Arize, Helicone) recognize these and auto-render runs as conversation traces — no custom dashboards required.
 
 ---
 
 ## Session recording + replay
 
-When a backend isn't an option (offline, regression tests, sharing a repro), Aria can record a run into a self-contained `SessionBundle: Codable` and replay it elsewhere.
+When a backend isn't an option (offline, regression tests, sharing a repro), Halyard can record a run into a self-contained `SessionBundle: Codable` and replay it elsewhere.
 
 ### Recording
 
@@ -135,11 +135,11 @@ let data = try JSONEncoder().encode(bundle)
 - `AgentRecord` — provider identity, thread, system prompt, input messages, per-step `messagesBefore` / `messagesAfter`, final messages, finish reason.
 - `StateGraphRecord` — every node visit with JSON-encoded input + output state and per-node duration.
 
-Bundle is versioned (`version: "1"`) so the format is stable across Aria upgrades.
+Bundle is versioned (`version: "1"`) so the format is stable across Halyard upgrades.
 
 ### Replay
 
-`AriaTesting.SessionReplayer` consumes a bundle and produces:
+`HalyardTesting.SessionReplayer` consumes a bundle and produces:
 
 - `mockProvider(from: AgentRecord)` — a `MockLLMProvider` whose stream events reproduce the recorded trajectory step-by-step. Tool calls go through `.toolCallStart` / `.toolCallEnd` so the replay agent's own tool registry handles dispatch.
 - `tools(from: AgentRecord)` — an `[AnyTool]` registry that returns the recorded outputs for each call instead of dispatching live tools. Use this in place of the production tool list when re-running against I/O-heavy tools.
@@ -158,8 +158,8 @@ for try await event in replayed.stream(.message(.user("…"))) { … }
 
 ### CLI demo
 
-`Examples/AriaCLI` runs the full record → bundle → replay loop against `MockLLMProvider`, prints the bundle JSON, and replays it. No Apple dependencies — runs on Linux too.
+`Examples/HalyardCLI` runs the full record → bundle → replay loop against `MockLLMProvider`, prints the bundle JSON, and replays it. No Apple dependencies — runs on Linux too.
 
 ```bash
-swift run AriaCLI
+swift run HalyardCLI
 ```

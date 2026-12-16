@@ -4,7 +4,7 @@ import Foundation
 
 /// Top-level workflow record. Stored as JSON in GRDB
 /// (`WorkflowStore` in slice 2) and lowered to
-/// `Aria.StateGraph<WorkflowState>` at run time by
+/// `Halyard.StateGraph<WorkflowState>` at run time by
 /// `WorkflowCompiler` (slice 5).
 ///
 /// Nodes are stored as a flat ordered array, not a graph. For

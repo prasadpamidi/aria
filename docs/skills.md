@@ -233,6 +233,6 @@ at compile time.
 
 See [`docs/workflowkit.md`](workflowkit.md) for the workflow shape
 and the rest of the compiler injection seams. The high-level
-`Aria` architecture is in [`docs/architecture.md`](architecture.md)
+`Halyard` architecture is in [`docs/architecture.md`](architecture.md)
 and the SDK overview is in the
 [main README](../README.md).

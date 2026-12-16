@@ -118,7 +118,7 @@ public enum SkillFixtures {
         skills: [(name: String, description: String)] = SkillFixtures.catalogue
     ) throws -> (provider: SkillProvider, directory: URL) {
         let directory = FileManager.default.temporaryDirectory
-            .appendingPathComponent("aria-skill-fixtures-\(UUID().uuidString)", isDirectory: true)
+            .appendingPathComponent("halyard-skill-fixtures-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
 
         for skill in skills {
