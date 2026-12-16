@@ -13,17 +13,17 @@ let package = Package(
         .iOS(.v27),
     ],
     dependencies: [
-        .package(name: "aria", path: "../..", traits: ["MLX"]),
+        .package(name: "halyard", path: "../..", traits: ["MLX"]),
         .package(url: "https://github.com/ml-explore/mlx-swift-lm.git", from: "3.32.3"),
     ],
     targets: [
         .testTarget(
             name: "MLXProofTests",
             dependencies: [
-                .product(name: "Halyard", package: "aria"),
-                .product(name: "HalyardApple", package: "aria"),
-                .product(name: "HalyardMLX", package: "aria"),
-                .product(name: "HalyardTesting", package: "aria"),
+                .product(name: "Halyard", package: "halyard"),
+                .product(name: "HalyardApple", package: "halyard"),
+                .product(name: "HalyardMLX", package: "halyard"),
+                .product(name: "HalyardTesting", package: "halyard"),
                 .product(name: "MLXFoundationModels", package: "mlx-swift-lm"),
                 .product(name: "MLXLMCommon", package: "mlx-swift-lm"),
             ]

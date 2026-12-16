@@ -16,7 +16,7 @@
 // Enable in a consumer's Package.swift:
 //
 // ```swift
-// .package(url: "https://github.com/prasadpamidi/aria.git", from: "0.14.0", traits: ["MLX", "VoiceKokoro"])
+// .package(url: "https://github.com/prasadpamidi/halyard.git", from: "0.14.0", traits: ["MLX", "VoiceKokoro"])
 // ```
 //
 // Or in an Xcode project's Package Dependency dialog, tick the
@@ -113,7 +113,7 @@ let package = Package(
         // Apple-platform consumers that want the full SDK enable
         // both explicitly:
         //
-        //   .package(url: "https://github.com/prasadpamidi/aria.git", from: "0.14.0",
+        //   .package(url: "https://github.com/prasadpamidi/halyard.git", from: "0.14.0",
         //            traits: ["MLX", "VoiceKokoro"])
         //
         // Xcode consumers tick the trait checkboxes in the Package

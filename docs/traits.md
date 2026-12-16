@@ -21,7 +21,7 @@ so the target compiles to an empty module when the trait is off.
 
 ```swift
 .package(
-    url: "https://github.com/prasadpamidi/aria.git",
+    url: "https://github.com/prasadpamidi/halyard.git",
     from: "0.14.0",
     traits: ["MLX", "VoiceKokoro"]
 )
