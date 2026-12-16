@@ -1,8 +1,8 @@
-# Core AI through Aria device proof
+# Core AI through Halyard device proof
 
-This opt-in package verifies that a Core AI `CoreAILanguageModel` can use Aria's
+This opt-in package verifies that a Core AI `CoreAILanguageModel` can use Halyard's
 text streaming, guided generation, typed tools, and task-evaluation surfaces. It
-is deliberately outside Aria's root package graph and is not a benchmark.
+is deliberately outside Halyard's root package graph and is not a benchmark.
 
 ## Requirements
 
@@ -49,7 +49,7 @@ DEVELOPER_DIR=/Applications/Xcode-beta.app/Contents/Developer \
 
 1. Open this directory's `Package.swift` in Xcode 27.
 2. Select a connected iPhone running iOS 27 or newer.
-3. Add `COREAI_ARIA_PROOF=1` to the test scheme's environment variables.
+3. Add `COREAI_HALYARD_PROOF=1` to the test scheme's environment variables.
 4. Run all `CoreAIProofTests` tests.
 
 Without the environment gate, the suite skips before looking for model assets.

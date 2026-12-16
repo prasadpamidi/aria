@@ -260,7 +260,7 @@ public struct RunOptions: Sendable {
 
 ### Cancellation: rely on `Task.isCancelled`
 
-Aria does not ship a separate `CancellationToken`. Cancellation flows through Swift Concurrency's structured cancellation model:
+Halyard does not ship a separate `CancellationToken`. Cancellation flows through Swift Concurrency's structured cancellation model:
 
 - `Task.cancel()` propagates to all child tasks.
 - Long-running operations check `Task.isCancelled` between iterations.

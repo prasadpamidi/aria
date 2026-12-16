@@ -1,11 +1,11 @@
-import Aria
 import Foundation
+import Halyard
 
 // MARK: - CheckpointMiddleware
 
 /// Persists the agent's `AgentState` after each completed step so a run
 /// can survive app suspension / kill. Writes to the same
-/// `Checkpointer` AriaApple's `GRDBStorage` already vends
+/// `Checkpointer` HalyardApple's `GRDBStorage` already vends
 /// (`storage.checkpointer`) and mirrors the step + checkpoint id onto
 /// the run's `AgentRunRecord` so the Active Runs surface stays current.
 ///

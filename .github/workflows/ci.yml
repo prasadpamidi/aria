@@ -14,7 +14,7 @@ concurrency:
 jobs:
   # ------------------------------------------------------------------
   # Linux — enforces the platform boundary.
-  # If anyone leaks an Apple framework into `Aria` (the cross-platform
+  # If anyone leaks an Apple framework into `Halyard` (the cross-platform
   # core target), this job breaks. The MLX and VoiceKokoro traits are
   # Apple-only and not exercised here; the macOS jobs below cover them.
   # ------------------------------------------------------------------
@@ -37,8 +37,8 @@ jobs:
       - name: Install SQLite headers
         # GRDB.swift's C shim needs sqlite3.h. The swift Docker image
         # ships with sqlite3 the binary but not the development headers.
-        # Aria core does not depend on GRDB, but `swift test` builds
-        # every test target — AriaAppleTests transitively pulls GRDB.
+        # Halyard core does not depend on GRDB, but `swift test` builds
+        # every test target — HalyardAppleTests transitively pulls GRDB.
         run: apt-get update && apt-get install -y libsqlite3-dev
 
       - name: Show Swift version
@@ -46,19 +46,19 @@ jobs:
 
       # `--traits ""` disables the default-enabled MLX + VoiceKokoro
       # traits whose Apple-only deps (mlx-swift, kokoro-ios) don't
-      # build on Linux. Aria's core / testing / tools targets don't
+      # build on Linux. Halyard's core / testing / tools targets don't
       # need either trait.
       - name: Build core target
-        run: swift build --target Aria 
+        run: swift build --target Halyard 
       - name: Build testing target
-        run: swift build --target AriaTesting 
+        run: swift build --target HalyardTesting 
       - name: Build tools target
-        run: swift build --target AriaTools 
+        run: swift build --target HalyardTools 
       - name: Run core tests
-        run: swift test --filter AriaTests 
+        run: swift test --filter HalyardTests 
   # ------------------------------------------------------------------
-  # macOS — full build & test of every target including AriaApple,
-  # AriaMLX, and AriaVoiceKokoro under every trait combination.
+  # macOS — full build & test of every target including HalyardApple,
+  # HalyardMLX, and HalyardVoiceKokoro under every trait combination.
   # Driven by Fastlane lanes so the local dev workflow and CI run
   # the exact same commands. See `fastlane/Fastfile` for definitions.
   # ------------------------------------------------------------------

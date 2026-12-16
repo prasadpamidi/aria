@@ -18,9 +18,9 @@ let package = Package(
         .testTarget(
             name: "CoreAIProofTests",
             dependencies: [
-                .product(name: "Aria", package: "aria"),
-                .product(name: "AriaApple", package: "aria"),
-                .product(name: "AriaTesting", package: "aria"),
+                .product(name: "Halyard", package: "aria"),
+                .product(name: "HalyardApple", package: "aria"),
+                .product(name: "HalyardTesting", package: "aria"),
                 .product(name: "CoreAILM", package: "coreai-models"),
             ],
             resources: [

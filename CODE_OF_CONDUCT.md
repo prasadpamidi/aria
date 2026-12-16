@@ -1,6 +1,6 @@
 # Code of Conduct
 
-Aria adopts the [Contributor Covenant v2.1] as its code of
+Halyard adopts the [Contributor Covenant v2.1] as its code of
 conduct. The full text is incorporated by reference; the
 highlights below are the parts that come up most often in
 practice.
@@ -13,7 +13,7 @@ practice.
 - Assume good intent when reading a comment or PR review. Most
   curt-sounding feedback is someone trying to be efficient,
   not hostile.
-- Keep discussion technical. Aria is a Swift library; that's
+- Keep discussion technical. Halyard is a Swift library; that's
   the conversation. Political / religious / ideological side-
   arguments don't belong on issues, PRs, or discussions.
 - No harassment. No personal attacks. No discrimination on the
@@ -21,11 +21,11 @@ practice.
 
 ## Scope
 
-This code applies everywhere Aria's community interacts:
+This code applies everywhere Halyard's community interacts:
 
 - GitHub issues, pull requests, discussions, and code reviews.
 - Any chat / forum / video call where you're representing the
-  Aria project.
+  Halyard project.
 - Off-platform interactions when they affect a contributor's
   ability to participate here (e.g. brigading from elsewhere).
 
@@ -36,7 +36,7 @@ email **conduct@prasadpamidi.dev**. Reports are confidential.
 We'll respond within **5 business days**.
 
 Reports that name a maintainer are reviewed by an uninvolved
-co-maintainer (or, while Aria is a single-maintainer project, by
+co-maintainer (or, while Halyard is a single-maintainer project, by
 an outside reviewer of your choice).
 
 ## Enforcement

@@ -5,7 +5,7 @@ import Foundation
 /// One step in a workflow. Discriminated-union design so each
 /// variant carries exactly the data its execution path needs,
 /// without optional sprawl. The compiler (slice 5) walks an array
-/// of these and emits one `Aria.StateGraph` node per variant; the
+/// of these and emits one `Halyard.StateGraph` node per variant; the
 /// editor (slice 12) maps each variant to a step-card shape.
 ///
 /// `Codable` uses a typed-key form (`{ "type": "...", "data":
@@ -233,7 +233,7 @@ public struct LLMStep: Codable, Sendable, Equatable {
     /// (e.g. `mlx-community/Qwen2.5-1.5B-Instruct-4bit`). When set
     /// + the compiler was constructed with an
     /// `MLXLLMProviderResolver`, this step routes through the
-    /// requested MLX model running on-device via `AriaMLX`. Lower
+    /// requested MLX model running on-device via `HalyardMLX`. Lower
     /// precedence than `serverProviderID` — if both are set the
     /// server provider wins (the editor's picker only lets the
     /// user set one at a time).
@@ -528,7 +528,7 @@ public struct BranchStep: Codable, Sendable, Equatable {
 // MARK: - ParallelStep
 
 /// Run multiple child nodes concurrently. Lowered to
-/// `Aria.StateGraph`'s parallel-step primitive. Children inherit
+/// `Halyard.StateGraph`'s parallel-step primitive. Children inherit
 /// the parent's bindings snapshot; their output bindings get
 /// merged back when all children complete (last writer wins for
 /// any overlap — workflows shouldn't deliberately collide).

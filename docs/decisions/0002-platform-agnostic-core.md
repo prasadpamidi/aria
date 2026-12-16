@@ -5,13 +5,13 @@
 
 ## Context
 
-Aria is iOS-first. The immediate target is iPhone, iPad, Mac, and other Apple platforms. There is, however, a credible long-term scenario in which agent logic shipped today on iOS may need to run on Android, on a server, or in some other Swift-capable environment.
+Halyard is iOS-first. The immediate target is iPhone, iPad, Mac, and other Apple platforms. There is, however, a credible long-term scenario in which agent logic shipped today on iOS may need to run on Android, on a server, or in some other Swift-capable environment.
 
 The question: do we design the core as Apple-platform-native (using `OSLog`, `Combine`, `FoundationModels`, `URLSession` directly), or do we discipline ourselves to keep the core platform-agnostic and put platform-specific code in a separate target?
 
 ## Decision
 
-The `Aria` target is platform-agnostic. It compiles, links, and tests on Linux. All Apple-platform-specific code lives in `AriaApple`.
+The `Halyard` target is platform-agnostic. It compiles, links, and tests on Linux. All Apple-platform-specific code lives in `HalyardApple`.
 
 ## Rationale
 
@@ -52,7 +52,7 @@ The `Aria` target is platform-agnostic. It compiles, links, and tests on Linux. 
 Rejected. Every platform-port project that adopted this strategy has paid an enormous tax later. The time to keep options open is now, while the codebase is small.
 
 ### B. `#if os(...)` guards inside the core
-Rejected. Conditional compilation defers the discipline and makes core behavior depend on the build target. It also defeats the Linux CI guard. Physical separation (`AriaApple` is a separate module) is the better pattern.
+Rejected. Conditional compilation defers the discipline and makes core behavior depend on the build target. It also defeats the Linux CI guard. Physical separation (`HalyardApple` is a separate module) is the better pattern.
 
 ### C. Build for iOS only, ignore portability entirely
 Rejected because cross-platform is a stated goal of the project, even if not on the immediate roadmap.

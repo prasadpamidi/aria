@@ -1,4 +1,4 @@
-# Brewfile — Aria local development dependencies
+# Brewfile — Halyard local development dependencies
 # Install with: brew bundle
 
 # Code formatting

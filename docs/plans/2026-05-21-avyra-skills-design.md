@@ -235,7 +235,7 @@ The workflow editor gets a "Skills" section in the workflow's settings sheet (mi
 ### 5.1 Why it blocks both skills + MCP
 
 Today `ServerChatLLMProvider`:
-- Implements `Aria.LLMProvider`.
+- Implements `Halyard.LLMProvider`.
 - Advertises `supportsToolUse: false`.
 - Squashes the conversation into one prompt, sends to vendor, yields the reply as a single `textDelta` event.
 
@@ -251,7 +251,7 @@ The fix is one piece of work — implement vendor-specific tool calling in the c
 
 ### 5.2 Per-vendor protocol survey
 
-Each vendor exposes tool calling differently. The implementation has to map Aria's protocol-agnostic `ToolDefinition` / `ToolCall` / `ToolResult` shape onto each vendor's wire format.
+Each vendor exposes tool calling differently. The implementation has to map Halyard's protocol-agnostic `ToolDefinition` / `ToolCall` / `ToolResult` shape onto each vendor's wire format.
 
 #### 5.2.1 OpenAI Chat Completions
 
@@ -386,13 +386,13 @@ Each vendor has the same logical shape:
 3. If tool_calls present, execute them and submit results in the next turn.
 4. Repeat until pure text response.
 
-The differences are wire-format details. We build per-vendor mappers that translate between Aria's `Message` / `ToolDefinition` / `ToolCall` and the vendor JSON shape.
+The differences are wire-format details. We build per-vendor mappers that translate between Halyard's `Message` / `ToolDefinition` / `ToolCall` and the vendor JSON shape.
 
 ### 5.3 Implementation: split the chat client from the workflow client
 
 Right now we have **three** WorkflowLLM clients (`OpenAI…`, `Anthropic…`, `Gemini…`) under `Sources/WorkflowKit/Engine/ServerLLM/` and **one** chat adapter `ServerChatLLMProvider` that delegates to them via `generate(prompt:) -> String`.
 
-The chat adapter needs to be split: it speaks the **full** Aria `LLMProvider` protocol including tools + streaming. The WorkflowLLM clients keep their text-only `generate` shape for workflow LLM steps that don't need tools.
+The chat adapter needs to be split: it speaks the **full** Halyard `LLMProvider` protocol including tools + streaming. The WorkflowLLM clients keep their text-only `generate` shape for workflow LLM steps that don't need tools.
 
 Proposed structure:
 

@@ -1,15 +1,18 @@
 # Changelog
 
-All notable changes to Aria are documented here.
+All notable changes to Halyard (named Aria before 0.14.0) are documented here.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
-and Aria adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+and Halyard adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-### Changed
+### Renamed (breaking)
 
-- **S17: the repeat guard is on by default.** `FoundationModelsProvider.repeatGuard` defaults to `RepeatGuard()`. Device, 100-turn chats with plain questions: stuck 0 of 81 with it in both runs, 7 and 50 of 81 without. Set `nil` to turn it off.
+- **Aria is now Halyard.** The package and its modules are renamed: `Aria` → `Halyard`, `AriaApple` → `HalyardApple`, `AriaMLX` → `HalyardMLX`, `AriaTesting` → `HalyardTesting`, `AriaTools` → `HalyardTools`, `AriaToolsJS` → `HalyardToolsJS`, `AriaVoice` → `HalyardVoice`, `AriaVoiceKokoro` → `HalyardVoiceKokoro`, and the demo `AriaCLI` → `HalyardCLI`. `AgentKit`, `WorkflowKit` and `WorkflowKitTesting` keep their names. Types follow: `AriaSemConv` → `HalyardSemConv` (its inner `Aria` namespace is now `Halyard`), `AriaMetrics` → `HalyardMetrics`, `AriaInfo` → `HalyardInfo`, `MLXEngine.aria` → `.halyard` (raw value `"halyard"`).
+- **Migrating:** change `import Aria…` to `import Halyard…` and the product names in your `Package.swift` or Xcode target. The repository URL and package identity (`aria`) don't change in this release, so `.package(url: "https://github.com/prasadpamidi/aria.git", from: "0.14.0")` keeps resolving; if the repository is renamed later, GitHub redirects the old URL.
+- **Kept on purpose, so stored data and dashboards keep working:** the keychain service `so.aria.workflowkit.secrets`, metadata keys saved in history and memory (`aria.factExtraction.sourceMessage`, `aria.interruptedReply`, `aria.askedQuestion`, `__aria_namespace__`, `__aria_createdAt__`), notification ids (`aria.tool-approval…`), tracing and metric names (`aria.*`), and the `.aria-tool` plugin file extension. Log subsystems moved to `com.halyard.*` (and `so.halyard.voice`). Test and eval environment variables moved from `ARIA_*` to `HALYARD_*`, and so did the `ARIA_MLX` / `ARIA_VOICE_KOKORO` compile flags.
+- **New mark.** A mast, boom and sail with the halyard over the masthead, in `Assets/halyard-*.svg`, plus a new social preview.
 
 ### Added
 
@@ -21,11 +24,6 @@ and Aria adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **M5: at most one hidden model call before the answer, two in all.** New `TurnLimits.hiddenCallsBeforeAnswer`; `TurnLimits.device` now sets `hiddenCalls: 2, hiddenCallsBeforeAnswer: 1`. Extraction's reservations no longer take the summary's slot. When the check is out of budget, `ValidatingMemoryGate` keeps an auto-extracted fact grounded in the user's words, marked `metadata["validated"] = false`. Eval: M5 holds on avyra+fixes; new M5c holds (2 hidden calls, 4 of 4 facts kept).
 - **F2: changed facts replace the old ones.** `ValidatingMemoryGate(supersession:)` takes a `FactSupersession` (new; `.standard` covers home, employer, job, name, partner, birthday and time zone). A fact giving the same person's single-valued attribute a new value forgets the stored one and records it as `metadata["replaces"]`; the same value is a duplicate. No model call. Eval: F2 and S4 flip to holds on avyra+fixes; new F2b (other people's facts and many-valued facts stay) holds.
 
-### Documentation
-
-- **Architecture and harness internals.** `docs/architecture.md` now covers the harness layer (`Harness`, `Session`), context assembly, the tool pipeline, routing, device conditions, the MLX engines and a Mobile adaptations section. New `docs/harness-internals.md` follows one chat turn on a phone end to end, naming the hypothesis behind each piece.
-
-### Added
 
 - **H7 (core): `ApprovalInbox` for unattended runs.**
   - A call the gate would ask about is parked: it doesn't run, the turn waits, and the user's answer (`answer(_:with:)` + `Session.wake()` / `finishCutTurn()`) lets the resumed run make exactly that call once.
@@ -37,25 +35,12 @@ and Aria adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   - Both are read-only for `ToolGate`.
 - **H4: MLX chats prefill only what's new.** `MLXProvider` keeps the last prompt's KV cache and trims it to the prefix the next prompt shares (`MLXPrefixCache`, `MLXPrefixPlan`; opt out with `reusesPromptPrefix: false`). Usage reports `cacheReadTokens`. On a Mac with Qwen2.5 1.5B, turn-12 first-token latency was 0.26–0.87 s against 1.4–2.0 s without reuse and 1.7–1.8 s on Apple's `MLXLanguageModel`. Decode speed was the same and replies stayed coherent. The mlx-swift-lm minimum is now 3.33.0.
 - **A6: MLX models can run on Apple's `MLXLanguageModel` (ADR 0006).**
-  - `AppleMLX.provider(entry:store:typedTools:)` runs an AriaMLX catalog entry through mlx-swift-lm's `MLXLanguageModel` and `FoundationModelsProvider` (iOS/macOS 27). It uses the same `MLXModelStore` weights.
+  - `AppleMLX.provider(entry:store:typedTools:)` runs an HalyardMLX catalog entry through mlx-swift-lm's `MLXLanguageModel` and `FoundationModelsProvider` (iOS/macOS 27). It uses the same `MLXModelStore` weights.
   - `MLXProviders.make(entry:store:engine:)` picks the engine. `MLXEngine` is `.automatic`, `.apple` or `.aria`.
   - `MLXProvider` stays as the fallback below 27.
-  - mlx-swift-lm minimum raised to 3.32.3. AriaMLX now links `MLXFoundationModels` and `AriaApple`.
-- **A5: Apple `MLXLanguageModel` spike and ADR 0006.** `Examples/MLXProof` runs the same MLX model through AriaMLX `MLXProvider` and through `MLXFoundationModels.MLXLanguageModel` + `FoundationModelsProvider(model:)`. On Qwen2.5 1.5B both arms called the tool, stopped mid-reply in under 65 ms and had 0 errors. Apple's path kept first-token latency lower as the chat grew. ADR 0006 proposes moving MLX onto it (A6).
+  - mlx-swift-lm minimum raised to 3.32.3. HalyardMLX now links `MLXFoundationModels` and `HalyardApple`.
+- **A5: Apple `MLXLanguageModel` spike and ADR 0006.** `Examples/MLXProof` runs the same MLX model through HalyardMLX `MLXProvider` and through `MLXFoundationModels.MLXLanguageModel` + `FoundationModelsProvider(model:)`. On Qwen2.5 1.5B both arms called the tool, stopped mid-reply in under 65 ms and had 0 errors. Apple's path kept first-token latency lower as the chat grew. ADR 0006 proposes moving MLX onto it (A6).
 
-### Fixed
-
-- **`MLXProvider` honours the request's `maxTokens`, `temperature` and `topP`.** It used only its init-time `GenerateParameters`, so an agent's reply cap never reached the model.
-- **AriaMLX compiles against mlx-swift-lm 3.33.** The new `Generation` cases (reasoning, rejected tool call, steering) no longer break the exhaustive switch.
-
-- **A stopped model attempt no longer holds the turn (S17 run).**
-  `RunawayGuard` stopped a silent attempt at 30 s but then waited for its
-  stream to end; a Foundation Models stream stuck in prefill ignored
-  cancellation and held one device turn 323 s. The guard now waits one
-  second (`RunawayGuard.abandonAfter`) and moves on, dropping anything the
-  abandoned stream sends later.
-
-### Added
 
 - **Backgrounding (H3).** `Session.suspend(grace:toolWait:)` stops the
   running turn at its next safe point (new core `TurnStop`): the model
@@ -92,7 +77,7 @@ and Aria adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   ("there is no message 64"). Summarization takes an optional
   `summarizer` so device runs can use Avyra's model summary.
 
-- **Stuck-answer checks (S17).** `AnswerQuality` (AriaTesting) reads
+- **Stuck-answer checks (S17).** `AnswerQuality` (HalyardTesting) reads
   device answers for topic questions answered on topic, refused or
   echoed, or answered with the last tool result, and for values no tool
   returned. The device stress report gains On topic, Stuck and Made-up °C
@@ -218,7 +203,7 @@ and Aria adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `TurnLimits.hiddenCalls` caps hidden calls; critical heat refuses the turn before anything is saved
   (`providerUnavailable`) so the app can use the cloud; low memory shrinks
   the context budget (`ContextBudget.scaled(by:)`).
-  `TurnBudget.conditions` exposes them to middleware. `AriaApple`'s
+  `TurnBudget.conditions` exposes them to middleware. `HalyardApple`'s
   `SystemDeviceConditions` reads the real ones. New D2 eval hypothesis
   and `hot-phone` script.
 
@@ -263,7 +248,7 @@ and Aria adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   the gate's decision (decider and reason), a `ToolCallOutcome`, timing
   and result size, keyed by the ledger's call and run ids.
   `SessionBundle.toolAudit` exports the rows (`including(toolAudit:)`;
-  older bundles still decode). AriaApple adds `GRDBToolAuditLog`
+  older bundles still decode). HalyardApple adds `GRDBToolAuditLog`
   (`GRDBStorage.toolAudit`, migration `v6.toolAudit`). New G5 eval
   hypothesis.
 
@@ -273,7 +258,7 @@ and Aria adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   within `timeout` ends as `ToolApproval.noAnswer` without running, a
   cancelled run withdraws its card, and a tap on a stale card does
   nothing. `ToolGrantStore.grants(threadId:)` lists grants for Settings.
-  AriaApple adds `GRDBToolGrantStore` (`GRDBStorage.toolGrants`, migration
+  HalyardApple adds `GRDBToolGrantStore` (`GRDBStorage.toolGrants`, migration
   `v5.toolGrants`) and `ToolApprovalNotifications` for lock-screen
   answers. `AgentRuntime.boot(toolGate:)` gates agent runs. New G4 eval
   hypothesis and `ApprovalWaitDeviceTests`. Source-breaking:
@@ -291,7 +276,7 @@ and Aria adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `readOnlyHint` / `destructiveHint` (`ToolEffect.fromHints`). New G3,
   G3b, G3c, G3d eval hypotheses.
 
-- **Harness eval in `AriaTesting`.** Scripted multi-turn conversations run
+- **Harness eval in `HalyardTesting`.** Scripted multi-turn conversations run
   against configurable middleware stacks and test one hypothesis per harness
   layer (history, context, memory, recall, tools, cost, loop, device), with a
   markdown report comparing arms. See `docs/evals.md` and
@@ -345,6 +330,9 @@ and Aria adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- **S17: the repeat guard is on by default.** `FoundationModelsProvider.repeatGuard` defaults to `RepeatGuard()`. Device, 100-turn chats with plain questions: stuck 0 of 81 with it in both runs, 7 and 50 of 81 without. Set `nil` to turn it off.
+
+
 - **`TieredLLMProvider` doesn't rerun tools an abandoned tier ran (A2).**
   A tier that ran tools in its own session and then failed used to be
   replaced by a tier sent the request unchanged, which ran them again. The
@@ -360,9 +348,20 @@ and Aria adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- **`MLXProvider` honours the request's `maxTokens`, `temperature` and `topP`.** It used only its init-time `GenerateParameters`, so an agent's reply cap never reached the model.
+- **HalyardMLX compiles against mlx-swift-lm 3.33.** The new `Generation` cases (reasoning, rejected tool call, steering) no longer break the exhaustive switch.
+
+- **A stopped model attempt no longer holds the turn (S17 run).**
+  `RunawayGuard` stopped a silent attempt at 30 s but then waited for its
+  stream to end; a Foundation Models stream stuck in prefill ignored
+  cancellation and held one device turn 323 s. The guard now waits one
+  second (`RunawayGuard.abandonAfter`) and moves on, dropping anything the
+  abandoned stream sends later.
+
+
 - **A side effect never runs twice because the app was killed (G2).** New
   `ToolCallLedger` (in memory in core, `GRDBToolCallLedger` /
-  `GRDBStorage.toolCallLedger` in `AriaApple`). With
+  `GRDBStorage.toolCallLedger` in `HalyardApple`). With
   `AgentConfig.toolCallLedger`, every tool call, the FoundationModels
   provider's included, is journaled before it runs (pending, started,
   finished) and closed once its step is saved; a call that cannot be
@@ -379,7 +378,7 @@ and Aria adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   that threw ended the response. New `ToolInvocationPipeline` counts each
   call against the runaway guard, runs it under a timeout without waiting
   on a tool that ignores cancellation, turns errors into failed results
-  with guidance, bounds the result and reports the call. Aria's loop and
+  with guidance, bounds the result and reports the call. Halyard's loop and
   `FoundationModelsProvider` both use it; new
   `FoundationModelsProvider(toolTimeout:onToolInvocation:)` and
   `AgentConfig.onToolInvocation`. New G1 eval hypothesis and
@@ -443,7 +442,7 @@ and Aria adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Large tool results no longer vanish or overflow (stress S9, S8, S13).
   The window used to drop a 50–500 KB result whole, history saved it whole,
   and FoundationModels handed tool output straight to the model past every
-  Aria bound. Results now enter the conversation as a digest within the
+  Halyard bound. Results now enter the conversation as a digest within the
   budget's per-result share, and `FoundationModelsProvider` bounds the
   output of every tool it gives its session, including app-built bridges.
 
@@ -485,6 +484,10 @@ and Aria adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   the newest turn alone is over the window, only whole call-and-result
   pieces between its question and its newest step are dropped. The context
   assembler's history window does the same.
+
+### Documentation
+
+- **Architecture and harness internals.** `docs/architecture.md` now covers the harness layer (`Harness`, `Session`), context assembly, the tool pipeline, routing, device conditions, the MLX engines and a Mobile adaptations section. New `docs/harness-internals.md` follows one chat turn on a phone end to end, naming the hypothesis behind each piece.
 
 ## [0.13.0] - 2026-09-09
 

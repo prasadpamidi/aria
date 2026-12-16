@@ -1,17 +1,17 @@
-import Aria
 import Foundation
+import Halyard
 import Logging
 import WorkflowKit
 
 #if canImport(FoundationModels)
-    import AriaApple
     import FoundationModels
+    import HalyardApple
 
     // MARK: - AgentRuntime
 
     /// Process-wide host for the agent stack — the agent analog of
     /// `WorkflowRuntime`, but reusable across apps. Bridges a compiled
-    /// `Aria.Agent`'s `AgentEvent` stream into the app-level
+    /// `Halyard.Agent`'s `AgentEvent` stream into the app-level
     /// `AgentRunEvent` stream, handling approval parking, checkpoint
     /// events, and run-record lifecycle.
     ///
@@ -54,8 +54,8 @@ import WorkflowKit
         /// the host's responsibility (call before `boot`).
         ///
         /// - Parameters:
-        ///   - chatHistory / checkpointer: from the host's Aria storage
-        ///     (e.g. AriaApple's `GRDBStorage`).
+        ///   - chatHistory / checkpointer: from the host's Halyard storage
+        ///     (e.g. HalyardApple's `GRDBStorage`).
         ///   - broker: the host's `CapabilityBroker` (agents call
         ///     first-party, so they bypass grants).
         ///   - extraTools: host MCP / workflow / plugin / skill-load tools.
@@ -277,7 +277,7 @@ import WorkflowKit
 
         /// `swift-log` Logger — replaces the old `print("[AGENT] ...")`
         /// debug spam that polluted production stdout. The label
-        /// matches Aria's `com.aria.<target>.<role>` namespace
+        /// matches Halyard's `com.halyard.<target>.<role>` namespace
         /// so hosts can selectively quiet AgentKit logs via
         /// `LoggingSystem.bootstrap` without touching workflow /
         /// core / chat logs.
@@ -286,14 +286,14 @@ import WorkflowKit
         /// internally thread-safe (writes go through the configured
         /// `LogHandler`); but Swift 6 strict concurrency flags a
         /// static let unless we say so.
-        private static nonisolated(unsafe) let logger = Logger(label: "com.aria.agentkit.runtime")
+        private static nonisolated(unsafe) let logger = Logger(label: "com.halyard.agentkit.runtime")
 
         private let compiler: AgentCompiler
 
         /// Friendly error text for `.failed` events + `outputSummary`.
         /// `AgentError` doesn't conform to `LocalizedError`, so the
         /// default `error.localizedDescription` collapses to
-        /// "Aria.AgentError error 0". Unwrap to surface the real
+        /// "Halyard.AgentError error 0". Unwrap to surface the real
         /// reason (provider failure detail, tool name + cause, etc.).
         private static func describe(_ error: any Error) -> String {
             guard let agentError = error as? AgentError else {

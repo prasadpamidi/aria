@@ -1,4 +1,4 @@
-# SwiftLint configuration for Aria
+# SwiftLint configuration for Halyard
 # https://realm.github.io/SwiftLint/rule-directory.html
 
 # Files and directories
@@ -14,26 +14,26 @@ excluded:
   - "**/SourcePackages"
   - "**/DerivedData"
   - Tests                    # Test fixtures get a pass on length / naming
-  - Apps/AriaTests
-  - Apps/AriaUITests
+  - Apps/HalyardTests
+  - Apps/HalyardUITests
   # Files inherited from the previously-separate `MLX/` and `Voice/`
   # subpackages (now unified under SPM traits). The subpackages had
   # no SwiftLint config so they accumulated `type_body_length` /
   # `function_body_length` / `identifier_name` violations that don't
   # block correctness. Excluding here unblocks the unification commit;
   # tracked for refactor in a follow-up.
-  - Sources/AriaMLX/Provider/QwenToolCallStreamParser.swift
-  - Sources/AriaMLX/Provider/Llama3ToolCallStreamParser.swift
-  - Sources/AriaMLX/Provider/Gemma4ToolCallStreamParser.swift
-  - Sources/AriaMLX/Provider/MLXProvider.swift
-  - Sources/AriaMLX/Provider/MLXToolBridge.swift
-  - Sources/AriaMLX/Provider/MLXModelStore.swift
-  - Sources/AriaMLX/MLXModelManager.swift
-  - Sources/AriaMLX/UI/MLXModelsView.swift
-  - Sources/AriaMLX/Catalog/MLXModelCatalog.swift
-  - Sources/AriaMLX/Download
-  - Sources/AriaVoiceKokoro/KokoroTTSProvider.swift
-  - Sources/AriaVoiceKokoro/KokoroAssetManager.swift
+  - Sources/HalyardMLX/Provider/QwenToolCallStreamParser.swift
+  - Sources/HalyardMLX/Provider/Llama3ToolCallStreamParser.swift
+  - Sources/HalyardMLX/Provider/Gemma4ToolCallStreamParser.swift
+  - Sources/HalyardMLX/Provider/MLXProvider.swift
+  - Sources/HalyardMLX/Provider/MLXToolBridge.swift
+  - Sources/HalyardMLX/Provider/MLXModelStore.swift
+  - Sources/HalyardMLX/MLXModelManager.swift
+  - Sources/HalyardMLX/UI/MLXModelsView.swift
+  - Sources/HalyardMLX/Catalog/MLXModelCatalog.swift
+  - Sources/HalyardMLX/Download
+  - Sources/HalyardVoiceKokoro/KokoroTTSProvider.swift
+  - Sources/HalyardVoiceKokoro/KokoroAssetManager.swift
 
 # Opt-in rules (stricter quality bar)
 opt_in_rules:
@@ -159,7 +159,7 @@ type_name:
     - UUID
     - LLM
 
-# Custom rules — Aria-specific architectural guards
+# Custom rules — Halyard-specific architectural guards
 custom_rules:
   # Discourage process-aborting calls. fatalError signals "this branch is
   # impossible"; in production code we should surface failures via typed
@@ -173,26 +173,26 @@ custom_rules:
     excluded: ".*(Tests|UITests).*\\.swift"
 
   no_apple_imports_in_core:
-    name: "No Apple-only imports in Aria core"
+    name: "No Apple-only imports in Halyard core"
     regex: '^import (UIKit|AppKit|SwiftUI|WatchKit|FoundationModels|CoreML|NaturalLanguage|Combine|OSLog|EventKit|HealthKit|Contacts|CoreLocation|AVFoundation|Photos|MLX|MLXNN)'
     match_kinds:
       - identifier
-    message: "Apple-only imports are forbidden in the Aria core target. Move this code to AriaApple or define a protocol."
-    included: ".*Sources/Aria/.*\\.swift"
+    message: "Apple-only imports are forbidden in the Halyard core target. Move this code to HalyardApple or define a protocol."
+    included: ".*Sources/Halyard/.*\\.swift"
     severity: error
 
   no_oslog_in_core:
-    name: "No os_log in Aria core"
+    name: "No os_log in Halyard core"
     regex: '\bos_log\b'
     message: "os_log is forbidden in core. Use the Logger from swift-log instead."
-    included: ".*Sources/Aria/.*\\.swift"
+    included: ".*Sources/Halyard/.*\\.swift"
     severity: error
 
   no_dispatch_queue_in_core:
-    name: "No DispatchQueue in Aria core"
+    name: "No DispatchQueue in Halyard core"
     regex: '\bDispatchQueue\b'
     message: "DispatchQueue is forbidden in core. Use Swift Concurrency (Task, actor, AsyncStream)."
-    included: ".*Sources/Aria/.*\\.swift"
+    included: ".*Sources/Halyard/.*\\.swift"
     severity: error
 
 # Reporter

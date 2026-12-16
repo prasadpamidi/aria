@@ -2,9 +2,9 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to execute this plan task-by-task.
 
-**Goal:** Let `FoundationModelsProvider` run any iOS 27 `LanguageModel`, including `CoreAILanguageModel`, without changing Aria's public provider type, portable core, or existing iOS 26 call sites.
+**Goal:** Let `FoundationModelsProvider` run any iOS 27 `LanguageModel`, including `CoreAILanguageModel`, without changing Halyard's public provider type, portable core, or existing iOS 26 call sites.
 
-**Architecture:** Keep `FoundationModelsProvider` non-generic and type-erase session construction behind an internal sendable factory. The existing initializer installs a system-model factory; an Xcode 27-only initializer captures a concrete `LanguageModel`. Text, selected-tool, and structured generation all use that factory. A nested opt-in package proves Core AI on a physical device without adding `coreai-models` to Aria's root graph.
+**Architecture:** Keep `FoundationModelsProvider` non-generic and type-erase session construction behind an internal sendable factory. The existing initializer installs a system-model factory; an Xcode 27-only initializer captures a concrete `LanguageModel`. Text, selected-tool, and structured generation all use that factory. A nested opt-in package proves Core AI on a physical device without adding `coreai-models` to Halyard's root graph.
 
 **Tech Stack:** Swift 6.3/6.4, Foundation Models, XCTest, Swift Package Manager, Fastlane, Core AI, Qwen3-0.6B, Apple's `coreai-models` revision `de31ba508895c7aa3bdcc57f8837a23f13316871`.
 
@@ -12,11 +12,11 @@
 
 ## Global Constraints
 
-- Keep `Sources/Aria` free of Apple frameworks and the root `Package.swift` free of `coreai-models`.
+- Keep `Sources/Halyard` free of Apple frameworks and the root `Package.swift` free of `coreai-models`.
 - Preserve `FoundationModelsProvider()` and iOS 26 behavior.
 - Guard iOS 27 symbols with `#if compiler(>=6.4)`; Xcode 26.6 uses Swift 6.3.3.
 - Never silently replace an injected model with `SystemLanguageModel.default`.
-- Validate the Aria capabilities that map to Apple capabilities: vision, structured/guided generation, and tools/tool calling.
+- Validate the Halyard capabilities that map to Apple capabilities: vision, structured/guided generation, and tools/tool calling.
 - Keep the Core AI proof under `Examples/CoreAIProof`, outside the root package graph.
 - Never commit model bundles, compiled caches, or proof reports.
 - Use Fastlane for root-package build, test, and quality commands.
@@ -27,12 +27,12 @@
 
 **Files:**
 
-- Create: `Sources/AriaApple/Providers/FoundationModelsSessionFactory.swift`
-- Modify: `Sources/AriaApple/Providers/FoundationModelsProvider.swift:29-37,81-86,177-193,245-311`
-- Modify: `Sources/AriaApple/Providers/FoundationModelsStructured.swift:64-94`
-- Modify: `Tests/AriaAppleTests/Providers/FoundationModelsProviderTests.swift:144-220`
-- Modify: `Tests/AriaAppleTests/Providers/FoundationModelsStructuredTests.swift:18-43`
-- Create if shared helpers are needed: `Tests/AriaAppleTests/Providers/FoundationModelsSessionFactoryTestSupport.swift`
+- Create: `Sources/HalyardApple/Providers/FoundationModelsSessionFactory.swift`
+- Modify: `Sources/HalyardApple/Providers/FoundationModelsProvider.swift:29-37,81-86,177-193,245-311`
+- Modify: `Sources/HalyardApple/Providers/FoundationModelsStructured.swift:64-94`
+- Modify: `Tests/HalyardAppleTests/Providers/FoundationModelsProviderTests.swift:144-220`
+- Modify: `Tests/HalyardAppleTests/Providers/FoundationModelsStructuredTests.swift:18-43`
+- Create if shared helpers are needed: `Tests/HalyardAppleTests/Providers/FoundationModelsSessionFactoryTestSupport.swift`
 
 - [x] **Step 1: Add failing tests for all session paths**
 
@@ -84,7 +84,7 @@ Create:
 
 ```swift
 #if canImport(FoundationModels)
-    import Aria
+    import Halyard
     import FoundationModels
 
     @available(iOS 26.0, macOS 26.0, *)
@@ -151,7 +151,7 @@ Replace the structured-path constructor with the same call, starting from `[.gui
 
 ```bash
 /Users/prasadmini/.rbenv/shims/bundle exec fastlane package_tests
-git add Sources/AriaApple/Providers/FoundationModelsSessionFactory.swift Sources/AriaApple/Providers/FoundationModelsProvider.swift Sources/AriaApple/Providers/FoundationModelsStructured.swift Tests/AriaAppleTests/Providers
+git add Sources/HalyardApple/Providers/FoundationModelsSessionFactory.swift Sources/HalyardApple/Providers/FoundationModelsProvider.swift Sources/HalyardApple/Providers/FoundationModelsStructured.swift Tests/HalyardAppleTests/Providers
 git commit -m "Centralize Foundation Models session construction"
 ```
 
@@ -163,9 +163,9 @@ Expected: all package tests pass; real-model tests may skip when unavailable.
 
 **Files:**
 
-- Modify: `Sources/AriaApple/Providers/FoundationModelsSessionFactory.swift`
-- Modify: `Sources/AriaApple/Providers/FoundationModelsProvider.swift:27-41`
-- Create: `Tests/AriaAppleTests/Providers/FoundationModelsLanguageModelTests.swift`
+- Modify: `Sources/HalyardApple/Providers/FoundationModelsSessionFactory.swift`
+- Modify: `Sources/HalyardApple/Providers/FoundationModelsProvider.swift:27-41`
+- Create: `Tests/HalyardAppleTests/Providers/FoundationModelsLanguageModelTests.swift`
 
 - [x] **Step 1: Add Xcode 27-only failing tests**
 
@@ -245,8 +245,8 @@ Expected: stable Xcode excludes Swift 6.4 declarations; Xcode 27 compiles them; 
 - [x] **Step 4: Commit**
 
 ```bash
-git add Sources/AriaApple/Providers/FoundationModelsSessionFactory.swift Sources/AriaApple/Providers/FoundationModelsProvider.swift Tests/AriaAppleTests/Providers/FoundationModelsLanguageModelTests.swift
-git commit -m "Accept iOS 27 language models in AriaApple"
+git add Sources/HalyardApple/Providers/FoundationModelsSessionFactory.swift Sources/HalyardApple/Providers/FoundationModelsProvider.swift Tests/HalyardAppleTests/Providers/FoundationModelsLanguageModelTests.swift
+git commit -m "Accept iOS 27 language models in HalyardApple"
 ```
 
 ---
@@ -284,17 +284,17 @@ Document that:
 - injected load/executor failures use the existing `providerFailed(..., underlying:)` path;
 - capability contradictions fail before session generation;
 - no automatic fallback occurs;
-- Core AI stays out of Aria's root package.
+- Core AI stays out of Halyard's root package.
 
 - [x] **Step 3: Name Niora's future seams**
 
 Document these exact insertion points:
 
 - `iOS/Niora/Services/AI/Runtime/AgentWiring.swift:63`;
-- `iOS/Niora/LLMs/Aria/AriaContext.swift:557`;
+- `iOS/Niora/LLMs/Halyard/HalyardContext.swift:557`;
 - `iOS/Niora/Services/AICapabilityRouter.swift:96`.
 
-Specify a developer-only custom-local subtype beneath `.useLocal` after simulator compatibility is resolved. Do not add a cloud/server resolution. Note that `FoundationModelsWorkflowProvider` stays separate until migrated to Aria's `LLMProvider` surface.
+Specify a developer-only custom-local subtype beneath `.useLocal` after simulator compatibility is resolved. Do not add a cloud/server resolution. Note that `FoundationModelsWorkflowProvider` stays separate until migrated to Halyard's `LLMProvider` surface.
 
 - [x] **Step 4: Verify and commit**
 
@@ -333,9 +333,9 @@ Use a Swift 6.4 manifest with iOS 27 platform, local dependency `.package(path: 
 )
 ```
 
-Create one test target depending on Aria, AriaApple, AriaTesting, and `.product(name: "CoreAILM", package: "coreai-models")`, with `.copy("Resources")`.
+Create one test target depending on Halyard, HalyardApple, HalyardTesting, and `.product(name: "CoreAILM", package: "coreai-models")`, with `.copy("Resources")`.
 
-From the Aria root run:
+From the Halyard root run:
 
 ```bash
 swift package show-dependencies
@@ -365,7 +365,7 @@ and direct the exported resource folder to `Tests/CoreAIProofTests/Resources/Qwe
 
 - [x] **Step 3: Add proof code**
 
-Add a deterministic `GenerableTool` named `coreai_aria_proof` whose JSON output always includes `COREAI_ARIA_TOOL_OK`. Confirm its method signature against `Sources/Aria/Providers/Tool.swift` before writing it.
+Add a deterministic `GenerableTool` named `coreai_halyard_proof` whose JSON output always includes `COREAI_HALYARD_TOOL_OK`. Confirm its method signature against `Sources/Halyard/Providers/Tool.swift` before writing it.
 
 Load:
 
@@ -384,13 +384,13 @@ Build declared capabilities from `model.capabilities`, register the proof tool, 
 
 - [x] **Step 4: Add four opt-in cases**
 
-Gate the suite with `COREAI_ARIA_PROOF=1`. With the gate enabled, missing resources must fail clearly.
+Gate the suite with `COREAI_HALYARD_PROOF=1`. With the gate enabled, missing resources must fail clearly.
 
 Add:
 
-- `testTextStreamsThroughAria`: require start, text, and stop events;
-- `testStructuredOutputThroughAria`: require partial output and a final two-field `@Generable` value;
-- `testToolExecutionThroughAria`: require the tool event and marker;
+- `testTextStreamsThroughHalyard`: require start, text, and stop events;
+- `testStructuredOutputThroughHalyard`: require partial output and a final two-field `@Generable` value;
+- `testToolExecutionThroughHalyard`: require the tool event and marker;
 - `testTaskEvalRecordsDiagnosticResult`: run one `TaskCase` for one trial, print the summary, and reject only infrastructure errors.
 
 Measure each with `ContinuousClock` and print timings. Add no performance thresholds and make no MLX comparison.
@@ -410,7 +410,7 @@ cd Examples/CoreAIProof
 DEVELOPER_DIR=/Applications/Xcode-beta.app/Contents/Developer xcodebuild build-for-testing -scheme CoreAIProof-Package -destination 'generic/platform=iOS' -skipPackagePluginValidation -skipMacroValidation
 ```
 
-Expected: build-for-testing succeeds. Then open `Package.swift` in Xcode, select a connected physical iPhone, set `COREAI_ARIA_PROOF=1` on the test scheme, and run all four tests. Expected: all finish and the console prints timing plus a `TaskEval` summary.
+Expected: build-for-testing succeeds. Then open `Package.swift` in Xcode, select a connected physical iPhone, set `COREAI_HALYARD_PROOF=1` on the test scheme, and run all four tests. Expected: all finish and the console prints timing plus a `TaskEval` summary.
 
 - [x] **Step 6: Verify isolation and commit**
 

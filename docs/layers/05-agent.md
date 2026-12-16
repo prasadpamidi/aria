@@ -2,7 +2,7 @@
 
 The agent is the orchestrator: it ties an `LLMProvider`, a set of `Tool`s, optional memory, and middleware into a tool-calling control loop.
 
-`Agent` is itself a `Runnable<AgentInput, AgentEvent>`. That's the unification point — agents compose with everything else in Aria.
+`Agent` is itself a `Runnable<AgentInput, AgentEvent>`. That's the unification point — agents compose with everything else in Halyard.
 
 ## `AgentConfig`
 
@@ -95,7 +95,7 @@ extension AgentMiddleware {
 
 Default no-op for each method; implementations override what they need.
 
-### Built-in middleware (in `Aria`)
+### Built-in middleware (in `Halyard`)
 
 Auto-installed by `Agent.init` when their dependencies are present:
 
@@ -120,7 +120,7 @@ The typical chain on a chat surface that wants the full memory stack:
 
 Pair with `HistoryRetentionPolicy` (Layer 4) on app launch to bound the disk side.
 
-### Built-in middleware (in `AriaApple`)
+### Built-in middleware (in `HalyardApple`)
 
 - `OSLogMiddleware` — sugar over `LoggingMiddleware` using `OSLog`.
 - `MetricKitMiddleware` — emits MetricKit signposts for each step.
@@ -182,7 +182,7 @@ The heart of the agent. Pseudocode:
    this turn's results cut, and no tools once the turn has results.
    An overflow after text was shown ends the reply there instead,
    keeping the text and the calls the provider ran (D3b). Each logs a
-   notice on `com.aria.agent.recovery`.
+   notice on `com.halyard.agent.recovery`.
 
    When the provider reports a step's input tokens and
    `AgentConfig.tokenCalibration` is set, the step records them against
@@ -265,7 +265,7 @@ With `config.toolCallLedger` set (G2), the agent binds a `ToolCallScope` for the
 
 With `config.toolGate` set (G3), the pipeline decides each call after the runaway guard counts it and before it starts. A grant from `ToolGrantStore` allows it; otherwise the gate's mode and the tool's `ToolDefinition.effect` decide: `.always` runs everything, `.auto` runs read-only calls and asks about the rest, `.only(names)` runs read-only calls and the named tools and denies the rest, `.never` runs read-only calls and denies the rest. An unknown effect counts as destructive. An ask goes to the app's `ToolApprover`, which can allow once, allow for the thread (a grant the app's store keeps across agents), or deny; with no approver, an ask is a denial. A denied call does not run: the model reads `ToolGate.deniedText` as a failed result and the turn goes on. The gate never calls a model. `ToolInvocation.decision` says who decided (rule, grant, user, unanswered).
 
-To ask the user, pass a `ToolApprovalCenter`'s `approver` (G4). Each ask waits as a `PendingToolApproval` the app shows as a card or a lock-screen notification (`ToolApprovalNotifications` in AriaApple) and answers with `answer(_:with:)`. An ask nobody answers within the center's `timeout` ends as `.noAnswer` and the call does not run; a cancelled run withdraws its ask; an answer to an ask that already ended does nothing. Grants persist with `GRDBToolGrantStore` and are listed for Settings by `grants(threadId:)`.
+To ask the user, pass a `ToolApprovalCenter`'s `approver` (G4). Each ask waits as a `PendingToolApproval` the app shows as a card or a lock-screen notification (`ToolApprovalNotifications` in HalyardApple) and answers with `answer(_:with:)`. An ask nobody answers within the center's `timeout` ends as `.noAnswer` and the call does not run; a cancelled run withdraws its ask; an answer to an ask that already ended does nothing. Grants persist with `GRDBToolGrantStore` and are listed for Settings by `grants(threadId:)`.
 
 With `config.toolAudit` set (G5), every call the pipeline ends, whoever ran it, appends one `ToolAuditRecord`: the call and run ids the ledger uses, the tool, arguments and declared effect, the gate's decision (decider and reason; "no gate" when there is none), how it ended (`ToolCallOutcome`), when it started, how long it took and how long its result was. `SessionBundle.including(toolAudit:)` exports a thread's rows.
 
@@ -413,7 +413,7 @@ really counts, which server is out of quota. Building an agent per send
 meant the app had to hand each one the same instances; one it forgot was
 rebuilt every turn without a sound (Avyra's summary cache, R6).
 
-`Session` holds them. It lives in `Aria` itself, not a target of its own:
+`Session` holds them. It lives in `Halyard` itself, not a target of its own:
 it is built only from core types (agent, middleware, ledger, gate,
 router), it imports nothing from Apple, and every app and runtime, the
 on-device model, MLX and the cloud, should reach the same gate, ledger and

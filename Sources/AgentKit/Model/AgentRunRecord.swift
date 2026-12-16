@@ -7,7 +7,7 @@ import Foundation
 /// Live Activity, and route approvals — independent of the in-memory
 /// `AsyncThrowingStream` that carries live events.
 ///
-/// `id` doubles as the run identifier and the seed for the aria
+/// `id` doubles as the run identifier and the seed for the Halyard
 /// `threadId`, so checkpoints, chat history, and this record all key
 /// off the same run.
 public struct AgentRunRecord: Codable, Identifiable, Sendable, Equatable {

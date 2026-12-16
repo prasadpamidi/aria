@@ -5,14 +5,14 @@
 
 ## Context
 
-AriaMLX runs MLX models with its own `MLXProvider`. It turns `mlx-swift-lm`
+HalyardMLX runs MLX models with its own `MLXProvider`. It turns `mlx-swift-lm`
 `Generation` events into `ProviderEvent`s and parses tool calls itself, with a
 separate stream parser for each model family (Gemma 4, Llama 3, Qwen, LFM2).
 
 Since 3.32, `mlx-swift-lm` ships `MLXFoundationModels`. Its
 `MLXLanguageModel` is a `FoundationModels.LanguageModel`, so on the iOS and
 macOS 27 SDK an MLX model can run through the same
-`FoundationModelsProvider(model:)` path that Aria already uses for the system
+`FoundationModelsProvider(model:)` path that Halyard already uses for the system
 model and for any iOS 27 `LanguageModel` (since PR 48). That brings along:
 
 - Apple's transcript handling.
@@ -21,7 +21,7 @@ model and for any iOS 27 `LanguageModel` (since PR 48). That brings along:
 - Per-token cancellation.
 - A process-wide model cache, with `preload()`, `evict()` and `Executor.prewarm`.
 
-The question is whether Aria should move MLX onto that path, and whether
+The question is whether Halyard should move MLX onto that path, and whether
 `MLXProvider` should stay.
 
 ## Evidence (spike, `Examples/MLXProof`)
@@ -31,7 +31,7 @@ mlx-swift-lm 3.33.0 and `mlx-community/Qwen2.5-1.5B-Instruct-4bit`. It ran 3
 rounds with the arms interleaved. Each round was a six-turn chat, one tool
 call, and a stop mid-reply.
 
-| | AriaMLX `MLXProvider` | Apple `MLXLanguageModel` |
+| | HalyardMLX `MLXProvider` | Apple `MLXLanguageModel` |
 | --- | --- | --- |
 | First token, turn 1 → 6 (ms) | 250–370 → 840–1,180 | 250–360 → 570–675 |
 | Chat time per round (s) | 63.6–105.4 | 34.8–46.5 |
@@ -40,16 +40,16 @@ call, and a stop mid-reply.
 | Stop latency (ms), events after stop | 56–63, 0 | 56, 0 |
 | Errors | 0 | 0 |
 
-The first AriaMLX turn (5,187 ms) is the one-time model load, so it is left out.
+The first HalyardMLX turn (5,187 ms) is the one-time model load, so it is left out.
 
 What this shows:
 
-- **Parity on what Aria needs.** Both arms hold up on tool calls, stop
+- **Parity on what Halyard needs.** Both arms hold up on tool calls, stop
   (H3 suspend) and errors, and both decode at the same speed.
 - **First token grows more slowly on Apple's path as the chat gets longer.**
   By turn 6 it is 0.6 s against 0.8–1.2 s. A likely cause is that Apple's
   executor reuses more of the prompt, but this was not measured.
-- **Chat time is confounded.** Decode speed is the same, so AriaMLX wrote
+- **Chat time is confounded.** Decode speed is the same, so HalyardMLX wrote
   roughly twice as much text. `FoundationModelsProvider` caps replies at 768
   tokens (`defaultMaximumResponseTokens`), while `MLXProvider` uses
   `GenerateParameters()` with no cap. Part of the 2× gap is therefore answer
@@ -58,7 +58,7 @@ What this shows:
   one shared model, so it does not compare the arms.
 
 The spike also found that `mlx-swift-lm` 3.33 added `Generation.reasoning`,
-`.rejectedToolCall` and `.steering`. AriaMLX did not compile against it until
+`.rejectedToolCall` and `.steering`. HalyardMLX did not compile against it until
 a `default:` arm was added. This is the cost of owning the token-level
 mapping, and it will recur with every upstream release.
 
@@ -66,7 +66,7 @@ mapping, and it will recur with every upstream release.
 
 Rerun with both arms capped at 768 tokens (same Mac and model; 3 rounds, interleaved):
 
-| | AriaMLX `MLXProvider` | Apple `MLXLanguageModel` |
+| | HalyardMLX `MLXProvider` | Apple `MLXLanguageModel` |
 | --- | --- | --- |
 | Reply chars per round (mean) | 4,300 | 4,225 |
 | Chars/s (mean) | 72 | 76 |
@@ -76,13 +76,13 @@ Rerun with both arms capped at 768 tokens (same Mac and model; 3 rounds, interle
 
 With the caps matched, A5's 2× chat-time gap and its first-token lead were
 answer length. The two engines are level within round-to-round noise:
-AriaMLX's round 3 is the only slow row. Both slipped on facts about the same
+HalyardMLX's round 3 is the only slow row. Both slipped on facts about the same
 amount, about two visible slips each.
 
 So the case for moving is **not speed**. It is maintenance and reach:
 
 - Apple's path takes the model's own tool-call protocol, reasoning channel
-  and guided generation from upstream. AriaMLX keeps four family parsers
+  and guided generation from upstream. HalyardMLX keeps four family parsers
   and a `Generation` mapping that breaks with each upstream release.
 - MLX models gain the Foundation Models path's tooling: typed tools, the
   `ToolInvocationPipeline`, `RunawayGuard`, result digests and H2 prewarm.
@@ -95,7 +95,7 @@ reply was uncapped. A6 fixes this.
 ## Decision
 
 1. On the 27 SDK, run MLX models through `MLXLanguageModel` +
-   `FoundationModelsProvider` (A6). AriaMLX's per-family tool-call parsers,
+   `FoundationModelsProvider` (A6). HalyardMLX's per-family tool-call parsers,
    its transcript handling and its cancellation code are no longer needed on
    that path.
 2. Keep `MLXModelStore` (download, catalog, `ModelContainer` loading). It
@@ -127,7 +127,7 @@ reply was uncapped. A6 fixes this.
   - **Per-model context window:** A1 `contextSize` must come from the MLX
     configuration and not the 4,096 FM default.
 - H4 (MLX KV reuse) should first measure what `Executor.prewarm` and
-  Apple's prompt reuse already give, before Aria builds its own KV cache.
+  Apple's prompt reuse already give, before Halyard builds its own KV cache.
 - `MLXProvider`'s `Generation` switch now ignores reasoning, rejected tool
   calls and steering, until A6 decides its future.
 
@@ -135,5 +135,5 @@ reply was uncapped. A6 fixes this.
 
 Apple's executor prefills the whole transcript on every turn. H4 added prompt reuse to `MLXProvider` instead. By turn 12, its first token was 2–6× faster than either Apple's path or `MLXProvider` without reuse (see docs/evals.md, "MLX prompt reuse (H4)").
 
-`MLXEngine.automatic` still prefers Apple's path on 27 when typed tools are given. For long chats with no tools, `.aria` is now the faster engine. Revisit `.automatic` if Apple's path gains reuse, or make reuse the deciding factor.
+`MLXEngine.automatic` still prefers Apple's path on 27 when typed tools are given. For long chats with no tools, `.halyard` is now the faster engine. Revisit `.automatic` if Apple's path gains reuse, or make reuse the deciding factor.
 

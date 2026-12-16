@@ -1,10 +1,10 @@
-import Aria
 import Foundation
+import Halyard
 
 // MARK: - WorkflowLLMProvider
 
 /// Injection seam for the model that drives `LLMStep` nodes.
-/// Production wires this to an `Aria.Agent` (slice 15 ships the
+/// Production wires this to an `Halyard.Agent` (slice 15 ships the
 /// adapter); tests pass a deterministic stub so the compiler +
 /// runner can be exercised without spinning up FoundationModels.
 ///
@@ -288,7 +288,7 @@ public struct SubAgentResult: Sendable, Equatable {
 
 /// Injection seam for `TransformStep` + `BranchStep` JS bodies.
 /// Slice 10 ships the real `JSContext`-backed impl in
-/// `AriaToolsJS`; slice 5 ships a stub that throws so the
+/// `HalyardToolsJS`; slice 5 ships a stub that throws so the
 /// compiler graph wiring still type-checks and the test runner
 /// can exercise non-JS workflow paths end-to-end.
 public protocol WorkflowJSEvaluator: Sendable {

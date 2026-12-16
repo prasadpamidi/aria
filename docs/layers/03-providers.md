@@ -1,8 +1,8 @@
 # Layer 3 — Providers
 
-This layer defines the boundary between Aria's core orchestration and the actual model and tool implementations. It contains four protocols: `LLMProvider`, `Tool`, `Embedder`, and `Tokenizer`.
+This layer defines the boundary between Halyard's core orchestration and the actual model and tool implementations. It contains four protocols: `LLMProvider`, `Tool`, `Embedder`, and `Tokenizer`.
 
-These are **protocols only** in `Aria`. Concrete implementations live in `AriaApple` (FoundationModels, MLX, Core ML, NLEmbedding) or in user code.
+These are **protocols only** in `Halyard`. Concrete implementations live in `HalyardApple` (FoundationModels, MLX, Core ML, NLEmbedding) or in user code.
 
 ## `LLMProvider`
 
@@ -47,7 +47,7 @@ public enum ResponseFormat: Sendable {
     case json
     case schema(JSONSchema)
     /// Opaque JSON Schema passthrough. Use when the schema you want to
-    /// hand to the provider doesn't round-trip cleanly through Aria's
+    /// hand to the provider doesn't round-trip cleanly through Halyard's
     /// typed `JSONSchema` model — e.g. a `Generable`-derived schema with
     /// `$ref` / `$defs` constructs that the typed JSON Schema decoder
     /// doesn't model. The provider serializes this as-is into its
@@ -242,11 +242,11 @@ Used by `HistoryPolicy.tokenWindow` and any other component that needs token-pre
 
 - Counting messages, not just text, because most models add per-message overhead (role markers, separators).
 - Async because some tokenizers may need to lazy-load weights.
-- Aria does not ship a tokenizer in core. `AriaApple` provides `BPETokenizer` (configurable) and a wrapper around FoundationModels' token estimator. The default `HistoryPolicy.lastN` does not require a tokenizer.
+- Halyard does not ship a tokenizer in core. `HalyardApple` provides `BPETokenizer` (configurable) and a wrapper around FoundationModels' token estimator. The default `HistoryPolicy.lastN` does not require a tokenizer.
 
-## Implementation responsibilities (in `AriaApple`)
+## Implementation responsibilities (in `HalyardApple`)
 
-Concrete implementations live in `AriaApple/Providers/` and conform to the protocols above. They handle:
+Concrete implementations live in `HalyardApple/Providers/` and conform to the protocols above. They handle:
 
 - Translating `[Message]` to the provider's native format (e.g., FoundationModels `Transcript`).
 - Translating `[ToolDefinition]` to the provider's native tool shape.
@@ -346,7 +346,7 @@ it helps; `statistics.misses` says why requests built a session.
 ### Foundation Models multimodal prompts
 
 With the iOS 27 SDK and an iOS 27-family runtime,
-`FoundationModelsProvider` carries image parts from the final Aria `Message`
+`FoundationModelsProvider` carries image parts from the final Halyard `Message`
 into the native Foundation Models `Prompt`. The same conversion is used by
 plain streaming and `Agent.respond(_:as:)`, so guided generation does not lose
 the image while producing typed output.
@@ -363,7 +363,7 @@ the image while producing typed output.
 
 The existing text-only path remains available on iOS 26. Consumers injecting a
 custom `LanguageModel` must describe its real vision support in the supplied
-`ProviderCapabilities`. Aria rejects image input when that declaration is
+`ProviderCapabilities`. Halyard rejects image input when that declaration is
 false, then validates the requested vision capability against the model before
 generation.
 
@@ -384,10 +384,10 @@ The two initializers deliberately have different ownership rules:
 - Session-construction and model-execution errors continue through the existing
   `AgentError.providerFailed(..., underlying:)` stream error path.
 
-Aria does not load custom model resources and does not choose a fallback. The
+Halyard does not load custom model resources and does not choose a fallback. The
 consumer owns the runtime package, assets, device eligibility, and routing
-policy. In particular, the root `Aria` target does not depend on Core AI;
-`AriaApple` integrates through Foundation Models protocols only.
+policy. In particular, the root `Halyard` target does not depend on Core AI;
+`HalyardApple` integrates through Foundation Models protocols only.
 
 #### Niora integration map
 
@@ -398,13 +398,13 @@ relevant seams in Niora are:
 
 - `iOS/Niora/Services/AI/Runtime/AgentWiring.swift:63` — construct the injected
   provider for seeded agents.
-- `iOS/Niora/LLMs/Aria/AriaContext.swift:557` — construct it for capability-based
+- `iOS/Niora/LLMs/Halyard/HalyardContext.swift:557` — construct it for capability-based
   agents while preserving the existing tool and middleware setup.
 - `iOS/Niora/Services/AICapabilityRouter.swift:96` — select the developer-only
   custom-local subtype without changing production routing.
 
 `FoundationModelsWorkflowProvider` remains a separate Niora adapter until its
-workflow surface is migrated to Aria's `LLMProvider`; this integration must not
+workflow surface is migrated to Halyard's `LLMProvider`; this integration must not
 silently bypass that boundary.
 
 ### Private Cloud Compute (A2)
@@ -467,14 +467,14 @@ the turn. Hidden calls still run wherever the app runs them.
 
 ## What this layer does NOT include
 
-- Concrete provider implementations. Those live in `AriaApple`.
-- HTTP clients. `Aria` does not import `URLSession`. If a remote provider is needed, the user injects an `HTTPClient`.
+- Concrete provider implementations. Those live in `HalyardApple`.
+- HTTP clients. `Halyard` does not import `URLSession`. If a remote provider is needed, the user injects an `HTTPClient`.
 - The agent loop. Providers are providers; the loop is in Layer 5.
 - Memory. Embedders live here, but `VectorStore` and `MemoryStore` are Layer 4.
 
 ## Testing
 
-The Provider layer is tested via `MockLLMProvider` (in `AriaTesting`):
+The Provider layer is tested via `MockLLMProvider` (in `HalyardTesting`):
 
 ```swift
 public final class MockLLMProvider: LLMProvider, @unchecked Sendable {

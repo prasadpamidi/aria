@@ -3,8 +3,8 @@
 import PackageDescription
 
 // A5: Apple's MLXLanguageModel (mlx-swift-lm's MLXFoundationModels, iOS/macOS
-// 27 SDK) beside AriaMLX's MLXProvider, on the same weights, through the same
-// Aria session. Opt-in and outside Aria's root package graph, like
+// 27 SDK) beside HalyardMLX's MLXProvider, on the same weights, through the same
+// Halyard session. Opt-in and outside Halyard's root package graph, like
 // Examples/CoreAIProof.
 let package = Package(
     name: "MLXProof",
@@ -20,10 +20,10 @@ let package = Package(
         .testTarget(
             name: "MLXProofTests",
             dependencies: [
-                .product(name: "Aria", package: "aria"),
-                .product(name: "AriaApple", package: "aria"),
-                .product(name: "AriaMLX", package: "aria"),
-                .product(name: "AriaTesting", package: "aria"),
+                .product(name: "Halyard", package: "aria"),
+                .product(name: "HalyardApple", package: "aria"),
+                .product(name: "HalyardMLX", package: "aria"),
+                .product(name: "HalyardTesting", package: "aria"),
                 .product(name: "MLXFoundationModels", package: "mlx-swift-lm"),
                 .product(name: "MLXLMCommon", package: "mlx-swift-lm"),
             ]

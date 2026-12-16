@@ -1,9 +1,9 @@
-import Aria
 import Foundation
+import Halyard
 
 // MARK: - WorkflowState
 
-/// The state value `Aria.StateGraph` carries through a workflow
+/// The state value `Halyard.StateGraph` carries through a workflow
 /// run. Two pieces:
 ///
 ///   * `bindings` — every node writes to one slot here, keyed by
@@ -18,7 +18,7 @@ import Foundation
 ///     x-callback payload).
 ///
 /// `Sendable & Codable` because `StateGraph<State>` requires it
-/// — the same conformance powers Aria's checkpointing path so
+/// — the same conformance powers Halyard's checkpointing path so
 /// workflow runs can survive an app suspension.
 public struct WorkflowState: Sendable, Codable, Equatable {
     // MARK: Lifecycle

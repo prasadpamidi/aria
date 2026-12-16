@@ -243,7 +243,7 @@ public final class SkillProvider {
 
     #if canImport(OSLog)
         private static let log = Logger(
-            subsystem: "com.aria.sdk.workflowkit",
+            subsystem: "com.halyard.sdk.workflowkit",
             category: "SkillProvider"
         )
     #endif

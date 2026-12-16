@@ -5,7 +5,7 @@
     // MARK: - WorkflowStore
 
     /// Workflow persistence layer. Owns its own SQLite database
-    /// (separate from AriaApple's `GRDBStorage`) so the workflow
+    /// (separate from HalyardApple's `GRDBStorage`) so the workflow
     /// catalogue doesn't entangle with chat-history schema. Both
     /// live in the same `Application Support/avyra/` directory in
     /// the app; they just don't share a file.

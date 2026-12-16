@@ -1,10 +1,10 @@
-import Aria
 import Foundation
+import Halyard
 import WorkflowKit
 
 #if canImport(FoundationModels)
-    import AriaApple
     import FoundationModels
+    import HalyardApple
 #endif
 
 // MARK: - CapabilityToolKitBuilder

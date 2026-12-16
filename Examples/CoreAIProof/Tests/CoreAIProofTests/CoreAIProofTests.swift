@@ -1,6 +1,6 @@
-import Aria
-import AriaApple
-import AriaTesting
+import Halyard
+import HalyardApple
+import HalyardTesting
 import CoreAILanguageModels
 import Foundation
 import FoundationModels
@@ -21,8 +21,8 @@ final class CoreAIProofTests: XCTestCase {
     override func setUp() async throws {
         try await super.setUp()
         try XCTSkipUnless(
-            ProcessInfo.processInfo.environment["COREAI_ARIA_PROOF"] == "1",
-            "Set COREAI_ARIA_PROOF=1 to run the physical-device proof"
+            ProcessInfo.processInfo.environment["COREAI_HALYARD_PROOF"] == "1",
+            "Set COREAI_HALYARD_PROOF=1 to run the physical-device proof"
         )
 
         let resources = try XCTUnwrap(
@@ -66,7 +66,7 @@ final class CoreAIProofTests: XCTestCase {
 
 @available(iOS 27.0, *)
 extension CoreAIProofTests {
-    func testTextStreamsThroughAria() async throws {
+    func testTextStreamsThroughHalyard() async throws {
         let started = ContinuousClock.now
         defer { self.printTiming("text", since: started) }
 
@@ -90,19 +90,19 @@ extension CoreAIProofTests {
             }
         }
 
-        XCTAssertTrue(sawStart, "Expected Aria's provider start event")
+        XCTAssertTrue(sawStart, "Expected Halyard's provider start event")
         XCTAssertFalse(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-        XCTAssertTrue(sawStop, "Expected Aria's provider stop event")
+        XCTAssertTrue(sawStop, "Expected Halyard's provider stop event")
     }
 
-    func testStructuredOutputThroughAria() async throws {
+    func testStructuredOutputThroughHalyard() async throws {
         let started = ContinuousClock.now
         defer { self.printTiming("structured", since: started) }
 
         var sawPartial = false
         var final: ProofStructuredResponse?
         for try await event in try self.provider().streamStructured(
-            messages: [.user("Return a status and detail confirming the Core AI Aria proof.")],
+            messages: [.user("Return a status and detail confirming the Core AI Halyard proof.")],
             as: ProofStructuredResponse.self
         ) {
             switch event {
@@ -121,7 +121,7 @@ extension CoreAIProofTests {
         XCTAssertFalse(output.detail.isEmpty)
     }
 
-    func testToolExecutionThroughAria() async throws {
+    func testToolExecutionThroughHalyard() async throws {
         let started = ContinuousClock.now
         defer { self.printTiming("tool", since: started) }
 
@@ -130,7 +130,7 @@ extension CoreAIProofTests {
         for try await event in try self.provider(includeProofTool: true).stream(
             messages: [
                 .user(
-                    "Call coreai_aria_proof exactly once with request device_integration, "
+                    "Call coreai_halyard_proof exactly once with request device_integration, "
                         + "then report the returned marker."
                 ),
             ],
@@ -144,7 +144,7 @@ extension CoreAIProofTests {
             output = try result.output.decode(ProofToolOutput.self)
         }
 
-        XCTAssertEqual(output?.marker, "COREAI_ARIA_TOOL_OK")
+        XCTAssertEqual(output?.marker, "COREAI_HALYARD_TOOL_OK")
     }
 
     func testTaskEvalRecordsDiagnosticResult() async throws {
@@ -155,14 +155,14 @@ extension CoreAIProofTests {
         let capabilities = try XCTUnwrap(self.capabilities)
         let toolKit = try XCTUnwrap(self.toolKit)
         let testCase = TaskCase(
-            query: "Call coreai_aria_proof once and report the returned marker.",
+            query: "Call coreai_halyard_proof once and report the returned marker.",
             tools: [toolKit.anyTool],
             expectedTool: ProofTool.name,
-            mustContain: ["COREAI_ARIA_TOOL_OK"],
+            mustContain: ["COREAI_HALYARD_TOOL_OK"],
             note: "One-trial integration diagnostic; semantic misses are recorded, not gated."
         )
         let report = await TaskEval(cases: [testCase], trials: 1).run(
-            label: "Core AI through Aria"
+            label: "Core AI through Halyard"
         ) { testCase in
             Agent(config: AgentConfig(
                 provider: FoundationModelsProvider(

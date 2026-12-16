@@ -1,6 +1,6 @@
-# Fastlane Appfile for Aria — intentionally minimal.
+# Fastlane Appfile for Halyard — intentionally minimal.
 #
-# Aria is a Swift package and ships no signed app. None of the
+# Halyard is a Swift package and ships no signed app. None of the
 # release lanes in this Fastfile need an Apple ID, App Store
 # Connect API key, or team id. If you're looking for the Avyra
 # app's signing / submission config, see

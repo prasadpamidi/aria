@@ -47,7 +47,7 @@ Build native Swift.
 
 4. **The agent control loop is converged.** The ReAct/tool-calling pattern has been stable for over a year. We are not betting on a moving target; we are implementing a known pattern in our preferred language.
 
-5. **Cross-platform potential is preserved.** A platform-agnostic Swift core (`Aria` target, Linux-buildable) keeps the door open to Android via Skip, KMP wrappers, or the official Swift Android toolchain. The JSC route also offers cross-platform, but the bridge tax recurs on every platform.
+5. **Cross-platform potential is preserved.** A platform-agnostic Swift core (`Halyard` target, Linux-buildable) keeps the door open to Android via Skip, KMP wrappers, or the official Swift Android toolchain. The JSC route also offers cross-platform, but the bridge tax recurs on every platform.
 
 6. **Maintenance burden is bounded.** LangChain's velocity is on integrations and server features. The agent loop changes slowly. Maintaining our own ~3k-line library is cheaper than tracking LangChain's release cadence and keeping our patches alive.
 
@@ -90,4 +90,4 @@ Locks us to one model. Rejected because a key requirement is supporting MLX and 
 
 ## Independence statement
 
-Aria is an independent design and implementation. The architecture is informed by publicly-discussed agent patterns (ReAct loops, tool calling, state graphs, checkpointing) and by an audit of LangChain.js's source for *feasibility analysis only*. No code, documentation, or naming convention has been or will be copied from LangChain.js, LangGraph.js, or any other framework. Generic terms (`Runnable`, `Tool`, `Channel`, `StateGraph`) are used because they are standard names in computer science and software engineering, predating their use in any specific framework.
+Halyard is an independent design and implementation. The architecture is informed by publicly-discussed agent patterns (ReAct loops, tool calling, state graphs, checkpointing) and by an audit of LangChain.js's source for *feasibility analysis only*. No code, documentation, or naming convention has been or will be copied from LangChain.js, LangGraph.js, or any other framework. Generic terms (`Runnable`, `Tool`, `Channel`, `StateGraph`) are used because they are standard names in computer science and software engineering, predating their use in any specific framework.

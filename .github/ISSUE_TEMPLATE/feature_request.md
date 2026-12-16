@@ -23,7 +23,7 @@ assignees: ''
 
 **Where in the SDK?**
 <!-- Which layer / target should own this? E.g. "new middleware in
-     `Aria/Agent/`", "new tool kit in `AriaTools/`", "extension to
+     `Halyard/Agent/`", "new tool kit in `HalyardTools/`", "extension to
      `WorkflowKit`'s capability broker", "new `AgentKit` public type". -->
 
 **Anything else?**

@@ -1,40 +1,40 @@
 // swift-tools-version: 6.1
 //
-// Aria — Composable on-device agent runtime for Apple platforms.
+// Halyard — Composable on-device agent runtime for Apple platforms.
 // See docs/architecture.md for the SDK overview.
 //
 // **Heavy dependencies are trait-gated** (SE-0480, Swift 6.1+):
 //
 //   * `MLX` trait pulls in `mlx-swift-lm` + adapter packages so
-//     `AriaMLX` can vend MLX-backed LLMProviders. Consumers that
-//     only want FoundationModels via `AriaApple` should leave this
+//     `HalyardMLX` can vend MLX-backed LLMProviders. Consumers that
+//     only want FoundationModels via `HalyardApple` should leave this
 //     trait off so SPM doesn't resolve mlx-swift's transitive graph.
 //   * `VoiceKokoro` trait pulls in the 3theories/kokoro-ios fork +
-//     `mlx-swift` + `MLXUtilsLibrary` so `AriaVoiceKokoro` can vend
+//     `mlx-swift` + `MLXUtilsLibrary` so `HalyardVoiceKokoro` can vend
 //     an on-device Kokoro TTS provider. Off by default.
 //
 // Enable in a consumer's Package.swift:
 //
 // ```swift
-// .package(url: ".../aria.git", from: "0.1.0", traits: ["MLX", "VoiceKokoro"])
+// .package(url: "https://github.com/prasadpamidi/aria.git", from: "0.14.0", traits: ["MLX", "VoiceKokoro"])
 // ```
 //
 // Or in an Xcode project's Package Dependency dialog, tick the
-// `MLX` and / or `VoiceKokoro` checkboxes when adding aria.
+// `MLX` and / or `VoiceKokoro` checkboxes when adding Halyard.
 
 import PackageDescription
 
 let package = Package(
-    name: "Aria",
+    name: "Halyard",
     platforms: [
         // iOS 18 / macOS 15 floor is set by `kokoro-ios` (used by
-        // `AriaVoiceKokoro` under the `VoiceKokoro` trait) which
-        // ships with a tighter platform floor than the rest of Aria
+        // `HalyardVoiceKokoro` under the `VoiceKokoro` trait) which
+        // ships with a tighter platform floor than the rest of Halyard
         // strictly needs. SPM enforces the strictest required-by-
         // any-target floor at the package level, so consumers that
         // don't enable the `VoiceKokoro` trait still inherit this
         // floor. If iOS 17 / macOS 14 support is critical for a
-        // consumer, fork aria and split AriaVoiceKokoro back into
+        // consumer, fork Halyard and split HalyardVoiceKokoro back into
         // its own package.
         .iOS(.v18),
         .macOS(.v15),
@@ -44,20 +44,20 @@ let package = Package(
     ],
     products: [
         // The platform-agnostic core. Builds on Linux. No Apple-only imports.
-        .library(name: "Aria", targets: ["Aria"]),
+        .library(name: "Halyard", targets: ["Halyard"]),
 
         // Mocks, fixtures, and test helpers. Cross-platform.
-        .library(name: "AriaTesting", targets: ["AriaTesting"]),
+        .library(name: "HalyardTesting", targets: ["HalyardTesting"]),
 
         // Evals for the skill catalogue — see `WorkflowKitTesting`.
         .library(name: "WorkflowKitTesting", targets: ["WorkflowKitTesting"]),
 
         // Apple system-framework implementations: FoundationModels,
         // NLEmbedding, GRDB-backed memory, OSLog.
-        .library(name: "AriaApple", targets: ["AriaApple"]),
+        .library(name: "HalyardApple", targets: ["HalyardApple"]),
 
         // Cross-platform tool implementations.
-        .library(name: "AriaTools", targets: ["AriaTools"]),
+        .library(name: "HalyardTools", targets: ["HalyardTools"]),
 
         // Apple-only JavaScript tool plugin runtime. Loads
         // `.aria-tool` JSON bundles (manifest + embedded JS) and
@@ -65,28 +65,28 @@ let package = Package(
         // per-tool `JSContext`s; capabilities (HTTP, JSON, clipboard,
         // share, notify, storage) are gated by per-tool manifest
         // declarations enforced at bridge-construction time.
-        .library(name: "AriaToolsJS", targets: ["AriaToolsJS"]),
+        .library(name: "HalyardToolsJS", targets: ["HalyardToolsJS"]),
 
         // Apple-platform voice: STT (Speech.framework), TTS protocol +
         // AVSpeechSynthesizer-backed default impl, and the voice-mode
         // state machine. Always available; the heavier Kokoro TTS
         // implementation ships behind the `VoiceKokoro` trait.
-        .library(name: "AriaVoice", targets: ["AriaVoice"]),
+        .library(name: "HalyardVoice", targets: ["HalyardVoice"]),
 
-        // MLX-backed LLMProvider + model download/management for Aria.
+        // MLX-backed LLMProvider + model download/management for Halyard.
         // Apple-Silicon only. The target compiles empty when the `MLX`
         // trait is off, so importing it on a consumer that didn't enable
         // the trait is a no-op rather than a hard error.
-        .library(name: "AriaMLX", targets: ["AriaMLX"]),
+        .library(name: "HalyardMLX", targets: ["HalyardMLX"]),
 
-        // On-device Kokoro 82M TTS provider for AriaVoice. Apple-Silicon
+        // On-device Kokoro 82M TTS provider for HalyardVoice. Apple-Silicon
         // only (iOS 18+, macOS 15+). The target compiles empty when the
         // `VoiceKokoro` trait is off; consumers that don't need Kokoro
-        // keep using the default AVSpeechSynthesizer TTS in AriaVoice.
-        .library(name: "AriaVoiceKokoro", targets: ["AriaVoiceKokoro"]),
+        // keep using the default AVSpeechSynthesizer TTS in HalyardVoice.
+        .library(name: "HalyardVoiceKokoro", targets: ["HalyardVoiceKokoro"]),
 
         // Workflow runtime — Codable workflow model + GRDB
-        // persistence + compile-to-`Aria.StateGraph` engine + the
+        // persistence + compile-to-`Halyard.StateGraph` engine + the
         // `CapabilityBroker` that mediates native + JS capability
         // calls. Apple-only because the native capabilities
         // (Secrets, HealthKit, EventKit, CoreLocation, Files) lean
@@ -97,8 +97,8 @@ let package = Package(
 
         // Reusable agents layer — Codable `AgentDefinition` + JSON
         // persistence + a tool-calling agent compiler/runtime built on
-        // Aria's Agent loop, plus checkpoint / human-in-the-loop
-        // approval primitives. Leans on AriaApple's FoundationModels
+        // Halyard's Agent loop, plus checkpoint / human-in-the-loop
+        // approval primitives. Leans on HalyardApple's FoundationModels
         // tools and WorkflowKit's `CapabilityBroker` + skills.
         // Apple-only. Each consumer (avyra, niora) injects its own
         // provider routing and extra tool sources (MCP / workflows /
@@ -113,7 +113,7 @@ let package = Package(
         // Apple-platform consumers that want the full SDK enable
         // both explicitly:
         //
-        //   .package(url: ".../aria.git", from: "0.0.1",
+        //   .package(url: "https://github.com/prasadpamidi/aria.git", from: "0.14.0",
         //            traits: ["MLX", "VoiceKokoro"])
         //
         // Xcode consumers tick the trait checkboxes in the Package
@@ -122,7 +122,7 @@ let package = Package(
         // XCRemoteSwiftPackageReference in the pbxproj.
 
         // Pulls in `mlx-swift-lm` 3.x + tokenizer / HF-hub adapters.
-        // Apple-Silicon-only at the dep level; the AriaMLX source
+        // Apple-Silicon-only at the dep level; the HalyardMLX source
         // additionally uses `#if canImport(MLXLMCommon)` so the
         // target degrades gracefully on platforms where mlx-swift's
         // C++ backend can't build (Linux).
@@ -143,17 +143,17 @@ let package = Package(
         // OpenTelemetry-compatible tracing + metrics. The libraries are
         // protocol-only and ship with no-op defaults; consumers wire up
         // an exporter (swift-otel, etc.) at process start to send data
-        // anywhere. Aria emits OTel GenAI semantic-convention attributes.
+        // anywhere. Halyard emits OTel GenAI semantic-convention attributes.
         .package(url: "https://github.com/apple/swift-distributed-tracing.git", from: "1.1.2"),
         // Direct dep on swift-service-context so we can explicitly
-        // surface `ServiceContextModule` as an Aria-target link
+        // surface `ServiceContextModule` as an Halyard-target link
         // dependency — needed for Xcode's dynamic-framework wrapping
-        // of Aria during `xcodebuild test` (see comment in the Aria
+        // of Halyard during `xcodebuild test` (see comment in the Halyard
         // target's dependencies list).
         .package(url: "https://github.com/apple/swift-service-context.git", from: "1.0.0"),
         .package(url: "https://github.com/apple/swift-metrics.git", from: "2.5.0"),
-        // Persistent memory (chat history + checkpointer) for AriaApple.
-        // Apple-only — `Aria` core never imports it.
+        // Persistent memory (chat history + checkpointer) for HalyardApple.
+        // Apple-only — `Halyard` core never imports it.
         .package(url: "https://github.com/groue/GRDB.swift.git", from: "7.10.0"),
         // Official Model Context Protocol Swift SDK. Backs `MCPClient`'s
         // Streamable HTTP transport so the client handles the full
@@ -179,7 +179,7 @@ let package = Package(
         // **target-dependency** layer via `condition: .when(traits:)`.
         // Consumers who don't enable the `MLX` / `VoiceKokoro`
         // traits still see these in `Package.resolved`, but neither
-        // the AriaMLX nor the AriaVoiceKokoro target compiles their
+        // the HalyardMLX nor the HalyardVoiceKokoro target compiles their
         // heavy bodies in (sources are guarded by `#if
         // canImport(MLXLMCommon)` / `#if canImport(KokoroSwift)`).
         //
@@ -191,7 +191,7 @@ let package = Package(
         .package(url: "https://github.com/ml-explore/mlx-swift-lm.git", from: "3.33.0"),
         .package(url: "https://github.com/DePasqualeOrg/swift-huggingface-mlx.git", from: "0.2.0"),
         // Pinned to a tagged release so downstream consumers (Avyra,
-        // Niora, etc.) can pin aria itself by version. SPM rejects a
+        // Niora, etc.) can pin Halyard itself by version. SPM rejects a
         // stable-version pin on a package whose own deps are
         // branch-tracked.
         .package(url: "https://github.com/DePasqualeOrg/swift-transformers-mlx.git", from: "0.2.0"),
@@ -199,15 +199,15 @@ let package = Package(
         // Kokoro + Misaki are fetched from the 3theories forks
         // (https://github.com/3theories/kokoro-ios and .../MisakiSwift),
         // which carry the relaxed `mlx-swift` pin (`0.30.0..<1.0.0`)
-        // needed to coexist with AriaMLX's `mlx-swift-lm` 0.31.x pin,
+        // needed to coexist with HalyardMLX's `mlx-swift-lm` 0.31.x pin,
         // plus a resource-bundle-flattening patch for iOS codesign
         // compatibility.
         // Pinned to a tagged release of the 3theories fork so
-        // downstream consumers can pin aria by version. The fork's
+        // downstream consumers can pin Halyard by version. The fork's
         // own deps (MisakiSwift, mlx-swift) are now all
         // version-pinned to satisfy SPM's stable-version rule.
         .package(url: "https://github.com/3theories/kokoro-ios.git", from: "0.0.1"),
-        // mlx-swift is shared by both kokoro-ios and AriaVoiceKokoro's
+        // mlx-swift is shared by both kokoro-ios and HalyardVoiceKokoro's
         // own `import MLX` for `MLXArray`. Independent of mlx-swift-lm.
         .package(url: "https://github.com/ml-explore/mlx-swift", "0.30.0"..<"1.0.0"),
         .package(url: "https://github.com/mlalma/MLXUtilsLibrary.git", "0.0.6"..<"1.0.0"),
@@ -216,14 +216,14 @@ let package = Package(
         // MARK: - Library targets
 
         .target(
-            name: "Aria",
+            name: "Halyard",
             dependencies: [
                 .product(name: "Logging", package: "swift-log"),
                 .product(name: "Collections", package: "swift-collections"),
                 .product(name: "Tracing", package: "swift-distributed-tracing"),
                 // `withSpan(_:ofKind:_:)` from Tracing internally reads
                 // `ServiceContext.current` (a TaskLocal stored in the
-                // ServiceContextModule product). When Aria is built as a
+                // ServiceContextModule product). When Halyard is built as a
                 // dynamic framework (e.g. by Xcode under `xcodebuild test`),
                 // the framework's link spec must list ServiceContextModule
                 // explicitly — Tracing's transitive declaration isn't
@@ -234,82 +234,82 @@ let package = Package(
                 .product(name: "ServiceContextModule", package: "swift-service-context"),
                 .product(name: "Metrics", package: "swift-metrics"),
             ],
-            path: "Sources/Aria"
+            path: "Sources/Halyard"
         ),
 
         .target(
-            name: "AriaTesting",
-            dependencies: ["Aria"],
-            path: "Sources/AriaTesting"
+            name: "HalyardTesting",
+            dependencies: ["Halyard"],
+            path: "Sources/HalyardTesting"
         ),
 
-        // Skill-catalogue evals. Separate from `AriaTesting` on
+        // Skill-catalogue evals. Separate from `HalyardTesting` on
         // purpose: these need `WorkflowKit`, which pulls GRDB and the
-        // MCP SDK, and `AriaTesting` is imported by every test target
+        // MCP SDK, and `HalyardTesting` is imported by every test target
         // including the Linux ones. A testing helper that drags two
         // heavy dependencies behind it stops being cheap to import.
         .target(
             name: "WorkflowKitTesting",
-            dependencies: ["Aria", "WorkflowKit"],
+            dependencies: ["Halyard", "WorkflowKit"],
             path: "Sources/WorkflowKitTesting"
         ),
 
         .target(
-            name: "AriaApple",
+            name: "HalyardApple",
             dependencies: [
-                "Aria",
+                "Halyard",
                 .product(name: "GRDB", package: "GRDB.swift"),
                 .product(name: "Logging", package: "swift-log"),
             ],
-            path: "Sources/AriaApple"
+            path: "Sources/HalyardApple"
         ),
 
         .target(
-            name: "AriaTools",
-            dependencies: ["Aria"],
-            path: "Sources/AriaTools"
+            name: "HalyardTools",
+            dependencies: ["Halyard"],
+            path: "Sources/HalyardTools"
         ),
 
-        // AriaToolsJS depends on AriaTools so JS authors get access
+        // HalyardToolsJS depends on HalyardTools so JS authors get access
         // to the same primitives (HTTP, JSON, calculator, regex) via
-        // the `Aria.*` bridge object that Swift authors use natively.
+        // the `Halyard.*` bridge object that Swift authors use natively.
         // JavaScriptCore is Apple-only; sources are guarded with
         // `#if canImport(JavaScriptCore)` so the target compiles
         // empty on Linux.
         .target(
-            name: "AriaToolsJS",
-            dependencies: ["Aria", "AriaTools"],
-            path: "Sources/AriaToolsJS"
+            name: "HalyardToolsJS",
+            dependencies: ["Halyard", "HalyardTools"],
+            path: "Sources/HalyardToolsJS"
         ),
 
-        // AriaVoice has no Aria-core dependency — it's a standalone
+        // HalyardVoice has no Halyard-core dependency — it's a standalone
         // STT+TTS+controller library that consumers wire to their own
         // chat pipeline via `VoiceController.bindSender(_:)`. Sources
         // are guarded with `#if canImport(Speech) && canImport(AVFoundation)`,
         // so the target compiles empty on platforms (tvOS, Linux) that
         // lack one of those frameworks rather than failing the build.
         .target(
-            name: "AriaVoice",
+            name: "HalyardVoice",
             dependencies: [],
-            path: "Sources/AriaVoice"
+            path: "Sources/HalyardVoice"
         ),
 
-        // AriaMLX target. mlx-swift's C++ backend needs Apple's
+        // HalyardMLX target. mlx-swift's C++ backend needs Apple's
         // Accelerate / Metal headers — it can't build on Linux. The
         // MLX product dependencies are trait-gated AND
-        // platform-gated; the source files use `#if ARIA_MLX` (a
+        // platform-gated; the source files use `#if HALYARD_MLX` (a
         // compile-time define set by the same trait condition) so
         // the target compiles to nothing when the trait is off,
         // sidestepping the SPM behaviour where `canImport(...)` can
         // return true for a transitively-resolved module that the
         // target itself doesn't link.
         .target(
-            name: "AriaMLX",
+            name: "HalyardMLX",
             dependencies: [
-                "Aria",
+                "Halyard",
                 // `AppleMLX` runs MLX models through
                 // `FoundationModelsProvider` (ADR 0006).
-                .target(name: "AriaApple", condition: .when(platforms: [.iOS, .macOS, .visionOS])),
+                .target(name: "HalyardApple", condition: .when(platforms: [.iOS, .macOS, .visionOS])),
                 // Apple's `MLXLanguageModel` (iOS/macOS 27; the module
                 // compiles to nothing on older SDKs).
                 .product(
@@ -336,7 +336,7 @@ let package = Package(
                 // LFM2). Backs `MLXEmbedder`, which lets tool selection
                 // and memory recall rank by meaning rather than by
                 // shared words — `NLEmbedding` measured *worse* than
-                // plain lexical matching on Aria's selection eval.
+                // plain lexical matching on Halyard's selection eval.
                 .product(
                     name: "MLXEmbedders",
                     package: "mlx-swift-lm",
@@ -353,20 +353,20 @@ let package = Package(
                     condition: .when(platforms: [.iOS, .macOS, .visionOS], traits: ["MLX"])
                 ),
             ],
-            path: "Sources/AriaMLX",
+            path: "Sources/HalyardMLX",
             swiftSettings: [
-                .define("ARIA_MLX", .when(traits: ["MLX"])),
+                .define("HALYARD_MLX", .when(traits: ["MLX"])),
             ]
         ),
 
-        // AriaVoiceKokoro target. iOS 18+ / macOS 15+ at runtime
+        // HalyardVoiceKokoro target. iOS 18+ / macOS 15+ at runtime
         // (kokoro-ios fork's floor). Same trait-gating pattern as
-        // AriaMLX — deps are conditional and sources use
-        // `#if ARIA_VOICE_KOKORO`.
+        // HalyardMLX — deps are conditional and sources use
+        // `#if HALYARD_VOICE_KOKORO`.
         .target(
-            name: "AriaVoiceKokoro",
+            name: "HalyardVoiceKokoro",
             dependencies: [
-                "AriaVoice",
+                "HalyardVoice",
                 .product(
                     name: "KokoroSwift",
                     package: "kokoro-ios",
@@ -383,15 +383,15 @@ let package = Package(
                     condition: .when(traits: ["VoiceKokoro"])
                 ),
             ],
-            path: "Sources/AriaVoiceKokoro",
+            path: "Sources/HalyardVoiceKokoro",
             swiftSettings: [
-                .define("ARIA_VOICE_KOKORO", .when(traits: ["VoiceKokoro"])),
+                .define("HALYARD_VOICE_KOKORO", .when(traits: ["VoiceKokoro"])),
             ]
         ),
 
-        // Workflow runtime. Depends on the existing Aria core (for
-        // `StateGraph`, `Agent`, `JSONValue`) plus AriaTools +
-        // AriaToolsJS for the JS bridge surface. Native-capability
+        // Workflow runtime. Depends on the existing Halyard core (for
+        // `StateGraph`, `Agent`, `JSONValue`) plus HalyardTools +
+        // HalyardToolsJS for the JS bridge surface. Native-capability
         // code paths (HealthKit / EventKit / CoreLocation /
         // PDFKit / LocalAuthentication / Security framework) are
         // `#if canImport(...)`-guarded so the target compiles on
@@ -399,13 +399,13 @@ let package = Package(
         .target(
             name: "WorkflowKit",
             dependencies: [
-                "Aria",
-                "AriaTools",
-                "AriaToolsJS",
+                "Halyard",
+                "HalyardTools",
+                "HalyardToolsJS",
                 // GRDB powers the on-disk workflow store. Apple-only,
                 // so the `Storage/` subfolder is wrapped in
                 // `#if canImport(GRDB)` and the target compiles empty
-                // on Linux. Same dep AriaApple already uses; SPM
+                // on Linux. Same dep HalyardApple already uses; SPM
                 // resolves a single GRDB instance for the package.
                 .product(name: "GRDB", package: "GRDB.swift"),
                 // Official MCP SDK — backs `MCPClient`. See the package
@@ -418,8 +418,8 @@ let package = Package(
         .target(
             name: "AgentKit",
             dependencies: [
-                "Aria",
-                "AriaApple",
+                "Halyard",
+                "HalyardApple",
                 "WorkflowKit",
             ],
             path: "Sources/AgentKit"
@@ -428,60 +428,60 @@ let package = Package(
         // MARK: - Test targets
 
         .testTarget(
-            name: "AriaTests",
-            dependencies: ["Aria", "AriaTesting"],
-            path: "Tests/AriaTests"
+            name: "HalyardTests",
+            dependencies: ["Halyard", "HalyardTesting"],
+            path: "Tests/HalyardTests"
         ),
 
         .testTarget(
-            name: "AriaAppleTests",
-            dependencies: ["Aria", "AriaApple", "AriaTesting"],
-            path: "Tests/AriaAppleTests"
+            name: "HalyardAppleTests",
+            dependencies: ["Halyard", "HalyardApple", "HalyardTesting"],
+            path: "Tests/HalyardAppleTests"
         ),
 
         .testTarget(
-            name: "AriaToolsTests",
-            dependencies: ["Aria", "AriaTools", "AriaTesting"],
-            path: "Tests/AriaToolsTests"
+            name: "HalyardToolsTests",
+            dependencies: ["Halyard", "HalyardTools", "HalyardTesting"],
+            path: "Tests/HalyardToolsTests"
         ),
 
         .testTarget(
-            name: "AriaToolsJSTests",
-            dependencies: ["Aria", "AriaTools", "AriaToolsJS", "AriaTesting"],
-            path: "Tests/AriaToolsJSTests"
+            name: "HalyardToolsJSTests",
+            dependencies: ["Halyard", "HalyardTools", "HalyardToolsJS", "HalyardTesting"],
+            path: "Tests/HalyardToolsJSTests"
         ),
 
-        // AriaMLXTests source references `ARIA_MLX`-gated symbols
+        // HalyardMLXTests source references `HALYARD_MLX`-gated symbols
         // (ChatTemplateInspector, parsers, etc.). Mirroring the
         // define here lets the tests compile to empty when the
         // `MLX` trait is off and exercise the gated code when it's
-        // on — same `#if ARIA_MLX` guard in the test sources.
+        // on — same `#if HALYARD_MLX` guard in the test sources.
         .testTarget(
-            name: "AriaMLXTests",
-            dependencies: ["Aria", "AriaMLX", "AriaTesting"],
-            path: "Tests/AriaMLXTests",
+            name: "HalyardMLXTests",
+            dependencies: ["Halyard", "HalyardMLX", "HalyardTesting"],
+            path: "Tests/HalyardMLXTests",
             swiftSettings: [
-                .define("ARIA_MLX", .when(traits: ["MLX"])),
+                .define("HALYARD_MLX", .when(traits: ["MLX"])),
             ]
         ),
 
         .testTarget(
             name: "AgentKitTests",
-            dependencies: ["AgentKit", "Aria", "AriaTesting", "WorkflowKit"],
+            dependencies: ["AgentKit", "Halyard", "HalyardTesting", "WorkflowKit"],
             path: "Tests/AgentKitTests"
         ),
         .testTarget(
             name: "WorkflowKitTests",
-            dependencies: ["WorkflowKit", "Aria", "AriaTesting", "WorkflowKitTesting"],
+            dependencies: ["WorkflowKit", "Halyard", "HalyardTesting", "WorkflowKitTesting"],
             path: "Tests/WorkflowKitTests"
         ),
 
         // MARK: - Apps
 
         .executableTarget(
-            name: "AriaCLI",
-            dependencies: ["Aria", "AriaTesting"],
-            path: "Apps/AriaCLI"
+            name: "HalyardCLI",
+            dependencies: ["Halyard", "HalyardTesting"],
+            path: "Apps/HalyardCLI"
         ),
     ]
 )

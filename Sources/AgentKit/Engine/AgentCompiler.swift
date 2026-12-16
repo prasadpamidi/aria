@@ -1,17 +1,17 @@
-import Aria
 import Foundation
+import Halyard
 import WorkflowKit
 
 #if canImport(FoundationModels)
-    import AriaApple
     import FoundationModels
+    import HalyardApple
 #endif
 
 #if canImport(FoundationModels)
 
     // MARK: - AgentCompiler
 
-    /// Lowers an `AgentDefinition` into a runnable `Aria.Agent`. App-
+    /// Lowers an `AgentDefinition` into a runnable `Halyard.Agent`. App-
     /// agnostic: capabilities, skills, the propose tool, checkpointing,
     /// and the run lifecycle are handled here, while everything app-
     /// specific is injected as two closures:

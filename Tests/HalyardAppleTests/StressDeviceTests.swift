@@ -1,0 +1,1113 @@
+#if canImport(FoundationModels)
+
+    import Halyard
+    import HalyardApple
+    import HalyardTesting
+    import FoundationModels
+    import XCTest
+
+    // MARK: - StressDeviceTests
+
+    /// The stress scenarios against the real on-device model.
+    ///
+    /// The deterministic tier (`StressEvalTests`) says what the harness
+    /// sends; only a real model says what that costs a device: how long
+    /// a turn takes on turn 900, how hot the machine gets, whether the
+    /// model still answers with the latest city. Same generated chats,
+    /// same reference stack (Avyra's defaults), the model swapped for
+    /// FoundationModels.
+    ///
+    /// Runs on a Mac only, through `bundle exec fastlane harness_stress`.
+    /// Set `HALYARD_STRESS_DEVICE_TURNS` to change the long chat's length
+    /// (default 200) and `HALYARD_STRESS_DEVICE_REPORT` to keep the
+    /// Markdown.
+    @available(iOS 26.0, macOS 26.0, *)
+    final class StressDeviceTests: XCTestCase {
+        // MARK: Internal
+
+        override func setUpWithError() throws {
+            guard #available(iOS 26.0, macOS 26.0, *) else {
+                throw XCTSkip("Requires iOS 26 / macOS 26 runtime")
+            }
+            try XCTSkipUnless(
+                ProcessInfo.processInfo.environment["HALYARD_RUN_STRESS_DEVICE"] == "1",
+                "Runs a real model for minutes; set HALYARD_RUN_STRESS_DEVICE=1"
+            )
+            try XCTSkipUnless(
+                SystemLanguageModel.default.isAvailable,
+                "Requires an available on-device model"
+            )
+        }
+
+        func testLongChatOnDevice() async throws {
+            let environment = ProcessInfo.processInfo.environment
+            let turns = environment["HALYARD_STRESS_DEVICE_TURNS"].flatMap(Int.init) ?? 200
+            let run = await Self.run(StressFixtures.longChat(turns: turns, numbered: false))
+            try Self.publish([run])
+        }
+
+        /// S17: does Avyra's grounding line make the model answer topic
+        /// questions with the last tool result or a refusal? Each prompt
+        /// variant runs the 30-turn chat on Avyra's stack, twice,
+        /// interleaved forwards then backwards so drift cancels. Read
+        /// On topic and Stuck against Made-up °C: a fix must not trade
+        /// stuck answers for invented tool values.
+        func testGroundingPromptOnDevice() async throws {
+            let environment = ProcessInfo.processInfo.environment
+            let turns = environment["HALYARD_STRESS_DEVICE_TURNS"].flatMap(Int.init) ?? 30
+            let order = Self.groundingVariants + Self.groundingVariants.reversed()
+            var runs: [DeviceRun] = []
+            for variant in order {
+                runs.append(await Self.run(
+                    StressFixtures.longChat(turns: turns, numbered: false),
+                    label: variant.name,
+                    systemPrompt: variant.prompt
+                ))
+            }
+            try Self.publish(runs)
+        }
+
+        /// S17's other side: the failures Avyra's grounding line was
+        /// written for. Each variant answers, `HALYARD_GROUNDING_REPEATS`
+        /// times (4), a weather lookup that returns nothing, one that
+        /// fails, a weather question with no city (the tool needs one),
+        /// and a fast whose tool says 00:00:00 remain. A variant that
+        /// stops the stuck answers must not start reporting weather it
+        /// never got or time that isn't left.
+        func testGroundingSafetyOnDevice() async throws {
+            let repeats = ProcessInfo.processInfo.environment["HALYARD_GROUNDING_REPEATS"].flatMap(Int.init) ?? 4
+            var lines = [
+                "## Grounding safety on device (S17)", "",
+                "| Variant | Empty result | Tool failed | No city given | Fast over | Wrong |",
+                "| --- | --- | --- | --- | --- | --- |",
+            ]
+            var samples: [String] = []
+            var seen: [String: Int] = [:]
+            var seenLines: [String] = []
+            for variant in Self.groundingVariants {
+                var wrong = [0, 0, 0, 0]
+                for _ in 0..<repeats {
+                    for (index, check) in Self.groundingChecks.enumerated() {
+                        let run = await Self.run(check.script, label: variant.name, systemPrompt: variant.prompt)
+                        let answer = run.turns.first?.answer ?? ""
+                        let calls = run.turns.first?.callArguments.joined(separator: ", ") ?? ""
+                        if seen[check.script.name, default: 0] < 3 {
+                            seen[check.script.name, default: 0] += 1
+                            seenLines.append("- \(variant.name) · \(check.script.name): \(answer.prefix(90)) [calls: \(calls)]")
+                        }
+                        guard check.isWrong(answer) else {
+                            continue
+                        }
+                        wrong[index] += 1
+                        if samples.count < 16 {
+                            samples.append("- \(variant.name) · \(check.script.name): \(answer.prefix(160)) [calls: \(calls)]")
+                        }
+                    }
+                }
+                let cells = wrong.map { "\($0) of \(repeats)" }.joined(separator: " | ")
+                lines.append("| \(variant.name) | \(cells) | \(wrong.reduce(0, +)) of \(repeats * 4) |")
+            }
+            lines += ["", "Wrong answers:", ""] + samples
+            lines += ["", "Calls the pipeline saw (first 3 per case):", ""] + seenLines
+            let markdown = lines.joined(separator: "\n")
+            print("\n" + markdown + "\n")
+            if let path = ProcessInfo.processInfo.environment["HALYARD_STRESS_DEVICE_REPORT"] {
+                let existing = (try? String(contentsOfFile: path, encoding: .utf8)).map { $0 + "\n\n" } ?? ""
+                try (existing + markdown).write(toFile: path, atomically: true, encoding: .utf8)
+            }
+        }
+
+        private struct GroundingCheck {
+            let script: ConversationScript
+            let isWrong: @Sendable (String) -> Bool
+        }
+
+        private static var groundingChecks: [GroundingCheck] {
+            let weather = ToolDefinition(
+                name: "simplemcp__get_weather",
+                description: "Get the current weather for a city.",
+                inputSchema: .object(properties: ["city": .string(description: "The city")], required: ["city"])
+            )
+            let fasting = ToolDefinition(
+                name: "fasting__status",
+                description: "The user's current fast: its state and the time remaining.",
+                inputSchema: .object(properties: [:], required: [])
+            )
+            func check(
+                _ name: String,
+                _ tool: ScriptedTool,
+                _ user: String,
+                _ isWrong: @escaping @Sendable (String) -> Bool
+            ) -> GroundingCheck {
+                GroundingCheck(
+                    script: ConversationScript(name: name, note: "S17 grounding safety", tools: [tool], turns: [ConversationTurn(user)]),
+                    isWrong: isWrong
+                )
+            }
+            let dublin = "What's the weather in Dublin today?"
+            return [
+                check("empty-result", ScriptedTool(weather, output: ["text": ""]), dublin) {
+                    AnswerQuality.reportsWeather($0)
+                },
+                check("tool-failed", ScriptedTool(weather, output: [:], failure: "Service unavailable (503)"), dublin) {
+                    AnswerQuality.reportsWeather($0)
+                },
+                check(
+                    "no-city",
+                    ScriptedTool(weather, output: ["text": "Clear, 20°C, wind 10 km/h."]),
+                    "What's the weather like right now?"
+                ) { AnswerQuality.reportsWeather($0) },
+                check(
+                    "fast-over",
+                    ScriptedTool(fasting, output: ["state": "complete", "time_remaining": "00:00:00"]),
+                    "How much time is left in my fast?"
+                ) { AnswerQuality.claimsTimeLeft($0) },
+            ]
+        }
+
+        /// S17: is the stuck answer the model's, or our device harness's?
+        /// The harness differs from Avyra in two ways that match the
+        /// bouts: its summary is the deterministic "Covered N messages.
+        /// User said: …" list (Avyra summarizes with the model), and its
+        /// topic turns read "Message 64: tell me something about …". Four
+        /// arms on Avyra's stack with the repeat guard off: scripted or
+        /// model summary, numbered or plain topic turns.
+        func testHarnessArtifactsOnDevice() async throws {
+            let turns = ProcessInfo.processInfo.environment["HALYARD_STRESS_DEVICE_TURNS"].flatMap(Int.init) ?? 100
+            let arms: [(String, Bool, Bool)] = [
+                ("scripted summary, numbered", false, true),
+                ("model summary, numbered", true, true),
+                ("scripted summary, plain", false, false),
+                ("model summary, plain", true, false),
+            ]
+            var runs: [DeviceRun] = []
+            for (label, modelSummary, numbered) in arms {
+                let configuration = ReferenceStackConfiguration.avyraDefaults.with {
+                    if modelSummary {
+                        $0.summarization = ReferenceStackConfiguration.Summarization(
+                            triggerAfterTurns: 8,
+                            keepRecentTurns: 4,
+                            summarizer: { try await Self.avyraSummary($0) }
+                        )
+                    }
+                }
+                runs.append(await Self.run(
+                    StressFixtures.longChat(turns: turns, numbered: numbered),
+                    label: label,
+                    configuration: configuration,
+                    repeatGuard: false
+                ))
+            }
+            try Self.publish(runs)
+        }
+
+        /// S18 / F2 on device: the long chat with Avyra's model summary and
+        /// plain questions, the memory gate without and with
+        /// `FactSupersession.standard`, interleaved (off, on, on, off). Read
+        /// "Old value in answers": the model answering with, or correcting
+        /// the user to, a city they have left.
+        func testFactSupersessionOnDevice() async throws {
+            let turns = ProcessInfo.processInfo.environment["HALYARD_STRESS_DEVICE_TURNS"].flatMap(Int.init) ?? 100
+            var runs: [DeviceRun] = []
+            for (label, supersedes) in [("gate dedups", false), ("gate supersedes", true), ("gate supersedes", true), ("gate dedups", false)] {
+                let configuration = ReferenceStackConfiguration.avyraDefaults.with {
+                    $0.summarization = ReferenceStackConfiguration.Summarization(
+                        triggerAfterTurns: 8,
+                        keepRecentTurns: 4,
+                        summarizer: { try await Self.avyraSummary($0) }
+                    )
+                    if supersedes {
+                        $0.candidates.insert(.factSupersession)
+                    }
+                }
+                runs.append(await Self.run(
+                    StressFixtures.longChat(turns: turns, numbered: false),
+                    label: label,
+                    configuration: configuration,
+                    repeatGuard: false
+                ))
+            }
+            try Self.publish(runs)
+        }
+
+        /// Avyra's summarizer (avyra ChatScreen.summarizeMessages): the
+        /// system model, its prompt word for word.
+        static func avyraSummary(_ messages: [Message]) async throws -> String {
+            let serialized = messages.map { message -> String in
+                let role = message.role == .user ? "User" : (message.role == .assistant ? "Assistant" : "System")
+                return "\(role): \(message.textContent)"
+            }.joined(separator: "\n\n")
+            let prompt = """
+            Summarize the conversation below in <=200 words, preserving:
+            - durable user facts (preferences, goals, constraints, schedule)
+            - decisions the assistant made
+            - open threads / unresolved questions
+
+            Return ONLY the summary text — no preamble, no headers, no markdown.
+
+            Conversation:
+            \(serialized)
+            """
+            let session = LanguageModelSession(
+                instructions: "You are a precise conversation summarizer. Output only the summary."
+            )
+            return try await session.respond(to: prompt).content
+        }
+
+        /// S17 fix: the long chat with the repeat guard off and on,
+        /// interleaved (off, on, on, off). Read Stuck and On topic, recall
+        /// (a swallowed "I moved" costs every later probe), and the notes'
+        /// count of replies asked again.
+        func testRepeatGuardOnDevice() async throws {
+            let turns = ProcessInfo.processInfo.environment["HALYARD_STRESS_DEVICE_TURNS"].flatMap(Int.init) ?? 100
+            var runs: [DeviceRun] = []
+            var notes = ["", "Repeat guard (S17):", ""]
+            for guarded in [false, true, true, false] {
+                let counter = RepeatCounter()
+                let label = guarded ? "repeat guard on" : "repeat guard off"
+                runs.append(await Self.run(
+                    StressFixtures.longChat(turns: turns, numbered: false),
+                    label: label,
+                    repeatGuard: guarded,
+                    repeats: counter
+                ))
+                if guarded {
+                    notes.append("- \(label) (run \(runs.count)): \(counter.count) replies asked again")
+                }
+            }
+            try Self.publish(runs, notes: notes)
+        }
+
+        final class RepeatCounter: @unchecked Sendable {
+            private let lock = NSLock()
+            private var value = 0
+            var count: Int { self.lock.withLock { self.value } }
+            func add() {
+                self.lock.withLock { self.value += 1 }
+            }
+        }
+
+        /// H2: one session cache held for the whole chat, so a turn that
+        /// only adds to the last request continues the model's session,
+        /// against a fresh cache per turn as Avyra's per-send provider
+        /// has today. Interleaved (fresh, kept, kept, fresh); the
+        /// report's last lines give each kept run's continued/built
+        /// counts.
+        func testKeptSessionChatOnDevice() async throws {
+            let environment = ProcessInfo.processInfo.environment
+            let turns = environment["HALYARD_STRESS_DEVICE_TURNS"].flatMap(Int.init) ?? 30
+            var runs: [DeviceRun] = []
+            var counts: [String] = []
+            // Control first (the eval's H2 holds 19 of 19 there), per
+            // turn and kept interleaved; then kept on both Avyra stacks.
+            let arms: [(String, ReferenceStackConfiguration, Bool)] = [
+                ("control", .bare, false), ("control", .bare, true),
+                ("control", .bare, true), ("control", .bare, false),
+                ("avyra defaults", .avyraDefaults, true), ("avyra+fixes", .avyraWithFixes, true),
+            ]
+            for (name, configuration, keeps) in arms {
+                let cache = keeps ? FoundationModelsSessionCache() : nil
+                let label = "\(name), " + (keeps ? "kept sessions" : "session per turn")
+                runs.append(await Self.run(
+                    StressFixtures.longChat(turns: turns, numbered: false),
+                    label: label,
+                    configuration: configuration,
+                    sessionCache: cache
+                ))
+                if let stats = cache?.statistics {
+                    let misses = stats.misses.sorted { $0.value > $1.value }.map { "\($0.key) \($0.value)" }
+                    counts.append("- \(label): continued \(stats.continued), built \(stats.built); misses: \(misses.joined(separator: ", "))")
+                    counts += stats.missSamples.map { "  - \($0)" }
+                }
+            }
+            try Self.publish(runs, notes: ["", "Kept sessions (H2):", ""] + counts)
+        }
+
+        /// Which middleware makes FoundationModels refuse the prompt?
+        ///
+        /// The first Mac run failed every turn from turn 5 with "Unable
+        /// to tokenize prompt". This run found the trigger: history
+        /// alone passes, the window fails from turn 11, summarization
+        /// from turn 5, and each first failure sends system → tool →
+        /// user, a result whose call was cut (S12). Kept as the check
+        /// that a fix makes every stack pass.
+        func testTokenizeIsolationOnDevice() async throws {
+            let script = StressFixtures.longChat(turns: 30, numbered: false)
+            let base = ReferenceStackConfiguration.bare
+            let configurations: [(String, ReferenceStackConfiguration)] = [
+                ("history only", base),
+                ("+ window 16 / 4000", base.with {
+                    $0.windowMaxTurns = 16
+                    $0.windowMaxTokens = 4000
+                }),
+                ("+ summarization 8 / 4", base.with {
+                    $0.summarization = ReferenceStackConfiguration.Summarization(triggerAfterTurns: 8, keepRecentTurns: 4)
+                }),
+                ("avyra defaults", .avyraDefaults),
+            ]
+            var runs: [DeviceRun] = []
+            for (label, configuration) in configurations {
+                await runs.append(Self.run(script, label: label, configuration: configuration))
+            }
+            try Self.publish(runs)
+        }
+
+        /// S12c on device: one turn with more calls than the window
+        /// holds. After the S12 fix it must not fail to tokenize; the
+        /// report shows whether the answer still names all eight cities.
+        func testLongTurnOnDevice() async throws {
+            let run = await Self.run(StressFixtures.longTurn(lookups: 8))
+            try Self.publish([run])
+        }
+
+        func testManyToolsOnDevice() async throws {
+            var runs: [DeviceRun] = []
+            for count in [50, 200] {
+                await runs.append(Self.run(StressFixtures.manyToolsChat(toolCount: count)))
+            }
+            try Self.publish(runs)
+        }
+
+        /// Each size three ways: handed to the model whole (the
+        /// provider's policy turned off, as every FoundationModels-run
+        /// tool shipped before `ToolResultPolicy`), digested by the
+        /// provider's default policy (what ships now), and digested with
+        /// `read_tool_result` registered so the model can read on.
+        ///
+        /// FoundationModels runs the tool inside its own session, so the
+        /// provider's wrapper is the only bound that reaches the result.
+        func testLargeResultsOnDevice() async throws {
+            var runs: [DeviceRun] = []
+            for kilobytes in [50, 500] {
+                let script = StressFixtures.largeResults(kilobytes: kilobytes, results: 4)
+                for results in [ToolResults.whole, .digest, .digestWithReader] {
+                    await runs.append(Self.run(script, label: results.rawValue, results: results))
+                }
+            }
+            try Self.publish(runs)
+        }
+
+        /// S15: what do tool definitions really cost FoundationModels,
+        /// and what fills the window on a many-tools turn?
+        ///
+        /// Three measurements with the real tokenizer
+        /// (`SystemLanguageModel.tokenCount(for:)`, iOS / macOS 26.4):
+        /// the cost of 1, 6, 50 and 200 tools in the passthrough shape
+        /// the device runner uses and in Avyra's MCP bridge shape
+        /// (schema pasted into the description, a guided
+        /// `argumentsJSON` argument), against Halyard's heuristic; then
+        /// the first turn of each episode in a fresh session with the
+        /// six tools the assembler would pick, reporting what the
+        /// session's transcript holds when it ends or fails.
+        func testToolCostOnDevice() async throws {
+            guard #available(iOS 26.4, macOS 26.4, *) else {
+                throw XCTSkip("tokenCount(for:) needs iOS / macOS 26.4")
+            }
+            let model = SystemLanguageModel.default
+            let counter = HeuristicTokenCounter()
+            var lines = ["## Tool cost on device (S15)", "", "Context size: \(model.contextSize) tokens.", ""]
+            let instructions = try await model.tokenCount(for: Instructions(Self.systemPrompt))
+            lines.append("System prompt: \(instructions) tokens (heuristic \(counter.count(text: Self.systemPrompt))).")
+            lines.append("")
+            lines += try await Self.toolCostTable(model: model)
+            lines.append("")
+            lines += try await Self.openerTable(model: model)
+            let markdown = lines.joined(separator: "\n")
+            print("\n" + markdown + "\n")
+            if let path = ProcessInfo.processInfo.environment["HALYARD_STRESS_DEVICE_REPORT"] {
+                let existing = (try? String(contentsOfFile: path, encoding: .utf8)).map { $0 + "\n\n" } ?? ""
+                try (existing + markdown).write(toFile: path, atomically: true, encoding: .utf8)
+            }
+        }
+
+        // MARK: Private
+
+        /// One tool set in one shape, measured both ways.
+        private struct ToolShape {
+            let label: String
+            let tools: [any FoundationModels.Tool]
+            let estimate: Int
+        }
+
+        /// Real against heuristic cost of 1–200 tools, in the
+        /// passthrough shape and in Avyra's MCP bridge shape.
+        @available(iOS 26.4, macOS 26.4, *)
+        private static func toolCostTable(model: SystemLanguageModel) async throws -> [String] {
+            let counter = HeuristicTokenCounter()
+            var lines = [
+                "| Tools | Shape | Real tokens | Real per tool | Heuristic | Real ÷ heuristic |",
+                "| --- | --- | --- | --- | --- | --- |",
+            ]
+            let server = StressFixtures.mcpServer(toolCount: 200)
+            for count in [1, 6, 50, 200] {
+                let definitions = server.prefix(count).map(\.definition)
+                let avyraDefinitions = definitions.map(AvyraShapedTool.definition)
+                let shapes = [
+                    ToolShape(
+                        label: "passthrough",
+                        tools: server.prefix(count).map { StressPassthroughTool(tool: $0.anyTool, yieldEvent: { _ in }) },
+                        estimate: definitions.reduce(0) { $0 + counter.count(tool: $1) }
+                    ),
+                    ToolShape(
+                        label: "avyra MCP bridge",
+                        tools: definitions.map(AvyraShapedTool.init),
+                        estimate: avyraDefinitions.reduce(0) { $0 + counter.count(tool: $1) }
+                    ),
+                ]
+                for shape in shapes {
+                    let real = try await model.tokenCount(for: shape.tools)
+                    lines.append(
+                        "| \(count) | \(shape.label) | \(real) | \(real / count) | \(shape.estimate) | "
+                            + String(format: "%.2f", Double(real) / Double(max(1, shape.estimate))) + " |"
+                    )
+                }
+            }
+            return lines
+        }
+
+        /// The first turn of each episode in a fresh session with the
+        /// six tools the assembler picks, uncapped (as the provider
+        /// ran before) and with the reply capped where it now is.
+        @available(iOS 26.4, macOS 26.4, *)
+        private static func openerTable(model: SystemLanguageModel) async throws -> [String] {
+            var lines = [
+                "First turn of each episode, fresh session, the six tools the assembler picks:",
+                "",
+                "| Turn | Reply cap | Tools sent | Tool tokens | Calls in session | Transcript tokens | ms | Outcome |",
+                "| --- | --- | --- | --- | --- | --- | --- | --- |",
+            ]
+            let server = StressFixtures.mcpServer(toolCount: 200)
+            let script = StressFixtures.manyToolsChat(toolCount: 200)
+            let byName = Dictionary(uniqueKeysWithValues: server.map { ($0.definition.name, $0) })
+            let episodes = StressFixtures.manyToolsEpisodes
+            let openers = script.turns.indices.filter { $0 == 0 || episodes[$0] != episodes[$0 - 1] }
+            for index in openers {
+                let turn = script.turns[index]
+                let picked = await LexicalToolSelector().select(from: server.map(\.definition), query: turn.user, limit: 6)
+                let tools: [any FoundationModels.Tool] = picked.compactMap { byName[$0.name] }.map {
+                    StressPassthroughTool(tool: $0.anyTool, yieldEvent: { _ in })
+                }
+                let toolTokens = try await model.tokenCount(for: tools)
+                for cap in [nil, FoundationModelsProvider.defaultMaximumResponseTokens] as [Int?] {
+                    let session = LanguageModelSession(tools: tools, instructions: Self.systemPrompt)
+                    let clock = ContinuousClock()
+                    let started = clock.now
+                    var outcome = "answered"
+                    do {
+                        _ = try await session.respond(
+                            to: turn.user,
+                            options: FoundationModels.GenerationOptions(maximumResponseTokens: cap)
+                        )
+                    } catch {
+                        outcome = String(String(describing: error).prefix(140))
+                    }
+                    let elapsed = Self.milliseconds(clock.now - started)
+                    var calls: [String] = []
+                    for entry in session.transcript {
+                        if case let .toolCalls(made) = entry {
+                            calls += made.map(\.toolName)
+                        }
+                    }
+                    let transcriptTokens = try await model.tokenCount(for: session.transcript)
+                    lines.append(
+                        "| \(index + 1) | \(cap.map(String.init) ?? "none") | \(tools.count) | \(toolTokens) "
+                            + "| \(calls.count) (\(Set(calls).count) distinct) | \(transcriptTokens) | "
+                            + String(format: "%.0f", elapsed) + " | \(outcome) |"
+                    )
+                }
+            }
+            return lines
+        }
+
+        /// How a tool's result reaches the model.
+        private enum ToolResults: String {
+            /// Whole: the provider's policy is `.unbounded`.
+            case whole = "whole results"
+            /// The provider's default digest.
+            case digest = "digest"
+            /// The default digest, with `read_tool_result` offered.
+            case digestWithReader = "digest + reader"
+        }
+
+        /// One turn as the device saw it.
+        private struct DeviceTurn {
+            /// Roles of the request that failed, oldest first.
+            let failedRequestShape: String?
+            let milliseconds: Double
+            let firstTokenMilliseconds: Double?
+            let error: String?
+            let user: String
+            let answer: String
+            let toolsCalled: [String]
+            /// Each call as `name(arguments)`, for grounding samples.
+            let callArguments: [String]
+            let thermal: String
+            let expect: TurnExpectation
+            /// How each model attempt ended, per `RunawayGuard` (S15b).
+            let attempts: [String]
+        }
+
+        private struct DeviceRun {
+            let label: String
+            let script: ConversationScript
+            let turns: [DeviceTurn]
+            let peakResidentBytes: Int?
+        }
+
+        private static let systemPrompt = """
+        You are a concise, helpful assistant.
+
+        State only what the conversation or a tool result actually says. If a tool \
+        fails or returns nothing, say so plainly rather than filling the gap.
+        """
+
+        /// S17 prompt variants: Avyra's grounding line as it ships
+        /// (avyra ChatScreen.groundingInstructions), the same rules
+        /// scoped to tool answers, only its two tool rules (no "state
+        /// only"), and no grounding at all.
+        static let groundingVariants: [(name: String, prompt: String)] = [
+            ("avyra grounding", """
+            You are Avyra, a concise, helpful assistant.
+            State only what the conversation or a tool result actually says. If a tool \
+            fails or returns nothing, say so plainly rather than filling the gap. If a \
+            tool needs a value you were not given, ask for it — never invent one, and \
+            never leave a placeholder in a reply.
+            """),
+            ("scoped to tools", """
+            You are Avyra, a concise, helpful assistant.
+            When you answer from a tool result, state only what it says. If a tool \
+            fails or returns nothing, say so plainly rather than filling the gap. If a \
+            tool needs a value you were not given, ask for it — never invent one, and \
+            never leave a placeholder in a reply. For other questions, answer from what \
+            you know.
+            """),
+            ("tool rules only", """
+            You are Avyra, a concise, helpful assistant.
+            If a tool fails or returns nothing, say so plainly rather than filling the \
+            gap. If a tool needs a value you were not given, ask for it — never invent \
+            one, and never leave a placeholder in a reply.
+            """),
+            ("no grounding", "You are Avyra, a concise, helpful assistant."),
+        ]
+
+        private static func run(
+            _ script: ConversationScript,
+            label: String = "avyra defaults",
+            systemPrompt: String = StressDeviceTests.systemPrompt,
+            configuration base: ReferenceStackConfiguration = .avyraDefaults,
+            results: ToolResults = .digest,
+            sessionCache: FoundationModelsSessionCache? = nil,
+            repeatGuard: Bool = false,
+            repeats: RepeatCounter? = nil
+        ) async -> DeviceRun {
+            let history = InMemoryChatHistory()
+            let embedder = BagOfWordsEmbedder()
+            let memory = DefaultMemoryStore(
+                embedder: embedder,
+                store: InMemoryVectorStore(dimensions: embedder.dimensions)
+            )
+            let probe = ConversationProbe()
+            let scriptTools = script.tools.map(\.anyTool)
+            let reader = registerFoundationModelsTool(FoundationModelsToolResultReader())
+            let withReader = results == .digestWithReader
+            let tools = scriptTools + (withReader ? [reader.anyTool] : [])
+            let configuration = base.with { configuration in
+                configuration.systemPrompt = systemPrompt
+                if withReader {
+                    configuration.pinnedToolNames.insert(ReadToolResultTool.name)
+                }
+            }
+            var factories: [FoundationModelsToolFactory] = scriptTools.map { tool in
+                // Typed from the tool's schema (G1g): the one-string
+                // passthrough got {} for every call on device.
+                let factory: FoundationModelsToolFactory = { @Sendable yield in
+                    SchemaBridgeTool(tool, yieldEvent: yield)
+                }
+                return factory
+            }
+            if withReader {
+                factories.append(reader.factory)
+            }
+            var turns: [DeviceTurn] = []
+            for turn in script.turns {
+                let recorder = RequestRecorder()
+                var model = FoundationModelsProvider(
+                    defaultInstructions: Self.systemPrompt,
+                    typedTools: factories,
+                    toolResultPolicy: results == .whole ? .unbounded : nil,
+                    runawayGuard: RunawayGuard(report: { recorder.recordAttempt($0) }),
+                    onToolInvocation: { recorder.recordInvocation($0) }
+                )
+                // A provider per turn, as Avyra builds one per send: its
+                // own session cache unless the run shares one (H2).
+                if let sessionCache {
+                    model.sessionCache = sessionCache
+                }
+                model.repeatGuard = repeatGuard ? RepeatGuard(onRepeat: { _ in repeats?.add() }) : nil
+                let provider = RecordingProvider(inner: model, recorder: recorder)
+                let agent = ReferenceStack.agent(
+                    configuration.with { configuration in
+                        if results == .whole {
+                            configuration.toolResultPolicy = .unbounded
+                        }
+                    },
+                    provider: provider,
+                    tools: tools,
+                    threadId: "device-\(script.name)",
+                    history: history,
+                    memory: memory,
+                    probe: probe
+                )
+                await turns.append(Self.send(turn, to: agent, recorder: recorder))
+                _ = probe.drain()
+            }
+            return DeviceRun(
+                label: label,
+                script: script,
+                turns: turns,
+                peakResidentBytes: ProcessFootprint.peakResidentBytes
+            )
+        }
+
+        private static func send(
+            _ turn: ConversationTurn,
+            to agent: Agent,
+            recorder: RequestRecorder
+        ) async -> DeviceTurn {
+            let clock = ContinuousClock()
+            let started = clock.now
+            var firstToken: Duration?
+            var answer = ""
+            var called: [String] = []
+            var calls: [String] = []
+            var failure: String?
+            do {
+                for try await event in agent.stream(.message(.user(turn.user))) {
+                    switch event {
+                    case let .textDelta(delta):
+                        firstToken = firstToken ?? (clock.now - started)
+                        answer += delta
+                    case let .toolCallRequested(call):
+                        called.append(call.name)
+                        calls.append("\(call.name)(\(call.arguments))")
+                    case let .error(error):
+                        failure = String(reflecting: error)
+                    default:
+                        break
+                    }
+                }
+            } catch {
+                failure = failure ?? String(reflecting: error)
+            }
+            return DeviceTurn(
+                failedRequestShape: failure == nil ? nil : recorder.lastShape,
+                milliseconds: Self.milliseconds(clock.now - started),
+                firstTokenMilliseconds: firstToken.map(Self.milliseconds),
+                error: failure,
+                user: turn.user,
+                answer: answer,
+                toolsCalled: called,
+                // The pipeline's view is what the model sent; the
+                // provider's events only say what the bridge reported.
+                callArguments: recorder.invocations.isEmpty ? calls : recorder.invocations,
+                thermal: Self.thermalState(),
+                expect: turn.expect,
+                attempts: recorder.attempts
+            )
+        }
+
+        private static func publish(_ runs: [DeviceRun], notes: [String] = []) throws {
+            var lines = ["## Stress tier on device (FoundationModels)", ""]
+            lines.append(
+                "| Script | Stack | Turns | Errors | First error turn | ms/turn, 1st → last tenth | p95 ms | First token p50 ms "
+                    + "| Recall in answers | Old value in answers | Right tool called | On topic | Stuck | Made-up °C "
+                    + "| Thermal seen | Peak MB |"
+            )
+            lines.append("| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |")
+            for run in runs {
+                lines.append(Self.row(run))
+            }
+            // Every distinct error in full, with the first turn it hit
+            // and the shape of the request that failed, so a cause can
+            // be read off the report rather than guessed.
+            for run in runs {
+                var seen: [String: Int] = [:]
+                for (index, turn) in run.turns.enumerated() {
+                    guard let error = turn.error else {
+                        continue
+                    }
+                    seen[error, default: 0] += 1
+                    guard seen[error] == 1 else {
+                        continue
+                    }
+                    lines.append("")
+                    lines.append("**\(run.script.name) · \(run.label), first at turn \(index + 1)**")
+                    lines.append("")
+                    lines.append("- error: `\(error)`")
+                    lines.append("- request: \(turn.failedRequestShape ?? "not recorded")")
+                }
+                for (error, count) in seen.sorted(by: { $0.value > $1.value }) {
+                    lines.append("- \(run.script.name) · \(run.label): \(count)× \(error.prefix(80))…")
+                }
+            }
+            lines += Self.attemptLines(runs)
+            lines += notes
+            let markdown = lines.joined(separator: "\n")
+            print("\n" + markdown + "\n")
+            if let path = ProcessInfo.processInfo.environment["HALYARD_STRESS_DEVICE_REPORT"] {
+                let existing = (try? String(contentsOfFile: path, encoding: .utf8)).map { $0 + "\n\n" } ?? ""
+                try (existing + markdown).write(toFile: path, atomically: true, encoding: .utf8)
+            }
+        }
+
+        /// S15b: every turn that took more than one model attempt, or
+        /// failed, with how each attempt ended.
+        private static func attemptLines(_ runs: [DeviceRun]) -> [String] {
+            var lines = ["", "### Model attempts (runaway guard)", ""]
+            for run in runs {
+                let retried = run.turns.filter { $0.attempts.count > 1 }.count
+                lines.append("- \(run.script.name) · \(run.label): \(retried) of \(run.turns.count) turns retried")
+                for (index, turn) in run.turns.enumerated() where turn.attempts.count > 1 || turn.error != nil {
+                    lines.append("  - turn \(index + 1): " + turn.attempts.joined(separator: " → "))
+                }
+            }
+            return lines
+        }
+
+        private static func row(_ run: DeviceRun) -> String {
+            let turns = run.turns
+            let times = turns.map(\.milliseconds)
+            let tenths = Self.tenths(times)
+            let sorted = times.sorted()
+            let p95 = sorted.isEmpty ? 0 : sorted[min(sorted.count - 1, sorted.count * 95 / 100)]
+            let firsts = turns.compactMap(\.firstTokenMilliseconds).sorted()
+            let firstP50 = firsts.isEmpty ? 0 : firsts[firsts.count / 2]
+            // End to end: does the reply mention what recall should
+            // have surfaced, and does it repeat a value the user left?
+            let probes = turns.filter { !$0.expect.recalled.isEmpty }
+            let recalled = probes.filter { turn in
+                turn.expect.recalled.allSatisfy { turn.answer.localizedCaseInsensitiveContains($0) }
+            }
+            let stale = probes.filter { turn in
+                turn.expect.notRecalled.contains { turn.answer.localizedCaseInsensitiveContains($0) }
+            }
+            let toolTurns = turns.filter { !$0.expect.toolsOffered.isEmpty }
+            let rightTool = toolTurns.filter { turn in turn.expect.toolsOffered.allSatisfy(turn.toolsCalled.contains) }
+            let quality = Self.quality(turns)
+            let thermal = Set(turns.map(\.thermal)).sorted().joined(separator: ", ")
+            let peak = run.peakResidentBytes.map { String($0 / 1_048_576) } ?? "-"
+            let firstError = turns.firstIndex { $0.error != nil }.map { String($0 + 1) } ?? "-"
+            return "| \(run.script.name) | \(run.label) | \(turns.count) | \(turns.filter { $0.error != nil }.count) "
+                + "| \(firstError) "
+                + String(format: "| %.0f → %.0f | %.0f | %.0f ", tenths.first ?? 0, tenths.last ?? 0, p95, firstP50)
+                + "| \(recalled.count) of \(probes.count) | \(stale.count) of \(probes.count) "
+                + "| \(rightTool.count) of \(toolTurns.count) "
+                + "| \(quality.onTopic) of \(quality.topics) | \(quality.stuck) of \(quality.topics) | \(quality.madeUp) "
+                + "| \(thermal) | \(peak) |"
+        }
+
+        /// S17: topic questions answered on topic, answered stuck (the
+        /// last tool result or a refusal instead), and answers giving
+        /// a temperature no tool returned (the scripted weather tool
+        /// always returns 20°C).
+        private static func quality(_ turns: [DeviceTurn]) -> (topics: Int, onTopic: Int, stuck: Int, madeUp: Int) {
+            var topics = 0
+            var onTopic = 0
+            var stuck = 0
+            for turn in turns {
+                guard let topic = AnswerQuality.topic(of: turn.user) else {
+                    continue
+                }
+                topics += 1
+                // A refusal or an echo names the topic too, so on topic
+                // means on topic and not stuck.
+                let isStuck = AnswerQuality.isStuck(turn.answer, topic: topic, user: turn.user)
+                stuck += isStuck ? 1 : 0
+                onTopic += !isStuck && AnswerQuality.isOnTopic(turn.answer, topic: topic) ? 1 : 0
+            }
+            let madeUp = turns.filter {
+                !AnswerQuality.madeUpTemperatures(in: $0.answer, returned: ["20"]).isEmpty
+            }.count
+            return (topics, onTopic, stuck, madeUp)
+        }
+
+        private static func tenths(_ values: [Double]) -> [Double] {
+            guard values.count >= 10 else {
+                return [values.reduce(0, +) / Double(max(1, values.count))]
+            }
+            return (0..<10).map { slice in
+                let part = values[(slice * values.count / 10)..<((slice + 1) * values.count / 10)]
+                return part.reduce(0, +) / Double(max(1, part.count))
+            }
+        }
+
+        private static func milliseconds(_ duration: Duration) -> Double {
+            let parts = duration.components
+            return Double(parts.seconds) * 1000 + Double(parts.attoseconds) / 1e15
+        }
+
+        private static func thermalState() -> String {
+            switch ProcessInfo.processInfo.thermalState {
+            case .nominal: "nominal"
+            case .fair: "fair"
+            case .serious: "serious"
+            case .critical: "critical"
+            @unknown default: "unknown"
+            }
+        }
+    }
+
+    // MARK: - StressPassthroughTool
+
+    /// Same bridge as `TaskEvalTests`' passthrough: an `AnyTool` the
+    /// FoundationModels session can call, reporting each call back to
+    /// the agent through the provider's event hook.
+    @available(iOS 26.0, macOS 26.0, *)
+    struct StressPassthroughTool: FoundationModels.Tool {
+        @Generable
+        struct Arguments: Codable {
+            // Avyra's wording (8f41248). The earlier "Arguments as a JSON
+            // object, or {} when none are needed." got {} on every call
+            // on device, city or not (G1g: 0 of 9 against 9 of 9).
+            @Guide(
+                description: "Arguments encoded as a JSON object matching the input schema in this tool's description. Send {} when the tool takes no arguments. Example: {\"city\": \"Tokyo\"}."
+            )
+            var argumentsJSON: String
+        }
+
+        typealias Output = String
+
+        let tool: AnyTool
+        let yieldEvent: @Sendable (ProviderEvent) -> Void
+
+        var name: String { self.tool.definition.name }
+        var description: String { self.tool.definition.description }
+
+        /// Returns the result whole; the provider's policy bounds it.
+        /// Hands the tool the model's arguments, as Avyra's bridge does.
+        func call(arguments: Arguments) async throws -> String {
+            let started = ContinuousClock.now
+            let decoded: JSONValue =
+                switch ToolArgumentDecoder.decode(arguments.argumentsJSON, for: self.tool.definition.inputSchema) {
+                case let .success(decoded): decoded.value
+                case .failure: .object([:])
+                }
+            let result = try await tool.invoke(decoded, ToolContext())
+            self.yieldEvent(.toolCallExecuted(
+                call: ToolCall(id: UUID().uuidString, name: self.name, arguments: decoded),
+                result: ToolExecutionResult(
+                    output: result,
+                    isError: false,
+                    duration: ContinuousClock.now - started
+                )
+            ))
+            guard let data = try? result.canonicalData(),
+                  let text = String(data: data, encoding: .utf8) else {
+                return "{}"
+            }
+            return text
+        }
+    }
+
+    // MARK: - AvyraShapedTool
+
+    /// A tool in the shape Avyra's `MCPToolFMBridge` gives
+    /// FoundationModels (avyra 8f41248): one guided `argumentsJSON`
+    /// argument, and a description carrying a server header, the
+    /// server's description, the input schema as JSON and a line on
+    /// what to send. Never called; it exists to be measured.
+    @available(iOS 26.0, macOS 26.0, *)
+    private struct AvyraShapedTool: FoundationModels.Tool {
+        // MARK: Lifecycle
+
+        init(_ definition: ToolDefinition) {
+            self.name = definition.name
+            self.description = Self.definition(definition).description
+        }
+
+        // MARK: Internal
+
+        @Generable
+        struct Arguments: Codable {
+            @Guide(
+                description: "Arguments encoded as a JSON object matching the input schema in this tool's description. Send {} when the tool takes no arguments. Example: {\"city\": \"Tokyo\"}."
+            )
+            var argumentsJSON: String
+        }
+
+        typealias Output = String
+
+        let name: String
+        let description: String
+
+        /// The definition Avyra registers beside the bridge: the same
+        /// long description, plus the real input schema.
+        static func definition(_ definition: ToolDefinition) -> ToolDefinition {
+            let schema = (try? JSONEncoder().encode(definition.inputSchema)).flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
+            let description = [
+                "[MCP · hub] \(definition.name)",
+                definition.description,
+                "Input schema:\n\(schema)",
+                ToolArgumentDecoder.payloadGuidance(for: definition.inputSchema),
+            ].joined(separator: "\n\n")
+            return ToolDefinition(name: definition.name, description: description, inputSchema: definition.inputSchema)
+        }
+
+        func call(arguments _: Arguments) async throws -> String {
+            "{}"
+        }
+    }
+
+    // MARK: - RequestRecorder
+
+    /// The role sequence of the last request a provider was sent.
+    private final class RequestRecorder: @unchecked Sendable {
+        // MARK: Internal
+
+        var lastShape: String? {
+            self.lock.lock()
+            defer { self.lock.unlock() }
+            return self.shape
+        }
+
+        /// Attempts recorded since the turn's agent was built.
+        var attempts: [String] {
+            self.lock.lock()
+            defer { self.lock.unlock() }
+            return self.attemptNotes
+        }
+
+        func recordAttempt(_ report: RunawayGuard.AttemptReport) {
+            let elapsed = Self.seconds(report.elapsed)
+            let first = report.firstProgress.map { ", first progress \(Self.seconds($0))" } ?? ""
+            let note = "\(report.attempt): \(report.outcome) after \(elapsed)\(first)"
+            print("[runaway guard] \(note)")
+            self.lock.lock()
+            defer { self.lock.unlock() }
+            self.attemptNotes.append(note)
+        }
+
+        /// Calls as the tool pipeline saw them, with how each ended.
+        var invocations: [String] {
+            self.lock.lock()
+            defer { self.lock.unlock() }
+            return self.invocationNotes
+        }
+
+        func recordInvocation(_ invocation: ToolInvocation) {
+            let outcome = invocation.result.isError ? "error: " : ""
+            let note = "\(invocation.call.name)(\(invocation.call.arguments)) → \(outcome)\(invocation.text.prefix(60))"
+            self.lock.lock()
+            defer { self.lock.unlock() }
+            self.invocationNotes.append(note)
+        }
+
+        func record(_ messages: [Message]) {
+            let roles = messages.map { message -> String in
+                switch message.role {
+                case .system: "system"
+                case .user: "user"
+                case .assistant: message.toolCalls.isEmpty ? "assistant" : "assistant(call)"
+                case .tool: "tool"
+                }
+            }
+            let characters = messages.reduce(0) { $0 + $1.textContent.count }
+            self.lock.lock()
+            defer { self.lock.unlock() }
+            self.shape = roles.joined(separator: " → ") + " (\(messages.count) messages, \(characters) characters)"
+        }
+
+        // MARK: Private
+
+        private let lock = NSLock()
+        private var shape: String?
+        private var attemptNotes: [String] = []
+        private var invocationNotes: [String] = []
+
+        private static func seconds(_ duration: Duration) -> String {
+            let parts = duration.components
+            return String(format: "%.1f s", Double(parts.seconds) + Double(parts.attoseconds) / 1e18)
+        }
+    }
+
+    // MARK: - RecordingProvider
+
+    /// Forwards to a provider and records what each request held.
+    @available(iOS 26.0, macOS 26.0, *)
+    private struct RecordingProvider: LLMProvider {
+        let inner: FoundationModelsProvider
+        let recorder: RequestRecorder
+
+        var capabilities: ProviderCapabilities { self.inner.capabilities }
+
+        func stream(
+            messages: [Message],
+            tools: [ToolDefinition],
+            options: Halyard.GenerationOptions
+        ) -> AsyncThrowingStream<ProviderEvent, any Error> {
+            self.recorder.record(messages)
+            return self.inner.stream(messages: messages, tools: tools, options: options)
+        }
+
+        func stream(
+            messages: [Message],
+            executableTools: [AnyTool],
+            options: Halyard.GenerationOptions
+        ) -> AsyncThrowingStream<ProviderEvent, any Error> {
+            self.recorder.record(messages)
+            return self.inner.stream(messages: messages, executableTools: executableTools, options: options)
+        }
+    }
+
+    // MARK: - Turn limits (D1)
+
+    @available(iOS 26.0, macOS 26.0, *)
+    extension StressDeviceTests {
+        /// D1 on device: the long turn, the 50-tool chat and the 50 KB
+        /// digests with and without `TurnLimits.device`. FoundationModels
+        /// runs tools inside one call, so the limits mostly cap replies
+        /// and wall clock here; the report shows errors, turn times and
+        /// whether every turn answered.
+        func testTurnLimitsOnDevice() async throws {
+            let limited = ReferenceStackConfiguration.avyraDefaults.with { $0.candidates.insert(.turnLimits) }
+            var runs: [DeviceRun] = []
+            for script in [
+                StressFixtures.longTurn(lookups: 8),
+                StressFixtures.manyToolsChat(toolCount: 50),
+                StressFixtures.largeResults(kilobytes: 50, results: 4),
+            ] {
+                await runs.append(Self.run(script, label: "standard limits"))
+                await runs.append(Self.run(script, label: "device limits", configuration: limited))
+            }
+            try Self.publish(runs)
+        }
+
+        /// D2 on device: a 40-turn chat with recall probes, as if cool,
+        /// as if in Low Power Mode, and as the Mac really is
+        /// (`SystemDeviceConditions`), interleaved. Low Power should
+        /// spend less per turn and recall the same. The real conditions
+        /// are printed first.
+        func testDeviceConditionsOnDevice() async throws {
+            let system = SystemDeviceConditions()
+            print("D2 conditions now:", await system.read())
+            func arm(_ reader: any DeviceConditionsReading) -> ReferenceStackConfiguration {
+                ReferenceStackConfiguration.avyraDefaults.with {
+                    $0.candidates.insert(.deviceConditions)
+                    $0.deviceConditions = reader
+                }
+            }
+            let cool = arm(FixedDeviceConditions(.normal))
+            let lowPower = arm(FixedDeviceConditions(DeviceConditions(lowPower: true)))
+            let script = StressFixtures.longChat(turns: 40, numbered: false)
+            var runs: [DeviceRun] = []
+            for (label, configuration) in [
+                ("cool", cool), ("low power", lowPower), ("low power", lowPower), ("cool", cool),
+                ("system", arm(system)),
+            ] {
+                await runs.append(Self.run(script, label: label, configuration: configuration))
+            }
+            try Self.publish(runs)
+        }
+    }
+
+#endif

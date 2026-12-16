@@ -157,7 +157,7 @@ public protocol SeedContentSource: Sendable {
 
 /// Injection seam for installing JS plugin tools. Lives in
 /// `WorkflowKit` as a protocol because the actual provider
-/// (`JSToolProvider`) lives in `AriaToolsJS` — pulling that
+/// (`JSToolProvider`) lives in `HalyardToolsJS` — pulling that
 /// dep into WorkflowKit would invert the layering. The app
 /// wires a thin adapter from JSToolProvider into this
 /// protocol.

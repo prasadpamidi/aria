@@ -24,7 +24,7 @@ public enum CapabilityID: String, Codable, CaseIterable, Sendable {
     case location
     /// User-picked file reads (text + PDF). Lands in slice 9.
     case files
-    /// HTTP capability — already exists in AriaTools as
+    /// HTTP capability — already exists in HalyardTools as
     /// `HTTPTool`. Listed here so the broker can mediate manifest
     /// declarations alongside the native caps.
     case http

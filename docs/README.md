@@ -1,14 +1,14 @@
-# Aria — Architecture & Design
+# Halyard — Architecture & Design
 
-**Aria** is a composable, on-device agent runtime for Apple platforms, with a platform-agnostic core designed to extend to other platforms over time.
+**Halyard** is a composable, on-device agent runtime for Apple platforms, with a platform-agnostic core designed to extend to other platforms over time.
 
-This folder is the source of truth for how Aria is structured and why.
+This folder is the source of truth for how Halyard is structured and why.
 
 ## Reading order
 
 If you are new to the project, read in this order:
 
-1. [overview.md](overview.md) — what Aria is, who it is for, what problem it solves
+1. [overview.md](overview.md) — what Halyard is, who it is for, what problem it solves
 2. [principles.md](principles.md) — the architectural rules everything follows
 3. [architecture.md](architecture.md) — the layered design and module layout
 4. [platform-boundary.md](platform-boundary.md) — the cross-platform discipline

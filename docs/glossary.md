@@ -1,6 +1,6 @@
 # Glossary
 
-Definitions of terms used throughout Aria's documentation. Where a term has multiple common meanings, the meaning specific to Aria is given.
+Definitions of terms used throughout Halyard's documentation. Where a term has multiple common meanings, the meaning specific to Halyard is given.
 
 ## A
 
@@ -10,7 +10,7 @@ Definitions of terms used throughout Aria's documentation. Where a term has mult
 
 **AgentCatalog** — In-memory registry of curated agent entries the host populates at boot. The gallery / catalogue UI reads from this; users Run or Remix entries into their own `AgentStore`. Mirrors `WorkflowCatalog` in role. Lives in `AgentKit`.
 
-**AgentCompiler** — Lowers an `AgentDefinition` to a concrete `Aria.Agent`. Resolves capabilities → tools (via `CapabilityToolKitBuilder`), invokes the host's `AgentExtraToolsProvider` for MCP / workflow / plugin / skill tools, builds the middleware chain, picks the LLM provider, and stamps the date anchor onto the system prompt. Part of `AgentKit`.
+**AgentCompiler** — Lowers an `AgentDefinition` to a concrete `Halyard.Agent`. Resolves capabilities → tools (via `CapabilityToolKitBuilder`), invokes the host's `AgentExtraToolsProvider` for MCP / workflow / plugin / skill tools, builds the middleware chain, picks the LLM provider, and stamps the date anchor onto the system prompt. Part of `AgentKit`.
 
 **AgentDefinition** — The Codable, persistent description of an agent: name, system prompt, tool allowlists, approval policy, model routing, suggested actions. The "what an agent is," stored in `AgentStore`. Mirrors `Workflow` in shape but describes a goal-driven loop instead of a step recipe.
 
@@ -18,7 +18,7 @@ Definitions of terms used throughout Aria's documentation. Where a term has mult
 
 **AgentExtraToolsProvider** — Closure the host injects into `AgentRuntime.boot` to supply MCP / workflow-as-tool / plugin / `load_skill` tool kits per agent. AgentKit knows nothing about these sources; the host wires them.
 
-**AgentKit** — The reusable agents target sitting alongside `WorkflowKit`. Apple-only runtime that compiles `AgentDefinition`s into `Aria.Agent` instances, drives them via streaming events, and provides the human-in-the-loop primitives (`ProposeTool`, `AgentApprovalSink`). See [`agentkit.md`](agentkit.md).
+**AgentKit** — The reusable agents target sitting alongside `WorkflowKit`. Apple-only runtime that compiles `AgentDefinition`s into `Halyard.Agent` instances, drives them via streaming events, and provides the human-in-the-loop primitives (`ProposeTool`, `AgentApprovalSink`). See [`agentkit.md`](agentkit.md).
 
 **AgentMiddleware** — A protocol with `beforeRun`, `beforeStep`, `afterStep`, and `afterRun` hooks. Used to extend the agent loop without modifying it.
 
@@ -28,7 +28,7 @@ Definitions of terms used throughout Aria's documentation. Where a term has mult
 
 **AgentProviderFactory** — Closure the host injects into `AgentRuntime.boot` to pick an `LLMProvider` per `AgentDefinition`. Typically: server LLM if pinned, else MLX if pinned, else FoundationModels.
 
-**AgentRunEvent** — Streaming event type emitted by `AgentRuntime.runStreaming` / `resumeStreaming`. Cases include `runStarted`, `stepStart`, `textDelta`, `toolCallRequested`, `awaitingApproval`, `checkpointSaved`, `finished`, `failed`. UI-facing; wraps the lower-level `AgentEvent` from `Aria.Agent`.
+**AgentRunEvent** — Streaming event type emitted by `AgentRuntime.runStreaming` / `resumeStreaming`. Cases include `runStarted`, `stepStart`, `textDelta`, `toolCallRequested`, `awaitingApproval`, `checkpointSaved`, `finished`, `failed`. UI-facing; wraps the lower-level `AgentEvent` from `Halyard.Agent`.
 
 **AgentRunRecord** — Per-run persistent record stored in `AgentRunStore`. Tracks status (`running` | `paused` | `awaitingApproval` | `completed` | `failed`), current step, last checkpoint id, pending proposal, summaries, timestamps. Survives app restart so the active-runs UI and the deep-link resume path can recover state.
 
@@ -46,13 +46,13 @@ Definitions of terms used throughout Aria's documentation. Where a term has mult
 
 **ApprovalPolicy** — Field on `AgentDefinition`. `.autonomous` (no approval gates) or `.proposeThenConfirm(actions:)` (side-effecting tools in the list must be proposed via `ProposeTool` and host-executed on approval).
 
-**Aria** — This library. Also the name of the core target, which is platform-agnostic.
+**Halyard** — This library. Also the name of the core target, which is platform-agnostic.
 
-**AriaApple** — The platform module containing Apple-specific implementations (FoundationModels, GRDB-backed memory, NLEmbedding).
+**HalyardApple** — The platform module containing Apple-specific implementations (FoundationModels, GRDB-backed memory, NLEmbedding).
 
-**AriaTesting** — A target containing mocks and fixtures (e.g., `MockLLMProvider`, `HashEmbedder`, `SessionReplayer`).
+**HalyardTesting** — A target containing mocks and fixtures (e.g., `MockLLMProvider`, `HashEmbedder`, `SessionReplayer`).
 
-**AriaTools** — A target containing cross-platform tool implementations (HTTP, JSON, Regex, Calculator).
+**HalyardTools** — A target containing cross-platform tool implementations (HTTP, JSON, Regex, Calculator).
 
 ## B
 
@@ -68,7 +68,7 @@ Definitions of terms used throughout Aria's documentation. Where a term has mult
 
 **Channel** — In `StateGraph`, a strategy for merging `StateUpdate`s into state (`LastWriteWins`, `Append`, `Sum`, etc.).
 
-**ChatHistory** — A protocol for storing per-thread conversation messages. In-memory default in core; GRDB-backed implementation in `AriaApple`.
+**ChatHistory** — A protocol for storing per-thread conversation messages. In-memory default in core; GRDB-backed implementation in `HalyardApple`.
 
 **Checkpoint** — A snapshot of `AgentState` at a point in time. Identified by ULID, ordered by `createdAt`.
 
@@ -78,7 +78,7 @@ Definitions of terms used throughout Aria's documentation. Where a term has mult
 
 **ContentPart** — One element of a `Message`'s content array. Cases include `text`, `image`, `audio`, `toolUse`, `toolResult`. Multimodal-first by design.
 
-**Core** — Refers to the `Aria` target (platform-agnostic, Linux-buildable).
+**Core** — Refers to the `Halyard` target (platform-agnostic, Linux-buildable).
 
 ## D
 
@@ -86,13 +86,13 @@ Definitions of terms used throughout Aria's documentation. Where a term has mult
 
 ## E
 
-**Embedder** — A protocol that turns text into vector embeddings. Implementations: `NLEmbeddingEmbedder`, `CoreMLEmbedder`, `MLXEmbedder` (all in `AriaApple`).
+**Embedder** — A protocol that turns text into vector embeddings. Implementations: `NLEmbeddingEmbedder`, `CoreMLEmbedder`, `MLXEmbedder` (all in `HalyardApple`).
 
 ## F
 
 **FinishReason** — An `enum` describing why a model or agent run ended: `endTurn`, `maxTokens`, `toolUse`, `stopSequence`, `refusal`, `error`, `maxStepsReached`.
 
-**FoundationModels** — Apple's framework for on-device large language models, introduced in iOS 26 / macOS 26. Aria's `FoundationModelsProvider` lives in `AriaApple`.
+**FoundationModels** — Apple's framework for on-device large language models, introduced in iOS 26 / macOS 26. Halyard's `FoundationModelsProvider` lives in `HalyardApple`.
 
 ## G
 
@@ -104,7 +104,7 @@ Definitions of terms used throughout Aria's documentation. Where a term has mult
 
 **Hooks** — `AgentMiddleware`'s injection points (`beforeRun`, `beforeStep`, `afterStep`, `afterRun`). Compare to "middleware" in web frameworks.
 
-**HTTPClient** — A protocol for making HTTP requests. Aria does not import `URLSession` in core; consumers inject an implementation.
+**HTTPClient** — A protocol for making HTTP requests. Halyard does not import `URLSession` in core; consumers inject an implementation.
 
 ## I
 
@@ -112,7 +112,7 @@ Definitions of terms used throughout Aria's documentation. Where a term has mult
 
 ## J
 
-**JSC** — JavaScriptCore. Apple's JavaScript engine, considered as an alternative runtime in [ADR 0001](decisions/0001-native-swift-vs-js.md). Not used by Aria.
+**JSC** — JavaScriptCore. Apple's JavaScript engine, considered as an alternative runtime in [ADR 0001](decisions/0001-native-swift-vs-js.md). Not used by Halyard.
 
 **JSONSchema** — A structured Swift `enum` that represents a JSON Schema definition. Used for tool input/output schemas.
 
@@ -124,7 +124,7 @@ Definitions of terms used throughout Aria's documentation. Where a term has mult
 
 ## M
 
-**Memory** — In Aria, a collective term for `ChatHistory`, `Checkpointer`, `VectorStore`, and `MemoryStore`. Each addresses a different concern.
+**Memory** — In Halyard, a collective term for `ChatHistory`, `Checkpointer`, `VectorStore`, and `MemoryStore`. Each addresses a different concern.
 
 **MemoryStore** — A high-level "remember/recall" protocol that composes `Embedder` + `VectorStore` + namespacing.
 
@@ -132,7 +132,7 @@ Definitions of terms used throughout Aria's documentation. Where a term has mult
 
 **Middleware** — See `AgentMiddleware`.
 
-**MLX** — Apple's machine learning framework optimized for Apple Silicon. MLX models run through `AriaMLX` (the `MLX` trait). There are two engines (ADR 0006). `AppleMLX` uses mlx-swift-lm's `MLXLanguageModel` behind `FoundationModelsProvider` on iOS/macOS 27. AriaMLX's own `MLXProvider` is the fallback below 27. `MLXProviders.make(entry:store:engine:)` picks between them.
+**MLX** — Apple's machine learning framework optimized for Apple Silicon. MLX models run through `HalyardMLX` (the `MLX` trait). There are two engines (ADR 0006). `AppleMLX` uses mlx-swift-lm's `MLXLanguageModel` behind `FoundationModelsProvider` on iOS/macOS 27. HalyardMLX's own `MLXProvider` is the fallback below 27. `MLXProviders.make(entry:store:engine:)` picks between them.
 
 ## N
 
@@ -148,11 +148,11 @@ Definitions of terms used throughout Aria's documentation. Where a term has mult
 
 **Pipe** — A `Runnable` combinator: `a.pipe(b)` produces a new Runnable that calls `a` then feeds its output to `b`.
 
-**Platform boundary** — The rule that `Aria` is platform-agnostic and Apple-specific code lives in `AriaApple`. Enforced by a Linux build job in CI. See [docs/platform-boundary.md](platform-boundary.md).
+**Platform boundary** — The rule that `Halyard` is platform-agnostic and Apple-specific code lives in `HalyardApple`. Enforced by a Linux build job in CI. See [docs/platform-boundary.md](platform-boundary.md).
 
 **ProposeTool** — The single tool an `AgentKit` agent gets in place of side-effecting capabilities under a `.proposeThenConfirm(actions:)` policy. Records a structured `AgentProposal` into `AgentApprovalSink` and returns "stop and wait." Validates payloads per-kind with a retry cap so a malformed proposal can't loop forever. Apple-only.
 
-**Protocol** — In Swift, an abstract interface. Aria uses protocols extensively for swappable infrastructure (providers, memory, tools).
+**Protocol** — In Swift, an abstract interface. Halyard uses protocols extensively for swappable infrastructure (providers, memory, tools).
 
 **Provider** — Short for `LLMProvider`. Sometimes also used for `Embedder` or other infrastructure providers; context disambiguates.
 
@@ -162,9 +162,9 @@ Definitions of terms used throughout Aria's documentation. Where a term has mult
 
 ## R
 
-**RAG** — Retrieval-Augmented Generation. In Aria, implemented as middleware that calls `MemoryStore.recall` and injects context before the model call.
+**RAG** — Retrieval-Augmented Generation. In Halyard, implemented as middleware that calls `MemoryStore.recall` and injects context before the model call.
 
-**ReAct** — A common agent pattern: Reason about the situation, Act (call a tool), observe the result, repeat. Aria's tool-calling agent follows this pattern.
+**ReAct** — A common agent pattern: Reason about the situation, Act (call a tool), observe the result, repeat. Halyard's tool-calling agent follows this pattern.
 
 **RunOptions** — Per-invocation configuration threaded through every `Runnable`. Carries run id, parent run id, tags, metadata, observers, deadline, cancellation token.
 
@@ -172,17 +172,17 @@ Definitions of terms used throughout Aria's documentation. Where a term has mult
 
 ## S
 
-**Sample app** — A demonstration application consuming Aria. Lives in `Examples/`.
+**Sample app** — A demonstration application consuming Halyard. Lives in `Examples/`.
 
-**Sendable** — A Swift protocol marking types safe to share across concurrency domains. Required throughout Aria.
+**Sendable** — A Swift protocol marking types safe to share across concurrency domains. Required throughout Halyard.
 
 **Skip** — A toolchain (skip.tools) that transpiles Swift to Kotlin/Compose for Android. Discussed in [overview.md](overview.md) as a future possibility, not a current dependency.
 
-**StateGraph** — Aria's optional graph orchestration layer. See [layers/06-stategraph.md](layers/06-stategraph.md).
+**StateGraph** — Halyard's optional graph orchestration layer. See [layers/06-stategraph.md](layers/06-stategraph.md).
 
 **StateUpdate** — A partial update to graph state, returned by a `StateGraph` node. Channels merge updates into state.
 
-**Stream** — In Aria, an `AsyncThrowingStream<Output, Error>`. The canonical output shape for `Runnable`s.
+**Stream** — In Halyard, an `AsyncThrowingStream<Output, Error>`. The canonical output shape for `Runnable`s.
 
 **Superstep** — A unit of `StateGraph` execution: all ready nodes run concurrently, then their updates merge.
 
@@ -200,7 +200,7 @@ Definitions of terms used throughout Aria's documentation. Where a term has mult
 
 **ToolDefinition** — The serializable description of a tool sent to the model: name, description, input schema, optional output schema.
 
-**Tool calling** — The pattern where the model emits structured tool calls in its output, the runtime executes them, and feeds results back. Aria's agent loop implements this.
+**Tool calling** — The pattern where the model emits structured tool calls in its output, the runtime executes them, and feeds results back. Halyard's agent loop implements this.
 
 ## U
 
@@ -214,4 +214,4 @@ Definitions of terms used throughout Aria's documentation. Where a term has mult
 
 **VectorMatch** — A search result from `VectorStore.search`: id, score, content, metadata.
 
-**VectorStore** — A protocol for storing and similarity-searching over vectors. In-memory default in core; sqlite-vec implementation in `AriaApple`.
+**VectorStore** — A protocol for storing and similarity-searching over vectors. In-memory default in core; sqlite-vec implementation in `HalyardApple`.

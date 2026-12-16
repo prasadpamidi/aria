@@ -1,10 +1,10 @@
-import Aria
-import AriaTools
 import Foundation
+import Halyard
+import HalyardTools
 
 // MARK: - HTTPCapability
 
-/// First-class workflow capability backed by `AriaTools.HTTPTool`.
+/// First-class workflow capability backed by `HalyardTools.HTTPTool`.
 /// Workflows can now use HTTP as a regular capability step in
 /// the editor (`http.fetch`) — JS plugins reach the same surface
 /// via their existing `http` capability bridge.

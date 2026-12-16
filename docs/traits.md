@@ -1,6 +1,6 @@
 # SPM Traits
 
-Aria uses [package traits](https://github.com/swiftlang/swift-evolution/blob/main/proposals/0480-package-traits.md)
+Halyard uses [package traits](https://github.com/swiftlang/swift-evolution/blob/main/proposals/0480-package-traits.md)
 (SE-0480, Swift 6.1+) to gate code paths whose dependencies are
 heavy enough that consumers who don't need them shouldn't pay the
 build / link cost.
@@ -9,12 +9,12 @@ build / link cost.
 
 | Trait | Off by default | Gates | Pulls in |
 | --- | --- | --- | --- |
-| `MLX` | yes | `AriaMLX` target body | `mlx-swift-lm`, `swift-huggingface-mlx`, `swift-transformers-mlx` |
-| `VoiceKokoro` | yes | `AriaVoiceKokoro` target body | `kokoro-ios`, `mlx-swift`, `MLXUtilsLibrary` |
+| `MLX` | yes | `HalyardMLX` target body | `mlx-swift-lm`, `swift-huggingface-mlx`, `swift-transformers-mlx` |
+| `VoiceKokoro` | yes | `HalyardVoiceKokoro` target body | `kokoro-ios`, `mlx-swift`, `MLXUtilsLibrary` |
 
-Each trait declares a compile-time define (`ARIA_MLX`,
-`ARIA_VOICE_KOKORO`) via `swiftSettings`. The trait-gated targets
-wrap their source files in `#if ARIA_MLX` / `#if ARIA_VOICE_KOKORO`,
+Each trait declares a compile-time define (`HALYARD_MLX`,
+`HALYARD_VOICE_KOKORO`) via `swiftSettings`. The trait-gated targets
+wrap their source files in `#if HALYARD_MLX` / `#if HALYARD_VOICE_KOKORO`,
 so the target compiles to an empty module when the trait is off.
 
 ## Enabling traits from a consumer Package.swift
@@ -22,7 +22,7 @@ so the target compiles to an empty module when the trait is off.
 ```swift
 .package(
     url: "https://github.com/prasadpamidi/aria.git",
-    from: "0.1.0",
+    from: "0.14.0",
     traits: ["MLX", "VoiceKokoro"]
 )
 ```
@@ -41,7 +41,7 @@ appear in the right-hand pane.
 ## Resolution-time cost trade-off
 
 SPM's `traits:` argument forwards traits to the target package; it
-does **not** gate whether that package is resolved. Aria's
+does **not** gate whether that package is resolved. Halyard's
 `Package.swift` keeps the MLX and Kokoro packages listed
 unconditionally so a unified package layout works at all, and gates
 the heavy work two layers deeper:
@@ -49,7 +49,7 @@ the heavy work two layers deeper:
 1. **Target dependency layer** — `.product(...)` declarations use
    `condition: .when(traits: ["MLX"])` so unenabled-trait builds
    skip linking the products entirely.
-2. **Source layer** — `#if ARIA_MLX` / `#if ARIA_VOICE_KOKORO`
+2. **Source layer** — `#if HALYARD_MLX` / `#if HALYARD_VOICE_KOKORO`
    guards make every gated source file compile to empty when the
    define is absent.
 
@@ -83,12 +83,12 @@ for `mlx-swift-lm`'s C++ backend.
 
    ```swift
    swiftSettings: [
-       .define("ARIA_MY_FEATURE", .when(traits: ["MyFeature"]))
+       .define("HALYARD_MY_FEATURE", .when(traits: ["MyFeature"]))
    ]
    ```
 
 4. Wrap every source file that imports the heavy module in
-   `#if ARIA_MY_FEATURE` / `#endif`.
+   `#if HALYARD_MY_FEATURE` / `#endif`.
 
 5. Document the trait in the README's trait matrix and add a
    `package_build_<trait>` Fastlane lane so CI exercises the

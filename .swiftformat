@@ -1,4 +1,4 @@
-# SwiftFormat configuration for Aria
+# SwiftFormat configuration for Halyard
 # https://github.com/nicklockwood/SwiftFormat
 
 --swiftversion 5.10

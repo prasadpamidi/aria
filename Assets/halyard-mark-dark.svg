@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="Halyard">
+  <g fill="none" stroke="#FAFAFA" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M226 120 C218 48 140 44 132 104 V420 M112 420 H152" stroke-width="22" opacity="0.38"/>
+    <path d="M180 100 V452 M180 404 H400" stroke-width="28" opacity="0.68"/>
+  </g>
+  <path d="M226 132 V352 H392 Z" fill="#FAFAFA" stroke="#FAFAFA" stroke-width="24" stroke-linejoin="round"/>
+</svg>

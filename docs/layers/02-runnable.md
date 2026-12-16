@@ -1,6 +1,6 @@
 # Layer 2 — Runnable
 
-`Runnable<Input, Output>` is Aria's composability primitive. Anything that takes an input and produces an output (a single value or a stream) can be a `Runnable`. Prompts, model calls, output parsers, retrievers, tools (when adapted), and entire agents all conform.
+`Runnable<Input, Output>` is Halyard's composability primitive. Anything that takes an input and produces an output (a single value or a stream) can be a `Runnable`. Prompts, model calls, output parsers, retrievers, tools (when adapted), and entire agents all conform.
 
 This layer is borrowed in spirit from LangChain's `Runnable`, but its Swift-native expression is meaningfully different.
 
@@ -196,7 +196,7 @@ public struct NoopObserver: Observer {
 
 - `Any` for input/output/value is unfortunate but necessary — observers are heterogeneous, so they can't have associated types.
 - The default observer is `NoopObserver`. No-op by default means observation is opt-in.
-- Aria does not ship a tracing platform. `OSLogObserver` lives in `AriaApple` for OS-level logging; consumers can implement their own.
+- Halyard does not ship a tracing platform. `OSLogObserver` lives in `HalyardApple` for OS-level logging; consumers can implement their own.
 
 ## Composing Runnables: an example
 

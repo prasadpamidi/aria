@@ -5,7 +5,7 @@
 
 ## Context
 
-Aria has many components that may be implemented in many ways:
+Halyard has many components that may be implemented in many ways:
 
 - LLM providers (FoundationModels, MLX, Core ML, llama.cpp, custom)
 - Embedders (NLEmbedding, Core ML, MLX, hosted)
@@ -24,15 +24,15 @@ We need a strategy that:
 
 ## Decision
 
-Every infrastructure-shaped component is defined as a `protocol` in core (`Aria`). Core ships a trivial in-memory or no-op implementation of each protocol. Real implementations live in platform modules (`AriaApple`) or in user code.
+Every infrastructure-shaped component is defined as a `protocol` in core (`Halyard`). Core ships a trivial in-memory or no-op implementation of each protocol. Real implementations live in platform modules (`HalyardApple`) or in user code.
 
 Examples:
 
-- `LLMProvider` protocol in core; `MockLLMProvider` in `AriaTesting`; `FoundationModelsProvider` in `AriaApple`.
-- `ChatHistory` protocol in core; `InMemoryChatHistory` in core; `SwiftDataChatHistory` in `AriaApple`.
-- `Embedder` protocol in core; `HashEmbedder` (deterministic test embedder) in `AriaTesting`; `NLEmbeddingEmbedder` in `AriaApple`.
-- `Checkpointer` protocol in core; `InMemoryCheckpointer` in core; `SwiftDataCheckpointer` in `AriaApple`.
-- `VectorStore` protocol in core; `InMemoryVectorStore` in core; `SQLiteVecVectorStore` in `AriaApple`.
+- `LLMProvider` protocol in core; `MockLLMProvider` in `HalyardTesting`; `FoundationModelsProvider` in `HalyardApple`.
+- `ChatHistory` protocol in core; `InMemoryChatHistory` in core; `SwiftDataChatHistory` in `HalyardApple`.
+- `Embedder` protocol in core; `HashEmbedder` (deterministic test embedder) in `HalyardTesting`; `NLEmbeddingEmbedder` in `HalyardApple`.
+- `Checkpointer` protocol in core; `InMemoryCheckpointer` in core; `SwiftDataCheckpointer` in `HalyardApple`.
+- `VectorStore` protocol in core; `InMemoryVectorStore` in core; `SQLiteVecVectorStore` in `HalyardApple`.
 
 ## Rationale
 
@@ -65,7 +65,7 @@ Examples:
 
 - Take the protocol-design overhead seriously — a sloppy protocol is harder to evolve than a sloppy class. Get the shape right before shipping.
 - Provide type-erased wrappers (`AnyTool`, `AnyRunnable`) where collections are needed.
-- The runtime cost of protocol witness tables is negligible at the granularity Aria operates (per-step, per-tool-call). It is not a hot loop.
+- The runtime cost of protocol witness tables is negligible at the granularity Halyard operates (per-step, per-tool-call). It is not a hot loop.
 
 ## Alternatives considered
 
@@ -83,4 +83,4 @@ Rejected. The Linux-buildable rule (ADR 0002) requires a runtime swap point. Com
 
 ## Implementation notes
 
-Every protocol added to core must come with at least one trivial implementation in core. If you cannot write a meaningful in-memory or no-op default, the protocol is probably too platform-specific to live in core (and should move to `AriaApple`).
+Every protocol added to core must come with at least one trivial implementation in core. If you cannot write a meaningful in-memory or no-op default, the protocol is probably too platform-specific to live in core (and should move to `HalyardApple`).
