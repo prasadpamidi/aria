@@ -588,6 +588,8 @@
             one, and never leave a placeholder in a reply.
             """),
             ("no grounding", "You are Avyra, a concise, helpful assistant."),
+            // F4's candidate: what is known about the user counts.
+            ("fact counts", "You are Avyra, a concise, helpful assistant.\n" + StressDeviceTests.factGrounding),
         ]
 
         private static func run(
