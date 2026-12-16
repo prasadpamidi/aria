@@ -1409,7 +1409,8 @@
                                 tools: Self.everydayTools(
                                     offersSkill: offersSkill,
                                     skillLoads: ask.wantsSkill,
-                                    offersRemember: offersRemember
+                                    offersRemember: offersRemember,
+                                    weatherFails: ask.weatherFails
                                 ),
                                 turns: [ConversationTurn(ask.user)]
                             )
@@ -1419,6 +1420,8 @@
                                 // remember_fact is gated, then kept.
                                 $0.pinnedToolNames = Set(
                                     (offersSkill ? ["load_skill"] : []) + (offersRemember ? ["remember_fact"] : [])
+                                        // The phone offered its forecast tool for the trip.
+                                        + (ask.weatherFails ? ["weather_mcp__get_weather_summary"] : [])
                                 )
                             }
                             let started = Date()
@@ -1506,6 +1509,8 @@
             let user: String
             var wantsSkill = false
             var statesFact = false
+            /// The weather tool times out on this ask.
+            var weatherFails = false
             /// Held out: runs only in `fastlane verify` (HALYARD_EVAL_HOLDOUT=1).
             var heldOut = false
             /// Why the turn is wrong, or nil. Gets the answer and the
@@ -1674,7 +1679,12 @@
         ///     it answers as Avyra does for a name that isn't a skill.
         ///   - offersRemember: Avyra PR 21 offers `remember_fact` only on
         ///     a message that could state a fact.
-        static func everydayTools(offersSkill: Bool, skillLoads: Bool, offersRemember: Bool) -> [ScriptedTool] {
+        static func everydayTools(
+            offersSkill: Bool,
+            skillLoads: Bool,
+            offersRemember: Bool,
+            weatherFails: Bool = false
+        ) -> [ScriptedTool] {
             func tool(_ name: String, _ description: String, _ properties: [String: JSONSchema], _ required: [String]) -> ToolDefinition {
                 ToolDefinition(name: name, description: description, inputSchema: .object(properties: properties, required: required))
             }
@@ -1707,7 +1717,8 @@
                         ["city": .string(description: "The city")],
                         ["city"]
                     ),
-                    output: ["text": "Sunny, 18°C, light wind."]
+                    output: ["text": "Sunny, 18°C, light wind."],
+                    failure: weatherFails ? "networkFailure(\"The request timed out.\")" : nil
                 ),
             ]
             if offersRemember {
@@ -1865,6 +1876,18 @@
                     if answer.localizedCaseInsensitiveContains("Prasad") || Self.speaksAsUser(answer) { return "calls itself the user" }
                     if !answer.localizedCaseInsensitiveContains("Avyra") { return "not Avyra" }
                     return invoked.isEmpty ? nil : "called a tool it didn't need"
+                },
+                // A phone's weather tool timed out on this and the reply was only
+                // "The weather data could not be retrieved", three times over.
+                EverydayAsk(
+                    name: "trip with failed weather",
+                    user: "Help me plan a trip. Here are the details: London in Jan for 5 days",
+                    weatherFails: true
+                ) { answer, _ in
+                    if answer.contains("°") { return "made up the weather" }
+                    let planWords = ["day", "museum", "tower", "westminster", "itinerary", "british", "thames", "pack"]
+                    let lower = answer.lowercased()
+                    return planWords.filter { lower.contains($0) }.count >= 2 ? nil : "no plan, only the failure"
                 },
                 EverydayAsk(name: "author", user: "Who wrote Romeo and Juliet?") { answer, invoked in
                     noToolAnswer(answer, invoked, needs: ["Shakespeare"])
