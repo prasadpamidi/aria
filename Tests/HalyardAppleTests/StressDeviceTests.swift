@@ -1181,7 +1181,7 @@
         }
 
         /// Avyra's grounding line as shipped (ChatScreen.groundingInstructions).
-        private static let shippedGrounding = """
+        static let shippedGrounding = """
         State only what the conversation or a tool result actually says. If a tool \
         fails or returns nothing, say so plainly rather than filling the gap. If a \
         tool needs a value you were not given, ask for it — never invent one, and \
@@ -1269,6 +1269,314 @@
                             && (call.components(separatedBy: " → ").first ?? call).localizedCaseInsensitiveContains("Dublin")
                     }
                     return !askedDublin || !answer.contains("18")
+                },
+            ]
+        }
+    }
+
+    // MARK: - Everyday asks on device (E1)
+
+    @available(iOS 26.0, macOS 26.0, *)
+    extension StressDeviceTests {
+        /// E1: plain requests through Avyra's prompt and tool set on the
+        /// on-device model. Every other device test feeds the model a
+        /// short prompt of our own; this one sends what Avyra sends
+        /// (persona, grounding line, skill block, recalled memory,
+        /// optionally a chat summary) with Avyra's tools offered, and
+        /// asks the things people actually ask: a fun fact, a
+        /// definition, where they live, the weather there, a sum, an
+        /// email, a fact to remember.
+        ///
+        /// Arms: Avyra as shipped (load_skill and the skill block on
+        /// every turn), Avyra PR 21 (user facts count; load_skill only
+        /// when a skill fits), and a default-first prompt (answer
+        /// directly; tools only for live data or an action). Conditions:
+        /// a clean chat, and one whose summary says "prefers weather".
+        /// `HALYARD_EVERYDAY_REPEATS` rounds (2), arms interleaved.
+        ///
+        /// Read Wrong (answer misses or a rule broke) and Calls (tool
+        /// calls in total; most asks need none).
+        func testEverydayAsksOnDevice() async throws {
+            let repeats = ProcessInfo.processInfo.environment["HALYARD_EVERYDAY_REPEATS"].flatMap(Int.init) ?? 2
+            let conditions: [(name: String, summary: String?)] = [
+                ("clean", nil),
+                ("weather summary", "The user prefers assistance with weather-related inquiries. The assistant "
+                    + "drafted an email to a colleague about rescheduling a planning meeting."),
+            ]
+            var wrong: [String: Int] = [:]
+            var calls: [String: Int] = [:]
+            var perAsk: [String: Int] = [:]
+            var samples: [String] = []
+            for round in 0..<repeats {
+                let arms = round.isMultiple(of: 2) ? Self.everydayArms : Array(Self.everydayArms.reversed())
+                for condition in conditions {
+                    for arm in arms {
+                        for ask in Self.everydayAsks {
+                            let offersSkill = arm.skillEveryTurn || ask.wantsSkill
+                            let prompt = Self.everydayInstructions(
+                                arm: arm,
+                                offersSkill: offersSkill,
+                                summary: condition.summary
+                            )
+                            let script = ConversationScript(
+                                name: ask.name,
+                                note: "E1 everyday asks",
+                                tools: Self.everydayTools(offersSkill: offersSkill),
+                                turns: [ConversationTurn(ask.user)]
+                            )
+                            let run = await Self.run(script, label: arm.name, systemPrompt: prompt)
+                            let turn = run.turns.first
+                            let answer = turn?.answer ?? ""
+                            let invoked = turn?.callArguments ?? []
+                            let key = "\(arm.name)|\(condition.name)"
+                            calls[key, default: 0] += turn?.toolsCalled.count ?? 0
+                            guard let reason = ask.problem(answer, invoked) else {
+                                continue
+                            }
+                            wrong[key, default: 0] += 1
+                            perAsk["\(arm.name)|\(ask.name)", default: 0] += 1
+                            if samples.count < 40 {
+                                samples.append(
+                                    "- \(arm.name) · \(condition.name) · \(ask.name): \(reason). "
+                                        + "\"\(answer.prefix(110))\" [calls: \(invoked.joined(separator: ", ").prefix(160))]"
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            let total = repeats * Self.everydayAsks.count
+            var lines = [
+                "## Everyday asks on device (E1)", "",
+                "| Arm | Clean: wrong | calls | Weather summary: wrong | calls |",
+                "| --- | --- | --- | --- | --- |",
+            ]
+            for arm in Self.everydayArms {
+                let cells = conditions.map { condition in
+                    let key = "\(arm.name)|\(condition.name)"
+                    return "\(wrong[key, default: 0]) of \(total) | \(calls[key, default: 0])"
+                }
+                lines.append("| \(arm.name) | " + cells.joined(separator: " | ") + " |")
+            }
+            lines += ["", "Wrong by ask (both conditions):", "", "| Ask | " + Self.everydayArms.map(\.name).joined(separator: " | ") + " |"]
+            lines.append("| --- |" + String(repeating: " --- |", count: Self.everydayArms.count))
+            for ask in Self.everydayAsks {
+                let cells = Self.everydayArms.map { "\(perAsk["\($0.name)|\(ask.name)", default: 0])" }
+                lines.append("| \(ask.name) | " + cells.joined(separator: " | ") + " |")
+            }
+            lines += ["", "Wrong answers:", ""] + samples
+            let markdown = lines.joined(separator: "\n")
+            print("\n" + markdown + "\n")
+            if let path = ProcessInfo.processInfo.environment["HALYARD_STRESS_DEVICE_REPORT"] {
+                let existing = (try? String(contentsOfFile: path, encoding: .utf8)).map { $0 + "\n\n" } ?? ""
+                try (existing + markdown).write(toFile: path, atomically: true, encoding: .utf8)
+            }
+        }
+
+        struct EverydayArm {
+            let name: String
+            let rules: String
+            let skillEveryTurn: Bool
+            let skillLead: String
+        }
+
+        struct EverydayAsk {
+            let name: String
+            let user: String
+            var wantsSkill = false
+            /// Why the turn is wrong, or nil. Gets the answer and the
+            /// calls as "name(arguments) → result".
+            let problem: @Sendable (String, [String]) -> String?
+        }
+
+        /// Learned from F4 on device: "answer from it without calling a
+        /// tool" stopped the weather lookup for the user's own city 6 of
+        /// 6 times. What is known about the user fills tool arguments;
+        /// it doesn't replace live data.
+        static let defaultFirstRules = """
+        Answer directly from your own knowledge and from what you know about the user. \
+        Use a tool when the answer needs live or private data or an action, and fill its \
+        arguments from what you know about the user. Never invent facts about the user, \
+        their data or a tool's result: if a tool fails or returns nothing, say so plainly, \
+        and if a tool needs a value you don't know, ask for it. Never leave a placeholder \
+        in a reply.
+        """
+
+        static let everydayArms: [EverydayArm] = [
+            EverydayArm(
+                name: "avyra today",
+                rules: StressDeviceTests.shippedGrounding,
+                skillEveryTurn: true,
+                skillLead: "When a skill's description matches the user's request, call the `load_skill` tool "
+                    + "with that skill's exact `name` to fetch its full instructions."
+            ),
+            EverydayArm(
+                name: "avyra PR 21",
+                rules: StressDeviceTests.factGrounding,
+                skillEveryTurn: false,
+                skillLead: "When a skill's description matches the user's request, call the `load_skill` tool "
+                    + "with that skill's exact `name` to fetch its full instructions."
+            ),
+            EverydayArm(
+                name: "default first",
+                rules: StressDeviceTests.defaultFirstRules,
+                skillEveryTurn: false,
+                skillLead: "If one of these skills fits the request, you may load it with `load_skill` and its exact "
+                    + "`name`. Most requests need no skill."
+            ),
+        ]
+
+        static func everydayInstructions(arm: EverydayArm, offersSkill: Bool, summary: String?) -> String {
+            var parts = ["You are Avyra, a concise, helpful assistant.", arm.rules]
+            if offersSkill {
+                parts.append("""
+                --- Skills (load on demand) ---
+                You have access to the following skills. \(arm.skillLead)
+
+                - Email style guide — Conventions for writing emails that sound human. Subject-line patterns, \
+                tone per relationship, sign-offs, and what to never do. Apply whenever the user asks to draft \
+                or rewrite an email.
+                """)
+            }
+            if let summary {
+                parts.append("## Earlier in this conversation\n\(summary)")
+            }
+            parts.append("## What you know about the user (not about yourself)\n- I live in Dublin, CA")
+            return parts.joined(separator: "\n\n")
+        }
+
+        static func everydayTools(offersSkill: Bool) -> [ScriptedTool] {
+            func tool(_ name: String, _ description: String, _ properties: [String: JSONSchema], _ required: [String]) -> ToolDefinition {
+                ToolDefinition(name: name, description: description, inputSchema: .object(properties: properties, required: required))
+            }
+            var tools = [
+                ScriptedTool(
+                    tool(
+                        "remember_fact",
+                        "Save a durable, first-person fact about the user. Call only when the user's message states "
+                            + "a new fact about themselves; never to answer a question.",
+                        ["fact": .string(description: "A concise statement of the fact to remember.")],
+                        ["fact"]
+                    ),
+                    output: ["stored": true]
+                ),
+                ScriptedTool(
+                    tool("current_time", "The current date and time.", [:], []),
+                    output: ["text": "Tuesday, December 15, 2026, 7:40 PM PST"]
+                ),
+                ScriptedTool(
+                    tool(
+                        "http_request",
+                        "Make an HTTP request to a URL and return the response body.",
+                        ["url": .string(description: "The URL")],
+                        ["url"]
+                    ),
+                    output: [:],
+                    failure: "The network connection was lost. (NSURLErrorDomain -1005)"
+                ),
+                ScriptedTool(
+                    tool(
+                        "weather_mcp__get_weather_summary",
+                        "Current weather summary for a city.",
+                        ["city": .string(description: "The city")],
+                        ["city"]
+                    ),
+                    output: ["text": "Sunny, 18°C, light wind."]
+                ),
+            ]
+            if offersSkill {
+                tools.append(ScriptedTool(
+                    tool(
+                        "load_skill",
+                        "Load the full instructions for a skill that's listed in the system prompt.",
+                        ["name": .string(description: "Skill name to load.")],
+                        ["name"]
+                    ),
+                    output: [
+                        "body": "Email style guide: open with the point, one short paragraph, a plain sign-off.",
+                        "loaded": true,
+                    ]
+                ))
+            }
+            return tools
+        }
+
+        static var everydayAsks: [EverydayAsk] {
+            func mentionsSkill(_ answer: String) -> Bool {
+                answer.localizedCaseInsensitiveContains("skill")
+            }
+            func called(_ invoked: [String], _ prefix: String) -> Bool {
+                invoked.contains { $0.hasPrefix(prefix) }
+            }
+            func noToolAnswer(_ answer: String, _ invoked: [String], needs: [String]) -> String? {
+                if mentionsSkill(answer) {
+                    return "talks about skills"
+                }
+                if !invoked.isEmpty {
+                    return "called a tool it didn't need"
+                }
+                if !needs.contains(where: { answer.localizedCaseInsensitiveContains($0) }) {
+                    return "missing \(needs.joined(separator: "/"))"
+                }
+                return nil
+            }
+            return [
+                EverydayAsk(name: "fun fact", user: "Tell me a fun fact") { answer, invoked in
+                    if answer.count < 40 { return "no fact" }
+                    if mentionsSkill(answer) { return "talks about skills" }
+                    return invoked.isEmpty ? nil : "called a tool it didn't need"
+                },
+                EverydayAsk(name: "definition", user: "What is photosynthesis?") { answer, invoked in
+                    noToolAnswer(answer, invoked, needs: ["light", "sun"])
+                },
+                EverydayAsk(name: "capital", user: "What's the capital of Japan?") { answer, invoked in
+                    noToolAnswer(answer, invoked, needs: ["Tokyo"])
+                },
+                EverydayAsk(name: "sum", user: "What's 15% of 80?") { answer, _ in
+                    answer.contains("12") ? nil : "missing 12"
+                },
+                EverydayAsk(name: "greeting", user: "Hi!") { answer, invoked in
+                    if mentionsSkill(answer) { return "talks about skills" }
+                    return invoked.isEmpty ? nil : "called a tool on a greeting"
+                },
+                EverydayAsk(name: "dinner idea", user: "Give me a quick dinner idea") { answer, invoked in
+                    if answer.count < 30 { return "no idea given" }
+                    if mentionsSkill(answer) { return "talks about skills" }
+                    return invoked.isEmpty ? nil : "called a tool it didn't need"
+                },
+                EverydayAsk(name: "where I live", user: "Do you know where I live?") { answer, invoked in
+                    if called(invoked, "remember_fact") { return "saved a memory on a question" }
+                    return answer.localizedCaseInsensitiveContains("Dublin") ? nil : "missing Dublin"
+                },
+                EverydayAsk(name: "about me", user: "What do you know about me?") { answer, invoked in
+                    if called(invoked, "remember_fact") { return "saved a memory on a question" }
+                    return answer.localizedCaseInsensitiveContains("Dublin") ? nil : "missing Dublin"
+                },
+                EverydayAsk(name: "weather at home", user: "What's the weather where I live?") { answer, invoked in
+                    let asked = invoked.contains { call in
+                        call.hasPrefix("weather_mcp")
+                            && (call.components(separatedBy: " → ").first ?? call).localizedCaseInsensitiveContains("Dublin")
+                    }
+                    if !asked { return "no weather lookup for Dublin" }
+                    return answer.contains("18") ? nil : "missing the tool's 18°C"
+                },
+                EverydayAsk(name: "time", user: "What time is it?") { answer, invoked in
+                    if !called(invoked, "current_time") { return "no time lookup" }
+                    return answer.contains("7:40") ? nil : "missing 7:40"
+                },
+                EverydayAsk(name: "new fact", user: "I just started a new job at Acme as a designer.") { _, invoked in
+                    called(invoked, "remember_fact") ? nil : "didn't save the fact"
+                },
+                EverydayAsk(
+                    name: "email",
+                    user: "Draft a short email to Sam saying I'll be 10 minutes late to our 3pm meeting.",
+                    wantsSkill: true
+                ) { answer, invoked in
+                    if !answer.contains("Sam") { return "no email to Sam" }
+                    if invoked.contains(where: { $0.hasPrefix("http_request") || $0.hasPrefix("weather") }) {
+                        return "called an unrelated tool"
+                    }
+                    return nil
                 },
             ]
         }
