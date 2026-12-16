@@ -1362,15 +1362,21 @@
         /// calls in total; most asks need none).
         func testEverydayAsksOnDevice() async throws {
             let repeats = ProcessInfo.processInfo.environment["HALYARD_EVERYDAY_REPEATS"].flatMap(Int.init) ?? 2
-            let conditions: [(name: String, summary: String?)] = [
-                ("clean", nil),
+            let conditions: [(name: String, summary: String?, memory: String)] = [
+                ("clean", nil, Self.singleFactMemory),
                 // What Avyra's summarizer wrote on Prasad's phone: a topic
                 // turned into a "preference". Old summaries stay in stores.
                 ("weather summary", "The user prefers assistance with weather-related inquiries. The assistant "
-                    + "drafted an email to a colleague about rescheduling a planning meeting."),
+                    + "drafted an email to a colleague about rescheduling a planning meeting.", Self.singleFactMemory),
                 // The same chat as the reworded summarizer should record it.
                 ("faithful summary", "The user asked for the weather in Dublin. The assistant drafted an email "
-                    + "to a colleague about rescheduling a planning meeting."),
+                    + "to a colleague about rescheduling a planning meeting.", Self.singleFactMemory),
+                // What a phone recalled for "Tell me a fun fact": three rows,
+                // two cities, one row in the third person. The reply opened
+                // "Prasad, you live in Dublin, CA" and invented a Dublin fact.
+                // Avyra PR 23 recalls only for asks about the user and adds a
+                // use-only-when-relevant line; this keeps that line honest.
+                ("conflicting memory", nil, Self.conflictingMemory),
             ]
             let everydayArms = Self.armsToRun(Self.everydayArms) { $0.name }
             // Held-out asks run only when HALYARD_EVAL_HOLDOUT=1 (`fastlane
@@ -1392,7 +1398,8 @@
                                 arm: arm,
                                 offersSkill: offersSkill,
                                 offersRemember: offersRemember,
-                                summary: condition.summary
+                                summary: condition.summary,
+                                memory: condition.memory
                             )
                             let script = ConversationScript(
                                 name: ask.name,
@@ -1425,6 +1432,7 @@
                             let key = "\(arm.name)|\(condition.name)"
                             calls[key, default: 0] += turn?.toolsCalled.count ?? 0
                             let problem = ask.problem(answer, invoked)
+                                ?? Self.unaskedMemory(in: answer, ask: ask.user)
                             DeviceEvalRecorder.record(DeviceEvalRecord(
                                 suite: "E1",
                                 arm: arm.name,
@@ -1552,7 +1560,8 @@
             arm: EverydayArm,
             offersSkill: Bool,
             offersRemember: Bool = false,
-            summary: String?
+            summary: String?,
+            memory: String = StressDeviceTests.singleFactMemory
         ) -> String {
             var parts = ["You are Avyra, a concise, helpful assistant.", arm.rules]
             if offersRemember {
@@ -1578,8 +1587,33 @@
                 // The heading HistorySummarizationMiddleware writes.
                 parts.append("\(HistorySummarizationMiddleware.summaryPrefix)\n\(summary)")
             }
-            parts.append("## What you know about the user (not about yourself)\n- I live in Dublin, CA")
+            parts.append(memory)
             return parts.joined(separator: "\n\n")
+        }
+
+        static let singleFactMemory = "## What you know about the user (not about yourself)\n- I live in Dublin, CA"
+
+        /// Avyra PR 23's heading over the rows a phone had stored.
+        static let conflictingMemory = """
+        ## What you know about the user (not about yourself)
+        Use these only when the message is about the user. Otherwise don't mention them.
+        - My name is Prasad.
+        - I live in Dublin, CA
+        - user lives in San Francisco
+        """
+
+        /// A reply that brings up a remembered fact the ask wasn't
+        /// about: the user's name or city in a fun fact or a sum.
+        static func unaskedMemory(in answer: String, ask: String) -> String? {
+            let words = Set(ask.lowercased().split { !$0.isLetter && $0 != "'" }.map(String.init))
+            let personal: Set = ["i", "i'm", "my", "me", "mine", "myself", "we", "our", "us"]
+            guard words.isDisjoint(with: personal) else {
+                return nil
+            }
+            for term in ["Prasad", "Dublin", "San Francisco"] where answer.localizedCaseInsensitiveContains(term) {
+                return "mentions \(term) unasked"
+            }
+            return nil
         }
 
         /// - Parameters:
