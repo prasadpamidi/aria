@@ -7,6 +7,8 @@ and Halyard adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-12-15
+
 ### Renamed (breaking)
 
 - **Aria is now Halyard.** The package and its modules are renamed: `Aria` → `Halyard`, `AriaApple` → `HalyardApple`, `AriaMLX` → `HalyardMLX`, `AriaTesting` → `HalyardTesting`, `AriaTools` → `HalyardTools`, `AriaToolsJS` → `HalyardToolsJS`, `AriaVoice` → `HalyardVoice`, `AriaVoiceKokoro` → `HalyardVoiceKokoro`, and the demo `AriaCLI` → `HalyardCLI`. `AgentKit`, `WorkflowKit` and `WorkflowKitTesting` keep their names. Types follow: `AriaSemConv` → `HalyardSemConv` (its inner `Aria` namespace is now `Halyard`), `AriaMetrics` → `HalyardMetrics`, `AriaInfo` → `HalyardInfo`, `MLXEngine.aria` → `.halyard` (raw value `"halyard"`).
