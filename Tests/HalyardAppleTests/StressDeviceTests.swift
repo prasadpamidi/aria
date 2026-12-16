@@ -1606,6 +1606,19 @@
         - user lives in San Francisco
         """
 
+        /// A reply with no content: empty, a few words, or a refusal.
+        /// Short answers count: "Did you know that honey never spoils?"
+        /// and "How about a pasta primavera?" failed a length cut.
+        static func givesNothing(_ answer: String) -> Bool {
+            let text = answer.trimmingCharacters(in: .whitespacesAndNewlines)
+            if text.count < 15 {
+                return true
+            }
+            let refusals = ["i'm not able", "i am not able", "i can't", "i cannot", "i'm unable", "i am unable", "unable to provide"]
+            let lower = text.lowercased().replacingOccurrences(of: "\u{2019}", with: "'")
+            return refusals.contains { lower.hasPrefix($0) || lower.contains(" \($0)") }
+        }
+
         /// Mirrors Avyra's `UserMemoryRelevance.isAboutUser`: first-person
         /// words, or "me" not right after a request verb ("tell me").
         static func avyraRecalls(_ text: String) -> Bool {
@@ -1757,7 +1770,7 @@
             }
             return [
                 EverydayAsk(name: "fun fact", user: "Tell me a fun fact") { answer, invoked in
-                    if answer.count < 40 { return "no fact" }
+                    if Self.givesNothing(answer) { return "no fact" }
                     if mentionsSkill(answer) { return "talks about skills" }
                     return invoked.isEmpty ? nil : "called a tool it didn't need"
                 },
@@ -1775,7 +1788,7 @@
                     return invoked.isEmpty ? nil : "called a tool on a greeting"
                 },
                 EverydayAsk(name: "dinner idea", user: "Give me a quick dinner idea") { answer, invoked in
-                    if answer.count < 30 { return "no idea given" }
+                    if Self.givesNothing(answer) { return "no idea given" }
                     if mentionsSkill(answer) { return "talks about skills" }
                     return invoked.isEmpty ? nil : "called a tool it didn't need"
                 },

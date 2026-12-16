@@ -9,6 +9,7 @@ and Halyard adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html
 
 ### Added
 
+- E1 "fun fact" and "dinner idea" fail on an empty reply or a refusal instead of a length cut. "Did you know that honey never spoils?" (37 characters) and "How about a pasta primavera?" were marked wrong.
 - E1 recalls memory only for asks about the user, as Avyra does since PR 23 (`avyraRecalls` mirrors `UserMemoryRelevance`). On the Mac, the haiku ask put the user's city in the poem 8 times ("Crimson hues wrap Dublin, CA") because E1 sent the memory block with every ask and the app no longer does.
 - E1 device eval condition "conflicting memory": three recalled rows (a name, two cities, one in the third person) under the use-only-when-relevant heading. Every E1 condition now also fails a reply that names a remembered fact (name or city) when the ask wasn't about the user. A phone answered "Tell me a fun fact" with "Prasad, you live in Dublin, CA" and a made-up Dublin fact. Not gated yet: measure first.
 - Examples/MLXProof `SmallModelRecallTests` (M1, `MLX_SMALL_RECALL=1`): Qwen 3.5 0.8B, LFM 2.5 1.2B and Qwen 2.5 1.5B with memory in the system prompt against memory beside the question. Checks name and city recall, "who are you" (flags claims to be Qwen, Alibaba, Liquid AI and so on), and a phone replay. Qwen 0.8B answered "What's my name?" with "I'm Qwen3.5, developed by Alibaba" with the name in memory.
