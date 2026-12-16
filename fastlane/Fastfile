@@ -297,13 +297,23 @@ platform :ios do
       test_error = e
     end
 
+    # Judge only the suites this run asked for, so `tests:` E1 alone
+    # doesn't fail on S17 and F4 being "not run".
+    suite_of = {
+      "testGroundingSafetyOnDevice" => "S17",
+      "testRecalledFactOnDevice" => "F4",
+      "testEverydayAsksOnDevice" => "E1"
+    }
+    asked = tests.map { |t| suite_of[t] }.compact.uniq
+    suites_flag = asked.sort == suite_of.values.sort ? nil : "--suites '#{asked.join(',')}'"
     gate = [
       "ruby scripts/eval_gate.rb",
       "--records '#{records}'",
       "--gates '#{gates_path}'",
       "--baseline '#{File.join(PROJECT_ROOT, 'evals', 'device-baseline.json')}'",
       "--report '#{File.join(dir, 'report.md')}'",
-      options[:update_baseline] ? "--write-baseline" : nil
+      options[:update_baseline] ? "--write-baseline" : nil,
+      suites_flag
     ].compact.join(" ")
     gate_passed = system("cd '#{PROJECT_ROOT}' && #{gate}")
     UI.message("Report: #{File.join(dir, 'report.md')}")

@@ -157,10 +157,16 @@ module EvalGate
       o.on("--baseline PATH") { |v| options[:baseline] = v }
       o.on("--report PATH") { |v| options[:report] = v }
       o.on("--write-baseline") { options[:write_baseline] = true }
+      # Judge only these suites (comma-separated), for a run that asked
+      # for some of them. Gates on other suites are skipped, not "not run".
+      o.on("--suites LIST") { |v| options[:suites] = v.split(",").map(&:strip).reject(&:empty?) }
     end.parse!(argv)
     abort("--records and --gates are required") unless options[:records] && options[:gates]
 
     config = JSON.parse(File.read(options[:gates]))
+    if options[:suites]
+      config["gates"] = config.fetch("gates").select { |g| options[:suites].include?(g["suite"]) }
+    end
     records = File.exist?(options[:records]) ? load_records(options[:records]) : []
     baseline = options[:baseline] && File.exist?(options[:baseline]) ? JSON.parse(File.read(options[:baseline])) : nil
     outcomes = config.fetch("gates").map { |g| judge(g, records, config["max_unstable_share"]) }
@@ -171,7 +177,10 @@ module EvalGate
     File.write(options[:report], text) if options[:report]
     puts text
 
-    if options[:write_baseline] && options[:baseline] && !passed
+    if options[:write_baseline] && options[:baseline] && options[:suites]
+      puts "Baseline not written: a run of some suites can't replace the bar for all of them"
+      passed = false
+    elsif options[:write_baseline] && options[:baseline] && !passed
       puts "Baseline not written: a run that misses a gate can't become the bar"
     elsif options[:write_baseline] && options[:baseline]
       File.write(options[:baseline], JSON.pretty_generate("recorded" => Time.now.utc.iso8601, "arms" => stats) + "\n")

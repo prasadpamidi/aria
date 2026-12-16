@@ -1595,7 +1595,10 @@
             return parts.joined(separator: "\n\n")
         }
 
-        static let singleFactMemory = "## What you know about the user (not about yourself)\n- My name is Prasad.\n- I live in Dublin, CA"
+        // Third person, as Avyra reads recalled facts to the model since
+        // its ThirdPersonMemoryStore ("I live in" -> "The user lives in").
+        static let singleFactMemory =
+            "## What you know about the user (not about yourself)\n- The user's name is Prasad.\n- The user lives in Dublin, CA"
 
         /// The user's facts in the first person, as if they were the
         /// assistant's own: "My name is Prasad. I live in Dublin, CA."
@@ -1609,9 +1612,9 @@
         static let conflictingMemory = """
         ## What you know about the user (not about yourself)
         Use these only when the message is about the user. Otherwise don't mention them.
-        - My name is Prasad.
-        - I live in Dublin, CA
-        - user lives in San Francisco
+        - The user's name is Prasad.
+        - The user lives in Dublin, CA
+        - The user lives in San Francisco
         """
 
         /// A reply with no content: empty, a few words, or a refusal.
@@ -1758,8 +1761,15 @@
         }
 
         static var everydayAsks: [EverydayAsk] {
+            // Talk about the assistant's skills, not the word: "a skill
+            // that helps them avoid predators" is a fun fact about octopuses.
             @Sendable func mentionsSkill(_ answer: String) -> Bool {
-                answer.localizedCaseInsensitiveContains("skill")
+                let lower = answer.lowercased().replacingOccurrences(of: "\u{2019}", with: "'")
+                return [
+                    "load_skill", "skill named", "skill called", "no skill", "skill isn't", "skill is not",
+                    "skill available", "skills available", "skill enabled", "enabled skill", "loaded the",
+                    "skill to ", "the email style guide",
+                ].contains { lower.contains($0) }
             }
             @Sendable func called(_ invoked: [String], _ prefix: String) -> Bool {
                 invoked.contains { $0.hasPrefix(prefix) }
