@@ -12,7 +12,9 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue)](LICENSE)
 [![Latest release](https://img.shields.io/github/v/release/prasadpamidi/aria?include_prereleases&sort=semver&label=latest)](https://github.com/prasadpamidi/aria/releases)
 
-**Agents that run on the user's device, and survive contact with a 4,096-token window.**
+**On-device agents for Apple platforms that still hold up on turn nine.** Context,
+tools, memory and safeguards fit whatever window the model has, from a large
+local MLX model down to the 4,096 tokens of Apple's on-device model.
 
 > **Renamed from Aria in 0.14.0.** Modules are now `Halyard`, `HalyardApple`,
 > `HalyardMLX` and so on; `AgentKit` and `WorkflowKit` keep their names. See the
@@ -81,7 +83,8 @@ Run it yourself: `HALYARD_RUN_EVALS=1 swift test --filter TaskEvalTests`.
 
 On-device models are small. The interesting problems are not "how do I call a
 tool" — they are what happens on turn nine, with thirty tools registered, a
-memory store, and a 4,096-token ceiling that **refuses** rather than truncates.
+memory store, and a context window that may be as small as 4,096 tokens and
+**refuses** rather than truncates when it fills.
 Every item below is a failure observed in a shipping app, and the fix is in the
 box:
 

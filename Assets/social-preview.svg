@@ -33,11 +33,11 @@
   </g>
   </g>
 
-  <text x="80" y="286" font-family="-apple-system,BlinkMacSystemFont,'Helvetica Neue',Helvetica,Arial,sans-serif" font-size="56" font-weight="700" fill="#FAFAFA">Agents that survive a</text>
-  <text x="80" y="356" font-family="-apple-system,BlinkMacSystemFont,'Helvetica Neue',Helvetica,Arial,sans-serif" font-size="56" font-weight="700" fill="#FAFAFA">4,096-token window.</text>
+  <text x="80" y="286" font-family="-apple-system,BlinkMacSystemFont,'Helvetica Neue',Helvetica,Arial,sans-serif" font-size="56" font-weight="700" fill="#FAFAFA">On-device agents</text>
+  <text x="80" y="356" font-family="-apple-system,BlinkMacSystemFont,'Helvetica Neue',Helvetica,Arial,sans-serif" font-size="56" font-weight="700" fill="#FAFAFA">that hold up.</text>
 
-  <text x="80" y="428" font-family="-apple-system,BlinkMacSystemFont,'Helvetica Neue',Helvetica,Arial,sans-serif" font-size="27" fill="#8A8A94">Connect an MCP server and a bare FoundationModels session</text>
-  <text x="80" y="466" font-family="-apple-system,BlinkMacSystemFont,'Helvetica Neue',Helvetica,Arial,sans-serif" font-size="27" fill="#8A8A94">fails every turn. With Halyard&#8217;s context layer, 83%.</text>
+  <text x="80" y="428" font-family="-apple-system,BlinkMacSystemFont,'Helvetica Neue',Helvetica,Arial,sans-serif" font-size="27" fill="#8A8A94">Context, tools, memory and safeguards for FoundationModels,</text>
+  <text x="80" y="466" font-family="-apple-system,BlinkMacSystemFont,'Helvetica Neue',Helvetica,Arial,sans-serif" font-size="27" fill="#8A8A94">MLX and cloud models. Fits any window, down to 4,096 tokens.</text>
 
   <rect x="80" y="524" width="118" height="4" rx="2" fill="#7C6CFF"/>
   <text x="80" y="576" font-family="-apple-system,BlinkMacSystemFont,'Helvetica Neue',Helvetica,Arial,sans-serif" font-size="23" fill="#8A8A94">Swift &#183; on-device first &#183; FoundationModels / MLX &#183; MIT</text>
