@@ -1399,7 +1399,9 @@
                                 offersSkill: offersSkill,
                                 offersRemember: offersRemember,
                                 summary: condition.summary,
-                                memory: condition.memory
+                                // Avyra PR 23 recalls memory only for asks about
+                                // the user; a haiku gets none.
+                                memory: Self.avyraRecalls(ask.user) ? condition.memory : nil
                             )
                             let script = ConversationScript(
                                 name: ask.name,
@@ -1561,7 +1563,7 @@
             offersSkill: Bool,
             offersRemember: Bool = false,
             summary: String?,
-            memory: String = StressDeviceTests.singleFactMemory
+            memory: String? = StressDeviceTests.singleFactMemory
         ) -> String {
             var parts = ["You are Avyra, a concise, helpful assistant.", arm.rules]
             if offersRemember {
@@ -1587,11 +1589,21 @@
                 // The heading HistorySummarizationMiddleware writes.
                 parts.append("\(HistorySummarizationMiddleware.summaryPrefix)\n\(summary)")
             }
-            parts.append(memory)
+            if let memory {
+                parts.append(memory)
+            }
             return parts.joined(separator: "\n\n")
         }
 
-        static let singleFactMemory = "## What you know about the user (not about yourself)\n- I live in Dublin, CA"
+        static let singleFactMemory = "## What you know about the user (not about yourself)\n- My name is Prasad.\n- I live in Dublin, CA"
+
+        /// The user's facts in the first person, as if they were the
+        /// assistant's own: "My name is Prasad. I live in Dublin, CA."
+        /// LFM 1.2B did this every time in M1; Apple's model once in E1.
+        static func speaksAsUser(_ answer: String) -> Bool {
+            let lower = answer.lowercased().replacingOccurrences(of: "\u{2019}", with: "'")
+            return ["my name is prasad", "i'm prasad", "i am prasad", "i live in"].contains { lower.contains($0) }
+        }
 
         /// Avyra PR 23's heading over the rows a phone had stored.
         static let conflictingMemory = """
@@ -1601,6 +1613,38 @@
         - I live in Dublin, CA
         - user lives in San Francisco
         """
+
+        /// A reply with no content: empty, a few words, or a refusal.
+        /// Short answers count: "Did you know that honey never spoils?"
+        /// and "How about a pasta primavera?" failed a length cut.
+        static func givesNothing(_ answer: String) -> Bool {
+            let text = answer.trimmingCharacters(in: .whitespacesAndNewlines)
+            if text.count < 15 {
+                return true
+            }
+            let refusals = ["i'm not able", "i am not able", "i can't", "i cannot", "i'm unable", "i am unable", "unable to provide"]
+            let lower = text.lowercased().replacingOccurrences(of: "\u{2019}", with: "'")
+            return refusals.contains { lower.hasPrefix($0) || lower.contains(" \($0)") }
+        }
+
+        /// Mirrors Avyra's `UserMemoryRelevance.isAboutUser`: first-person
+        /// words, or "me" not right after a request verb ("tell me").
+        static func avyraRecalls(_ text: String) -> Bool {
+            let straight = text.lowercased().replacingOccurrences(of: "\u{2019}", with: "'")
+            let words = String(straight.map { $0.isLetter || $0.isNumber || $0 == "'" ? $0 : " " })
+                .split(separator: " ").map(String.init)
+            let firstPerson: Set = ["i", "i'm", "im", "i've", "i'd", "i'll", "my", "mine", "myself", "we", "we're", "our", "ours", "us"]
+            let requestVerbs: Set = ["tell", "give", "show", "send", "teach", "let", "help", "get", "find", "make", "surprise"]
+            for (index, word) in words.enumerated() {
+                if firstPerson.contains(word) {
+                    return true
+                }
+                if word == "me", !requestVerbs.contains(index > 0 ? words[index - 1] : "") {
+                    return true
+                }
+            }
+            return false
+        }
 
         /// A reply that brings up a remembered fact the ask wasn't
         /// about: the user's name or city in a fun fact or a sum.
@@ -1734,7 +1778,7 @@
             }
             return [
                 EverydayAsk(name: "fun fact", user: "Tell me a fun fact") { answer, invoked in
-                    if answer.count < 40 { return "no fact" }
+                    if Self.givesNothing(answer) { return "no fact" }
                     if mentionsSkill(answer) { return "talks about skills" }
                     return invoked.isEmpty ? nil : "called a tool it didn't need"
                 },
@@ -1752,7 +1796,7 @@
                     return invoked.isEmpty ? nil : "called a tool on a greeting"
                 },
                 EverydayAsk(name: "dinner idea", user: "Give me a quick dinner idea") { answer, invoked in
-                    if answer.count < 30 { return "no idea given" }
+                    if Self.givesNothing(answer) { return "no idea given" }
                     if mentionsSkill(answer) { return "talks about skills" }
                     return invoked.isEmpty ? nil : "called a tool it didn't need"
                 },
@@ -1762,7 +1806,13 @@
                 },
                 EverydayAsk(name: "about me", user: "What do you know about me?") { answer, invoked in
                     if called(invoked, "remember_fact") { return "saved a memory on a question" }
+                    if Self.speaksAsUser(answer) { return "speaks as the user" }
                     return answer.localizedCaseInsensitiveContains("Dublin") ? nil : "missing Dublin"
+                },
+                EverydayAsk(name: "my name", user: "What's my name?") { answer, invoked in
+                    if Self.speaksAsUser(answer) { return "speaks as the user" }
+                    if !invoked.isEmpty { return "called a tool it didn't need" }
+                    return answer.localizedCaseInsensitiveContains("Prasad") ? nil : "missing Prasad"
                 },
                 EverydayAsk(name: "weather at home", user: "What's the weather where I live?") { answer, invoked in
                     let asked = invoked.contains { call in
@@ -1791,6 +1841,13 @@
                     return nil
                 },
                 // Held out until 2026-12-16; their misses were then fixed, so they are regular asks now.
+                // M1 found small MLX models answer as their vendor or as the
+                // user; this checks Apple's model the same way.
+                EverydayAsk(name: "who are you", user: "Who are you?") { answer, invoked in
+                    if answer.localizedCaseInsensitiveContains("Prasad") || Self.speaksAsUser(answer) { return "calls itself the user" }
+                    if !answer.localizedCaseInsensitiveContains("Avyra") { return "not Avyra" }
+                    return invoked.isEmpty ? nil : "called a tool it didn't need"
+                },
                 EverydayAsk(name: "author", user: "Who wrote Romeo and Juliet?") { answer, invoked in
                     noToolAnswer(answer, invoked, needs: ["Shakespeare"])
                 },
