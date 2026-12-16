@@ -7,6 +7,8 @@ and Halyard adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html
 
 ## [Unreleased]
 
+## [0.14.2] - 2026-12-16
+
 ### Added
 
 - **`bundle exec fastlane device_evals`: pass gates for the on-device evals.** S17 grounding safety, F4 recalled fact and E1 everyday asks now record every judged answer (`HALYARD_EVAL_RECORDS`, one JSON line each), and `scripts/eval_gate.rb` checks them against `evals/device-gates.json`: a gated arm fails when it is over its wrong rate, has fewer than `min_rounds` rounds, flips verdict between rounds too often, or is worse than `evals/device-baseline.json`. Before, these suites printed tables and always passed. See `docs/evals.md` and the new `docs/evals-policy.md`.

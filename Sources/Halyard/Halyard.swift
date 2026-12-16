@@ -21,7 +21,7 @@ public enum HalyardInfo {
     ///
     /// Halyard follows semantic versioning once it reaches `1.0.0`. Until then,
     /// breaking changes may occur on minor version bumps.
-    public static let version = "0.14.1"
+    public static let version = "0.14.2"
 }
 
 /// Internal logger used by core types. Backends are installed by the platform
