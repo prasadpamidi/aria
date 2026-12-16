@@ -9,6 +9,7 @@ and Halyard adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html
 
 ### Added
 
+- `RunawayGuard(answersAfterFailedTools:)`, on by default: when every tool a model call ran has failed (thrown or timed out) before any text, the call is stopped and asked again with no tools to say in one sentence what failed and then do the rest of the request. `ToolInvocationPipeline` reports each call's result through the new `RunawayGuard.Progress.noteResult(_:result:)`; refused calls (missing arguments, denials) don't count. With the guidance in the failed result alone, Apple's model answered the London trip ask with "Would you like help with other aspects of your trip?" in 12 of 12 device runs.
 - E1 asks to plan a five-day London trip while the weather tool times out: wrong if the reply invents weather or gives no plan.
 - E1's email ask fails a draft with a placeholder ("[Your Name]") or without the user's name. Every E1 memory block carries Avyra's heading line, now "use these when the message is about the user or when you write or act for them". A phone signed a holiday email "[Your Name]" with the name recalled, under "use these only when the message is about the user".
 - `scripts/eval_gate.rb --suites` judges only the suites a run asked for; `device_evals tests:` passes it, so an E1-only run no longer fails on S17 and F4 being "not run". A partial run never writes the baseline.

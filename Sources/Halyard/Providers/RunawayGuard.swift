@@ -46,18 +46,24 @@ public struct RunawayGuard: Sendable {
     ///     more with no tools offered.
     ///   - maxToolCalls: Tool calls one attempt may make before it is
     ///     stopped and answered from its results.
+    ///   - answersAfterFailedTools: When every tool the attempt ran has
+    ///     failed, stop it before it writes anything and ask, with no
+    ///     tools offered, for the failure in one sentence and then the
+    ///     rest of the request (`StopReason.toolsFailed`).
     ///   - report: Told how every attempt ended, for diagnostics.
     public init(
         silenceLimit: Duration = .seconds(30),
         retriesWithTools: Int = 1,
         fallsBackWithoutTools: Bool = true,
         maxToolCalls: Int = 8,
+        answersAfterFailedTools: Bool = true,
         report: (@Sendable (AttemptReport) -> Void)? = nil
     ) {
         self.silenceLimit = silenceLimit
         self.retriesWithTools = max(0, retriesWithTools)
         self.fallsBackWithoutTools = fallsBackWithoutTools
         self.maxToolCalls = max(1, maxToolCalls)
+        self.answersAfterFailedTools = answersAfterFailedTools
         self.report = report
     }
 
@@ -137,6 +143,16 @@ public struct RunawayGuard: Sendable {
         case overflowAfterTools
         /// More tool calls than `maxToolCalls`.
         case tooManyToolCalls
+        /// Every tool the attempt ran failed, before any text.
+        ///
+        /// Asked to plan a five-day London trip, the on-device model
+        /// called the weather tool, read a timeout, and answered only
+        /// "I couldn't retrieve the weather. Would you like help with
+        /// other aspects of your trip?" in 12 of 12 device runs, with
+        /// the failure guidance in the tool's result telling it to go
+        /// on and help. Asked again without tools, with the failure
+        /// spelled out, it has nothing left to wait on.
+        case toolsFailed
     }
 
     /// An attempt stopped, and the one that follows it.
@@ -220,12 +236,50 @@ public struct RunawayGuard: Sendable {
         /// model stalling.
         public func markFinished() {
             self.lock.lock()
-            defer { self.lock.unlock() }
             self.inFlight = max(0, self.inFlight - 1)
             self.lastMark = ContinuousClock.now
+            let hook = self.finishedHook
+            self.lock.unlock()
+            hook?()
+        }
+
+        /// How a tool that `mark()` let run went, before its
+        /// `markFinished()`: failed when the tool itself threw or timed
+        /// out. Calls refused before they ran (missing arguments, a
+        /// denial) are not noted: what the model reads then asks it to
+        /// do something else.
+        public func noteResult(_ call: ToolCall, result: ToolExecutionResult) {
+            self.lock.lock()
+            defer { self.lock.unlock() }
+            if result.isError {
+                self.failedCalls.append(ExecutedCall(call: call, result: result))
+            } else {
+                self.succeeded = true
+            }
         }
 
         // MARK: Internal
+
+        /// Told, outside the lock, each time a call returns.
+        var onFinished: (@Sendable () -> Void)? {
+            get {
+                self.lock.lock()
+                defer { self.lock.unlock() }
+                return self.finishedHook
+            }
+            set {
+                self.lock.lock()
+                defer { self.lock.unlock() }
+                self.finishedHook = newValue
+            }
+        }
+
+        /// Calls that ran and failed, and whether any that ran worked.
+        var outcomes: (failed: [ExecutedCall], anySucceeded: Bool) {
+            self.lock.lock()
+            defer { self.lock.unlock() }
+            return (self.failedCalls, self.succeeded)
+        }
 
         var isMarked: Bool {
             self.lock.lock()
@@ -265,6 +319,9 @@ public struct RunawayGuard: Sendable {
         private var calls = 0
         private var inFlight = 0
         private var lastMark: ContinuousClock.Instant?
+        private var failedCalls: [ExecutedCall] = []
+        private var succeeded = false
+        private var finishedHook: (@Sendable () -> Void)?
     }
 
     /// What a tool tells the model when the attempt is out of calls.
@@ -272,7 +329,11 @@ public struct RunawayGuard: Sendable {
         "Tool call limit reached for this turn. Don't call any more tools: answer with the results you have."
 
     /// No guard: every attempt passes straight through.
-    public static let off = RunawayGuard(retriesWithTools: 0, fallsBackWithoutTools: false)
+    public static let off = RunawayGuard(
+        retriesWithTools: 0,
+        fallsBackWithoutTools: false,
+        answersAfterFailedTools: false
+    )
 
     /// What an earlier tool result says once it is left out.
     public static let omittedResult = "(Earlier tool result left out to fit the window.)"
@@ -281,6 +342,7 @@ public struct RunawayGuard: Sendable {
     public let retriesWithTools: Int
     public let fallsBackWithoutTools: Bool
     public let maxToolCalls: Int
+    public let answersAfterFailedTools: Bool
     public let report: (@Sendable (AttemptReport) -> Void)?
 
     /// The attempts made when each one runs away silently, in order.
@@ -349,6 +411,9 @@ public struct RunawayGuard: Sendable {
                 return "\(executed.call.name): \(cut)"
             }
             .joined(separator: "\n\n")
+        if !distinct.isEmpty, distinct.allSatisfy(\.result.isError) {
+            return messages + [.user(Self.failedToolsNote(results))]
+        }
         let note = "You already called tools for my last message. Their results:\n\n\(results)\n\n"
             + "Answer my last message from these results now, without calling any tool."
         return messages + [.user(note)]
@@ -371,6 +436,21 @@ public struct RunawayGuard: Sendable {
     }
 
     // MARK: Internal
+
+    /// The request after every tool call failed: `results` are the
+    /// failures as `answerMessages(_:from:)` lists them.
+    ///
+    /// It asks for the failure first, in one sentence, and then the
+    /// rest of the request. Told only that a tool failed, the on-device
+    /// model reported it and offered help instead of giving it.
+    static func failedToolsNote(_ results: String) -> String {
+        "The tools you called for my last message failed:\n\n\(results)\n\n"
+            + "Answer now, without calling any tool. First say in one sentence what failed and why. "
+            + "Then do the rest of what I asked from what you know, as fully as you can. "
+            + "Leave out what only the failed tool could tell: no readings, figures or forecasts from it. "
+            + "Give the help itself; don't ask whether I want it. "
+            + "If I asked for nothing else, stop after that first sentence."
+    }
 
     /// A tool's output as the model would read it.
     static func text(of output: JSONValue) -> String {

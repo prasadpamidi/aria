@@ -159,6 +159,110 @@ struct RunawayGuardTests {
         #expect(refused.count >= 1)
     }
 
+    @Test("every tool failed before any text: stopped, then answered with the failure and the rest")
+    func failedToolsAnswerTheRest() async throws {
+        let attempts = AttemptLog()
+        let retries = AttemptLog()
+        let failure = ToolExecutionResult(
+            output: .object(["error": .string("networkFailure(\"The request timed out.\")")]),
+            isError: true
+        )
+        let stream = RunawayGuard(silenceLimit: .seconds(5)).stream(
+            onRetry: { retries.add($0.reason.rawValue) },
+            attempt: { attempt, progress in
+                attempts.add("\(attempt)")
+                if case let .answerFromResults(calls) = attempt {
+                    let note = RunawayGuard.answerMessages([.user("Plan a trip")], from: calls).last?.textContent ?? ""
+                    return Self.answer(note.contains("failed") && note.contains("timed out") ? "plan" : "wrong note")
+                }
+                return AsyncThrowingStream { continuation in
+                    let task = Task {
+                        // As FoundationModels runs it: the tool runs and
+                        // throws (no toolCallExecuted), then the model
+                        // would write a reply that must not show.
+                        if progress.mark() {
+                            progress.noteResult(Self.call, result: failure)
+                            progress.markFinished()
+                        }
+                        try? await Task.sleep(for: .milliseconds(20))
+                        continuation.yield(.textDelta("Would you like help with something else?"))
+                        continuation.finish()
+                    }
+                    continuation.onTermination = { _ in task.cancel() }
+                }
+            }
+        )
+        let (text, error) = await Self.drain(stream)
+        #expect(error == nil)
+        #expect(text == "plan")
+        #expect(attempts.entries == ["withTools(retry: 0)", "answerFromResults(1 results)"])
+        #expect(retries.entries == ["toolsFailed"])
+    }
+
+    @Test("a failed tool next to one that worked leaves the attempt alone")
+    func oneToolWorkedStands() async throws {
+        let retries = AttemptLog()
+        let failure = ToolExecutionResult(output: .object(["error": .string("503")]), isError: true)
+        let stream = RunawayGuard(silenceLimit: .seconds(5)).stream(
+            onRetry: { retries.add($0.reason.rawValue) },
+            attempt: { _, progress in
+                AsyncThrowingStream { continuation in
+                    let task = Task {
+                        if progress.mark() {
+                            progress.noteResult(Self.call, result: Self.result)
+                            progress.markFinished()
+                        }
+                        if progress.mark() {
+                            progress.noteResult(Self.call, result: failure)
+                            progress.markFinished()
+                        }
+                        continuation.yield(.textDelta("3 issues; the other lookup failed."))
+                        continuation.finish()
+                    }
+                    continuation.onTermination = { _ in task.cancel() }
+                }
+            }
+        )
+        let (text, error) = await Self.drain(stream)
+        #expect(error == nil)
+        #expect(text == "3 issues; the other lookup failed.")
+        #expect(retries.entries.isEmpty)
+    }
+
+    @Test("with answersAfterFailedTools off, a failed tool's reply stands")
+    func failedToolsOff() async throws {
+        let failure = ToolExecutionResult(output: .object(["error": .string("503")]), isError: true)
+        let stream = RunawayGuard(silenceLimit: .seconds(5), answersAfterFailedTools: false).stream { _, progress in
+            AsyncThrowingStream { continuation in
+                let task = Task {
+                    if progress.mark() {
+                        progress.noteResult(Self.call, result: failure)
+                            progress.markFinished()
+                    }
+                    continuation.yield(.textDelta("It failed."))
+                    continuation.finish()
+                }
+                continuation.onTermination = { _ in task.cancel() }
+            }
+        }
+        let (text, error) = await Self.drain(stream)
+        #expect(error == nil)
+        #expect(text == "It failed.")
+    }
+
+    @Test("answer messages after failures ask for the failure, then the rest, with no question")
+    func failedToolsNote() {
+        let failure = ToolExecutionResult(output: .object(["error": .string("timed out")]), isError: true)
+        let note = RunawayGuard.answerMessages(
+            [.user("Plan a trip")],
+            from: [RunawayGuard.ExecutedCall(call: Self.call, result: failure)]
+        ).last?.textContent ?? ""
+        #expect(note.contains("lookup"))
+        #expect(note.contains("timed out"))
+        #expect(note.contains("the rest of what I asked"))
+        #expect(note.contains("don't ask whether I want it"))
+    }
+
     @Test("answer messages carry the results as text, after the conversation")
     func answerMessages() {
         let messages = RunawayGuard.answerMessages(

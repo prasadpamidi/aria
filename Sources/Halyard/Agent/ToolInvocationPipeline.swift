@@ -201,6 +201,9 @@ public struct ToolInvocationPipeline: Sendable {
         self.turnStop?.toolStarted()
         let execution = await self.execute(body)
         self.turnStop?.toolEnded()
+        if !execution.cancelled {
+            progress?.noteResult(call, result: execution.result)
+        }
         let checked = await self.check(execution.rendered, of: call)
         let text = await self.bound(checked, toolName: call.name, allowance: allowance)
         // Cancelled mid-call: whether it took effect is unknown, so the

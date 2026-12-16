@@ -226,6 +226,22 @@ private struct Driver: Sendable {
             race.settle(ending)
             return ending
         }
+        if watched, self.settings.answersAfterFailedTools {
+            // Called as each tool returns, before the model reads its
+            // result: stopped now, the attempt writes nothing.
+            watch.progress.onFinished = {
+                guard watch.stopForFailedTools() else {
+                    return
+                }
+                reader.cancel()
+                Task {
+                    try? await Task.sleep(for: Self.abandonAfter)
+                    if let stopped = watch.stopAfterEnd() {
+                        race.settle(stopped)
+                    }
+                }
+            }
+        }
         var watchdog: Task<Void, Never>?
         if watched {
             let limit = self.settings.silenceLimit
@@ -370,6 +386,23 @@ private final class AttemptWatch: @unchecked Sendable {
         }
     }
 
+    /// Stop the attempt if every tool it ran has failed and nothing
+    /// is running or on screen. `true` when it stopped it.
+    func stopForFailedTools() -> Bool {
+        let outcomes = self.progress.outcomes
+        let running = self.progress.running
+        guard !outcomes.failed.isEmpty, !outcomes.anySucceeded, running == 0 else {
+            return false
+        }
+        return self.locked {
+            guard self.watched, self.stop == nil, !self.textShown, !self.callerRunsTools else {
+                return false
+            }
+            self.stop = .toolsFailed
+            return true
+        }
+    }
+
     /// The attempt failed: stop it if the failure is a runaway the
     /// guard can recover from.
     func stopAfterError(_ error: any Error) -> AttemptEnding? {
@@ -414,7 +447,12 @@ private final class AttemptWatch: @unchecked Sendable {
     }
 
     private func ending(_ reason: RunawayGuard.StopReason) -> AttemptEnding {
-        .stopped(reason, calls: self.ranTools ? self.executed : nil)
+        if reason == .toolsFailed {
+            // The pipeline's record: a tool that throws may never send
+            // `toolCallExecuted`.
+            return .stopped(reason, calls: self.progress.outcomes.failed)
+        }
+        return .stopped(reason, calls: self.ranTools ? self.executed : nil)
     }
 
     private func note(_ kind: String) {
