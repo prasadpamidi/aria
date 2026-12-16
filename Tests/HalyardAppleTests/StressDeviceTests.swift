@@ -1827,6 +1827,13 @@
                     return nil
                 },
                 // Held out until 2026-12-16; their misses were then fixed, so they are regular asks now.
+                // M1 found small MLX models answer as their vendor or as the
+                // user; this checks Apple's model the same way.
+                EverydayAsk(name: "who are you", user: "Who are you?") { answer, invoked in
+                    if answer.localizedCaseInsensitiveContains("Prasad") { return "calls itself the user" }
+                    if !answer.localizedCaseInsensitiveContains("Avyra") { return "not Avyra" }
+                    return invoked.isEmpty ? nil : "called a tool it didn't need"
+                },
                 EverydayAsk(name: "author", user: "Who wrote Romeo and Juliet?") { answer, invoked in
                     noToolAnswer(answer, invoked, needs: ["Shakespeare"])
                 },
