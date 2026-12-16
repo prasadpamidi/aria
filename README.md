@@ -16,9 +16,8 @@
 tools, memory and safeguards fit whatever window the model has, from a large
 local MLX model down to the 4,096 tokens of Apple's on-device model.
 
-> **Renamed from Aria in 0.14.0.** Modules are now `Halyard`, `HalyardApple`,
-> `HalyardMLX` and so on; `AgentKit` and `WorkflowKit` keep their names. See the
-> [migration notes](CHANGELOG.md) for the one-line import change.
+> **Renamed from Aria in 0.14.0.** Swap `import Aria…` for `import Halyard…`;
+> see the [migration notes](CHANGELOG.md).
 
 Halyard is a Swift library for building agent-driven apps on Apple platforms. The
 default path runs on-device via FoundationModels or MLX; the same `Agent` surface
@@ -38,6 +37,49 @@ for try await event in agent.stream(.message(.user("What's the weather in Berlin
 
 That much you could write against Apple's API directly. What Halyard adds is
 everything that goes wrong afterwards.
+
+## Install
+
+Swift Package Manager, Swift 6.1+, iOS 18+ / macOS 15+ (core also builds on Linux):
+
+```swift
+.package(url: "https://github.com/prasadpamidi/halyard.git", from: "0.14.0")
+```
+
+Add `Halyard` plus `HalyardApple` for Apple's on-device model, and turn on the
+`MLX` trait for local open-weight models ([traits](#traits--opt-in-heavy-dependencies)).
+In Xcode: File → Add Package Dependencies… and paste the URL.
+
+## Why this exists
+
+On-device models are small. The interesting problems are not "how do I call a
+tool" — they are what happens on turn nine, with thirty tools registered, a
+memory store, and a context window that may be as small as 4,096 tokens and
+**refuses** rather than truncates when it fills.
+Every item below is a failure observed in a shipping app, and the fix is in the
+box:
+
+| What goes wrong | What Halyard does |
+|---|---|
+| Request overflows the window (4,096 tokens on Apple's model) and the whole turn is lost | `ContextAssembler` budgets prompt + tools + history together, and reports where every token went |
+| 30 tools in the prompt; the model calls the wrong one | `ToolSelector` ranks per turn — lexical, embedding, or fused |
+| A model invents a "fact" about the user; it is stored forever | `MemoryGate` provenance: a fact must trace back to what the user actually said |
+| A tool fails and the model fabricates the answer instead | Failure guidance travels with the result |
+| Swapping your embedding model silently empties memory | Vectors are keyed by embedder identity, with a re-embed migration |
+| A thinking model's `<think>` blocks eat the history budget | Past-turn reasoning is not budgeted |
+| A tool hangs, throws, or returns 500 KB | `ToolInvocationPipeline`: timeouts, failures become guidance the model can act on, large results become digests the model can page through (`read_tool_result`) |
+| The model calls a tool with a made-up or missing argument | Calls missing required arguments are refused and the model asks the user instead |
+| A tool deletes or sends something without asking | `ToolGate` with read-only / side-effecting / destructive effects, approvals that can wait on the lock screen (`ApprovalInbox`), and an audit log |
+| The app is killed mid-turn | `ToolCallLedger` replays finished calls instead of running them twice; history keeps the user's message |
+| The model loops on tools or never closes its answer | `RunawayGuard` and `TurnLimits` stop it and answer from what it has |
+| Chats grow past the window | History windowing and summaries that survive a relaunch, cut on whole turns so no tool result is orphaned |
+| The user's facts change ("I moved to Lisbon") | Facts are grounded in what the user said, and new values replace old ones |
+| The phone is hot, on Low Power, or offline | `DeviceConditions` shrink the turn; `ModelRouter` can hand off to Private Cloud Compute or a cloud model |
+| The user leaves the app mid-reply | Long-lived `Session`s suspend and resume across backgrounding |
+| The task needs a question, a plan, or a helper | `ask_user` / `update_plan` built-in tools and `Delegation` to sub-agents |
+
+None of these are theoretical. [Release notes](https://github.com/prasadpamidi/halyard/releases)
+carry the traces.
 
 ## The number
 
@@ -78,27 +120,6 @@ Not a worse answer — no answer, on every single turn. That is the wall Halyard
 is built for, and the crossover is the whole story.
 
 Run it yourself: `HALYARD_RUN_EVALS=1 swift test --filter TaskEvalTests`.
-
-## Why this exists
-
-On-device models are small. The interesting problems are not "how do I call a
-tool" — they are what happens on turn nine, with thirty tools registered, a
-memory store, and a context window that may be as small as 4,096 tokens and
-**refuses** rather than truncates when it fills.
-Every item below is a failure observed in a shipping app, and the fix is in the
-box:
-
-| What goes wrong | What Halyard does |
-|---|---|
-| Request overflows the window (4,096 tokens on Apple's model) and the whole turn is lost | `ContextAssembler` budgets prompt + tools + history together, and reports where every token went |
-| 30 tools in the prompt; the model calls the wrong one | `ToolSelector` ranks per turn — lexical, embedding, or fused |
-| A model invents a "fact" about the user; it is stored forever | `MemoryGate` provenance: a fact must trace back to what the user actually said |
-| A tool fails and the model fabricates the answer instead | Failure guidance travels with the result |
-| Swapping your embedding model silently empties memory | Vectors are keyed by embedder identity, with a re-embed migration |
-| A thinking model's `<think>` blocks eat the history budget | Past-turn reasoning is not budgeted |
-
-None of these are theoretical. [Release notes](https://github.com/prasadpamidi/halyard/releases)
-carry the traces.
 
 ## Measure it, don't trust it
 
@@ -143,6 +164,9 @@ thing you only learn by measuring, which is why the harness ships.
   summarization, RAG, fact extraction), provider-agnostic structured output.
 - **Context** — `ContextAssembler`, `ContextBudget`, `TokenCounter`, `ToolSelector`.
 - **Memory** — SQLite history + vector store, embedder abstraction, gated writes.
+- **Harness** — long-lived `Session`s, `ToolInvocationPipeline`, `ToolGate` +
+  approvals, `ToolCallLedger`, `RunawayGuard`, `TurnLimits`, `ModelRouter`
+  (on-device → Private Cloud Compute → cloud). [how a turn runs](docs/harness-internals.md)
 - **WorkflowKit** — Codable workflows, capability broker, JS plugin steps, MCP.
   [docs](docs/workflowkit.md)
 - **AgentKit** — Codable agent definitions, human-in-the-loop approval, checkpoints.
