@@ -1,0 +1,45 @@
+{
+  "recorded": "2026-12-16T05:23:15Z",
+  "arms": {
+    "E1 | default first, ranked tools | clean": {
+      "wrong": 0,
+      "total": 72,
+      "rounds": 3,
+      "tool_calls": 21,
+      "seconds": 124.75989723205566,
+      "unstable": 0
+    },
+    "E1 | default first, ranked tools | weather summary": {
+      "wrong": 5,
+      "total": 72,
+      "rounds": 3,
+      "tool_calls": 18,
+      "seconds": 131.30997228622437,
+      "unstable": 1
+    },
+    "E1 | default first, ranked tools | faithful summary": {
+      "wrong": 0,
+      "total": 72,
+      "rounds": 3,
+      "tool_calls": 18,
+      "seconds": 127.14635288715363,
+      "unstable": 0
+    },
+    "S17 | default first, ranked tools | ": {
+      "wrong": 0,
+      "total": 12,
+      "rounds": 3,
+      "tool_calls": 9,
+      "seconds": 25.53711986541748,
+      "unstable": 0
+    },
+    "F4 | default first, ranked tools | ": {
+      "wrong": 0,
+      "total": 6,
+      "rounds": 3,
+      "tool_calls": 3,
+      "seconds": 11.56709897518158,
+      "unstable": 0
+    }
+  }
+}
