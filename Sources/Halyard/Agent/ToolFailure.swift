@@ -28,12 +28,21 @@ public enum ToolFailure {
     /// Phrased as what to *do*, not what to avoid. "Don't hallucinate"
     /// names a behaviour the model does not believe it is performing;
     /// "tell the user the tool failed" names an action it can take.
+    ///
+    /// It also says what to do *next*. The first wording ended at "a
+    /// failure reported honestly is a correct answer here", and the
+    /// model read that as the whole answer: asked to plan a five-day
+    /// London trip, the weather tool timed out and the reply was only
+    /// "The weather data could not be retrieved", repeated word for
+    /// word on "Yes" and "Help plan". The rest of the request needs
+    /// no tool.
     public static let guidance = """
     This tool call FAILED and returned no usable data. Tell the user \
     plainly that it failed and what the error was. Do not substitute a \
     value you assembled yourself, and do not call other tools to \
-    produce one — a failure reported honestly is a correct answer here, \
-    and a number that did not come from the tool is not.
+    produce one — a number that did not come from the tool is wrong. \
+    Then help with the rest of the request from what you know, without \
+    the data this tool would have given.
     """
 
     /// How many offered tool names `unknownTool(named:offered:)` lists.

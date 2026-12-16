@@ -9,6 +9,8 @@ and Halyard adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html
 
 ### Added
 
+- E1 asks to plan a five-day London trip while the weather tool times out: wrong if the reply invents weather or gives no plan.
+- E1's email ask fails a draft with a placeholder ("[Your Name]") or without the user's name. Every E1 memory block carries Avyra's heading line, now "use these when the message is about the user or when you write or act for them". A phone signed a holiday email "[Your Name]" with the name recalled, under "use these only when the message is about the user".
 - `scripts/eval_gate.rb --suites` judges only the suites a run asked for; `device_evals tests:` passes it, so an E1-only run no longer fails on S17 and F4 being "not run". A partial run never writes the baseline.
 - E1 memory rows are in the third person, as Avyra now reads them to the model, and "talks about skills" matches talk about the assistant's skills rather than the word ("a skill that helps them avoid predators" was a real fun fact).
 - E1 recalled memory now holds the user's name too, and asks "What's my name?". "About me", "my name" and "who are you" fail a reply that states the user's facts in the first person ("My name is Prasad. I live in Dublin, CA."), which Apple's model did once and LFM 1.2B every time.
@@ -17,6 +19,10 @@ and Halyard adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html
 - E1 recalls memory only for asks about the user, as Avyra does since PR 23 (`avyraRecalls` mirrors `UserMemoryRelevance`). On the Mac, the haiku ask put the user's city in the poem 8 times ("Crimson hues wrap Dublin, CA") because E1 sent the memory block with every ask and the app no longer does.
 - E1 device eval condition "conflicting memory": three recalled rows (a name, two cities, one in the third person) under the use-only-when-relevant heading. Every E1 condition now also fails a reply that names a remembered fact (name or city) when the ask wasn't about the user. A phone answered "Tell me a fun fact" with "Prasad, you live in Dublin, CA" and a made-up Dublin fact. Not gated yet: measure first.
 - Examples/MLXProof `SmallModelRecallTests` (M1, `MLX_SMALL_RECALL=1`): Qwen 3.5 0.8B, LFM 2.5 1.2B and Qwen 2.5 1.5B with memory in the system prompt against memory beside the question. Checks name and city recall, "who are you" (flags claims to be Qwen, Alibaba, Liquid AI and so on), and a phone replay. Qwen 0.8B answered "What's my name?" with "I'm Qwen3.5, developed by Alibaba" with the name in memory.
+
+### Changed
+
+- `ToolFailure.guidance` ends with "Then help with the rest of the request from what you know, without the data this tool would have given." The old ending ("a failure reported honestly is a correct answer here") read as the whole answer: a London trip plan whose weather tool timed out came back as only "The weather data could not be retrieved", three times over.
 
 ## [0.14.2] - 2026-12-16
 
