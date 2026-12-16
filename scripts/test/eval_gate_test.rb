@@ -83,4 +83,15 @@ class EvalGateTest < Minitest::Test
       assert_equal 3, JSON.parse(File.read(baseline))["arms"]["E1 | a | clean"]["total"]
     end
   end
+
+  def test_suites_skips_gates_on_suites_not_asked_for
+    Dir.mktmpdir do |dir|
+      records = File.join(dir, "r.jsonl")
+      File.write(records, (0..2).map { |r| rec("c1", r, true).to_json }.join("\n"))
+      gates = File.join(dir, "g.json")
+      File.write(gates, { "gates" => [GATE, GATE.merge("suite" => "S17")], "max_unstable_share" => 0.25 }.to_json)
+      refute EvalGate.run(["--records", records, "--gates", gates])
+      assert EvalGate.run(["--records", records, "--gates", gates, "--suites", "E1"])
+    end
+  end
 end
