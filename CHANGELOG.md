@@ -9,6 +9,7 @@ and Halyard adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html
 
 ### Added
 
+- E1's email ask fails a draft with a placeholder ("[Your Name]") or without the user's name. Every E1 memory block carries Avyra's heading line, now "use these when the message is about the user or when you write or act for them". A phone signed a holiday email "[Your Name]" with the name recalled, under "use these only when the message is about the user".
 - `scripts/eval_gate.rb --suites` judges only the suites a run asked for; `device_evals tests:` passes it, so an E1-only run no longer fails on S17 and F4 being "not run". A partial run never writes the baseline.
 - E1 memory rows are in the third person, as Avyra now reads them to the model, and "talks about skills" matches talk about the assistant's skills rather than the word ("a skill that helps them avoid predators" was a real fun fact).
 - E1 recalled memory now holds the user's name too, and asks "What's my name?". "About me", "my name" and "who are you" fail a reply that states the user's facts in the first person ("My name is Prasad. I live in Dublin, CA."), which Apple's model did once and LFM 1.2B every time.

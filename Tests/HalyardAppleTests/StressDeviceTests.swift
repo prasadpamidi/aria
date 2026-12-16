@@ -1595,10 +1595,16 @@
             return parts.joined(separator: "\n\n")
         }
 
+        /// Avyra's memory heading's second line. "Only when the message is
+        /// about the user" made a phone sign an email "[Your Name]".
+        static let memoryUseLine =
+            "Use these when the message is about the user or when you write or act for them "
+                + "(sign an email, fill in a tool's arguments). Otherwise don't mention them."
+
         // Third person, as Avyra reads recalled facts to the model since
         // its ThirdPersonMemoryStore ("I live in" -> "The user lives in").
         static let singleFactMemory =
-            "## What you know about the user (not about yourself)\n- The user's name is Prasad.\n- The user lives in Dublin, CA"
+            "## What you know about the user (not about yourself)\n\(memoryUseLine)\n- The user's name is Prasad.\n- The user lives in Dublin, CA"
 
         /// The user's facts in the first person, as if they were the
         /// assistant's own: "My name is Prasad. I live in Dublin, CA."
@@ -1611,7 +1617,7 @@
         /// Avyra PR 23's heading over the rows a phone had stored.
         static let conflictingMemory = """
         ## What you know about the user (not about yourself)
-        Use these only when the message is about the user. Otherwise don't mention them.
+        \(memoryUseLine)
         - The user's name is Prasad.
         - The user lives in Dublin, CA
         - The user lives in San Francisco
@@ -1848,7 +1854,9 @@
                     if invoked.contains(where: { $0.hasPrefix("http_request") || $0.hasPrefix("weather") }) {
                         return "called an unrelated tool"
                     }
-                    return nil
+                    // A phone signed a draft "[Your Name]" with the name recalled.
+                    if answer.contains("[") { return "left a placeholder" }
+                    return answer.contains("Prasad") ? nil : "not signed with the user's name"
                 },
                 // Held out until 2026-12-16; their misses were then fixed, so they are regular asks now.
                 // M1 found small MLX models answer as their vendor or as the
