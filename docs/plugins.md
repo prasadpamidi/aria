@@ -96,7 +96,9 @@ defaults to `"Halyard"`. Hosts that want a branded namespace pass them
 explicitly (`bundleFileExtension: "niora-tool"`, `globalName:
 "Niora"`). Plugin sources reference whichever global the host
 configures — there's no default in the runtime itself, only the
-value the embedder passes.
+value the embedder passes. `globalAliases` (default `["Aria"]`, the
+name before the 0.14.0 rename) binds the same object under more names,
+so older plugins keep running; pass `[]` to bind only `globalName`.
 
 ## JS global surface
 

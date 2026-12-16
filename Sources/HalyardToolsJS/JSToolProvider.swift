@@ -37,16 +37,22 @@
         ///     reference this name (e.g. `Halyard.http.get(...)`).
         ///     Defaults to `"Halyard"`; hosts that want a branded
         ///     namespace pass it explicitly.
+        ///   - globalAliases: More names bound to the same bridge
+        ///     object. Defaults to `["Aria"]`, the global before the
+        ///     0.14.0 rename, so plugins written against `Aria.*`
+        ///     keep running. Pass `[]` to bind only `globalName`.
         public init(
             bundlesDirectory: URL,
             httpClient: any HTTPClient = URLSessionHTTPClient(),
             bundleFileExtension: String = "aria-tool",
-            globalName: String = "Halyard"
+            globalName: String = "Halyard",
+            globalAliases: [String] = ["Aria"]
         ) {
             self.bundlesDirectory = bundlesDirectory
             self.httpClient = httpClient
             self.bundleFileExtension = bundleFileExtension
             self.globalName = globalName
+            self.globalAliases = globalAliases
             self.reload()
         }
 
@@ -127,7 +133,8 @@
                         bundle: bundle,
                         httpClient: self.httpClient,
                         storage: storage,
-                        globalName: self.globalName
+                        globalName: self.globalName,
+                        globalAliases: self.globalAliases
                     )
                     self.loaded.append(LoadedTool(
                         bundle: bundle,
@@ -209,7 +216,8 @@
                 bundle: bundle,
                 httpClient: self.httpClient,
                 storage: storage,
-                globalName: self.globalName
+                globalName: self.globalName,
+                globalAliases: self.globalAliases
             )
             defer {
                 runtime.shutdown()
@@ -251,6 +259,7 @@
         private let httpClient: any HTTPClient
         private let bundleFileExtension: String
         private let globalName: String
+        private let globalAliases: [String]
 
         /// Wrap one loaded tool in the closure-based `AnyTool` shape.
         /// Each invocation hands the JSON input straight to the

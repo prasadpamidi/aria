@@ -36,22 +36,31 @@
             bundle: JSToolBundle,
             httpClient: any HTTPClient,
             storage: JSToolStorage,
-            globalName: String
+            globalName: String,
+            globalAliases: [String] = []
         ) {
             self.bundle = bundle
             self.httpClient = httpClient
             self.storage = storage
             self.globalName = globalName
+            self.globalAliases = globalAliases
         }
 
         // MARK: Internal
 
         /// Construct the host bridge object and assign it to the
-        /// JSContext under `globalName`. After this returns, user JS
-        /// can reference the configured global at top level.
+        /// JSContext under `globalName`, and the same object under each
+        /// of `globalAliases`. After this returns, user JS can reference
+        /// any of those names at top level.
         func install(into context: JSContext) {
             let bridge: [String: Any] = self.assembleBridge(context: context)
             context.setObject(bridge, forKeyedSubscript: self.globalName as NSString)
+            guard let installed = context.objectForKeyedSubscript(self.globalName) else {
+                return
+            }
+            for alias in self.globalAliases where alias != self.globalName {
+                context.setObject(installed, forKeyedSubscript: alias as NSString)
+            }
         }
 
         // MARK: Private
@@ -60,6 +69,7 @@
         private let httpClient: any HTTPClient
         private let storage: JSToolStorage
         private let globalName: String
+        private let globalAliases: [String]
 
         // MARK: - Promise helper
 
