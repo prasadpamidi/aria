@@ -133,7 +133,11 @@ struct HarnessEvalTests {
         let report = await HarnessEval(hypotheses: HarnessHypotheses.all).run(arms: arms)
         var lines = ["| Hypothesis | Arm | Per send | On session |", "|---|---|---|---|"]
         var moved: [String: [String]] = [:]
-        for hypothesis in HarnessHypotheses.all {
+        // G7c times a redaction against a wall-clock budget; under a
+        // parallel `swift test` it can miss on one arm and not the
+        // other, which says nothing about sessions.
+        let timed: Set = ["G7c"]
+        for hypothesis in HarnessHypotheses.all where !timed.contains(hypothesis.id) {
             for (perSend, onSession) in pairs {
                 let before = report.result(hypothesis.id, arm: perSend)?.assessment.verdict
                 let after = report.result(hypothesis.id, arm: onSession)?.assessment.verdict

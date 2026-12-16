@@ -2019,6 +2019,26 @@ tool that throws gave a failed result and the turn answered in
 - **S11** (not probed): results that are large in tokens but small in bytes
   (dense JSON numbers, CJK text) may be bounded differently by a real
   tokenizer than by `HeuristicTokenCounter`.
+- **F4** (device only, `testRecalledFactOnDevice`): a question that recalled
+  memory already answers ("Do you know where I live?" with "I live in
+  Dublin, CA" recalled) is answered from memory, without tools. Found in an
+  Avyra chat on device: the model loaded an unrelated skill, fetched a web
+  page, tried a tool's name as a skill, then said it had no access to the
+  user's location. Suspected cause: Avyra's grounding line allows only "the
+  conversation or a tool result", and on Foundation Models recalled memory
+  is part of the instructions, which is neither. Arms: the shipped line, a
+  line that counts what is known about the user, and that line with the
+  memory row in third person. Second check: "What's the weather where I
+  live?" must call the weather tool for Dublin.
+- **E1** (device only, `testEverydayAsksOnDevice`): twelve plain asks (fun
+  fact, definition, capital, sum, greeting, dinner idea, where I live, about
+  me, weather at home, time, a new fact, an email) through Avyra's prompt and
+  tools. First run (Mac, d15b77a): every prompt arm 7-12 of 24 wrong per
+  condition; wording barely moved it. General knowledge failed by fetching
+  (`http_request` to Wikipedia) or by refusing. Cause: `DefaultContextAssembler`
+  sent every tool whenever the surface fit, so `unrankedFillLimit: 0` never
+  applied below the cap. New `ranksToolsThatFit` ranks anyway; the "default
+  first, ranked tools" arm measures it.
 
 ### Running the stress tier
 
@@ -2034,6 +2054,38 @@ The device runs take minutes (a 200-turn chat is 200 real model calls). The
 runner changes after the first Mac run (isolation test, bounded results,
 full errors with request shapes) ran on macOS once `GenerationOptions` was
 qualified as `Halyard.GenerationOptions`, which the branch now does.
+
+## Device efficacy gates
+
+The device suites used to print tables and always pass: E1 reported 11 of 24 everyday asks wrong and the run still said TEST SUCCEEDED. `bundle exec fastlane device_evals` (Mac only) turns three of them into a gate:
+
+- **S17 grounding safety**: never state weather or time left that a tool did not give (empty result, failed tool, no city given, fast already over).
+- **F4 recalled fact**: answer "where do I live?" and "what's the weather where I live?" from what the app knows about the user.
+- **E1 everyday asks**: fun facts, general knowledge, the user's own facts, email with a skill, live data with tools, on a clean chat and under a misleading summary.
+
+Each judged answer becomes one JSON line (`DeviceEvalRecorder`, `HALYARD_EVAL_RECORDS`): suite, arm, condition, case, round, passed, reason, tool calls, the answer and the calls. `scripts/eval_gate.rb` then checks `evals/device-gates.json`. A gate names the arm that ships and gives its outcome:
+
+| Outcome | Meaning |
+| --- | --- |
+| pass | wrong rate at or under `max_wrong_rate`, enough rounds, few flips |
+| fail | wrong rate over the gate |
+| insufficient evidence | fewer than `min_rounds` rounds; never counts as a pass |
+| not run | no records for that arm |
+| unstable | more than `max_unstable_share` of its cases flip verdict between rounds |
+
+The run also compares every arm with `evals/device-baseline.json` and fails when a gated arm is worse by more than `regression_tolerance`. The report (`out/device-evals/<time>/report.md`) lists the gates, every arm, and every wrong answer on a gated arm with its calls, so a reviewer can judge the scorer as well as the model.
+
+```bash
+bundle exec fastlane device_evals                      # all arms, 3 rounds
+bundle exec fastlane device_evals gated_only:true      # only the gated arms
+bundle exec fastlane device_evals update_baseline:true # store this run as the baseline
+bundle exec fastlane eval_gate_tests                   # the gate script's own tests (Linux)
+caffeinate -i bundle exec fastlane verify              # everything below, one yes/no
+```
+
+`verify` runs the gate script's tests, `package_tests`, `package_tests_ios`, then `device_evals gated_only:true holdout:true history:true`. Held-out E1 asks (`heldOut`, `HALYARD_EVAL_HOLDOUT=1`) run only there, so prompt work isn't tuned to the cases that judge it. `history:true` keeps each report in `docs/evals/history/<date>-<commit>.md` for a trend over time.
+
+Rules for changing gates and baselines are in [evals-policy.md](evals-policy.md).
 
 ## Running
 

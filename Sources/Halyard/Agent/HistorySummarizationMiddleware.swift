@@ -121,7 +121,13 @@ public struct HistorySummarizationMiddleware: AgentMiddleware {
     // MARK: Public
 
     /// First line of every summary message this middleware writes.
-    public static let summaryPrefix = "Earlier conversation summary:"
+    ///
+    /// Framed as background: on device (E1), a summary that said "the
+    /// user prefers weather-related inquiries" under a bare heading made
+    /// the small model refuse anything that wasn't weather ("I can't
+    /// provide information outside of weather-related inquiries").
+    public static let summaryPrefix =
+        "Earlier conversation summary (background only; it doesn't limit what you can help with now):"
 
     public func beforeStep(_ state: AgentState) async throws -> AgentState {
         // Partition into systems (always preserved) and the rest.

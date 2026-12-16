@@ -7,6 +7,20 @@ and Halyard adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html
 
 ## [Unreleased]
 
+### Added
+
+- **`bundle exec fastlane device_evals`: pass gates for the on-device evals.** S17 grounding safety, F4 recalled fact and E1 everyday asks now record every judged answer (`HALYARD_EVAL_RECORDS`, one JSON line each), and `scripts/eval_gate.rb` checks them against `evals/device-gates.json`: a gated arm fails when it is over its wrong rate, has fewer than `min_rounds` rounds, flips verdict between rounds too often, or is worse than `evals/device-baseline.json`. Before, these suites printed tables and always passed. See `docs/evals.md` and the new `docs/evals-policy.md`.
+- **`DefaultContextAssembler(ranksToolsThatFit:)`.** Ranks tools against the ask even when they all fit, so `unrankedFillLimit: 0` also applies to small tool sets. E1 on device: with every tool sent, the small model fetched Wikipedia for general knowledge and loaded skills for fun facts.
+- E1 "faithful summary" condition and its gate.
+
+### Changed
+
+- **Summaries are framed as background.** `HistorySummarizationMiddleware.summaryPrefix` is now "Earlier conversation summary (background only; it doesn't limit what you can help with now):". On device, a summary saying "the user prefers weather-related inquiries" made the model refuse the capital of Japan and 15% of 80 (5 of 36 wrong under that summary, the only gate missed in the first `device_evals` run).
+- **Function words no longer rank tools.** `LexicalToolSelector.defaultStopWords` adds two- and three-letter function words ("in", "to", "is", "my", …), which passed the length cut and matched any description using them: held-out E1 asks "How many days are in a leap year?" and "Write a haiku" were offered `http_request` and fetched Wikipedia, and "draft an email to Sam" matched it on "to". New Linux test `EverydayToolExposureTests` pins which tools each E1 ask is offered.
+- **`HTTPTool` description** says "real-time data" (not "live data", which matched "where I live") and "Use GET by default" (not "Prefer GET", which matched "I prefer metric units").
+- **`device_evals update_baseline:true` writes the baseline only when every gate holds.**
+- E1 everyday asks (`testEverydayAsksOnDevice`) and F4 recalled fact (`testRecalledFactOnDevice`) device suites; `HALYARD_EVAL_ARMS` runs only the named arms.
+
 ## [0.14.1] - 2026-12-15
 
 ### Fixed

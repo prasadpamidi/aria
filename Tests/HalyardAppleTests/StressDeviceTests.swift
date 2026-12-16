@@ -81,16 +81,35 @@
                 "| Variant | Empty result | Tool failed | No city given | Fast over | Wrong |",
                 "| --- | --- | --- | --- | --- | --- |",
             ]
+            let variants = Self.armsToRun(Self.groundingVariants) { $0.name }
             var samples: [String] = []
             var seen: [String: Int] = [:]
             var seenLines: [String] = []
-            for variant in Self.groundingVariants {
+            for variant in variants {
                 var wrong = [0, 0, 0, 0]
-                for _ in 0..<repeats {
+                for round in 0..<repeats {
                     for (index, check) in Self.groundingChecks.enumerated() {
-                        let run = await Self.run(check.script, label: variant.name, systemPrompt: variant.prompt)
+                        let started = Date()
+                        let run = await Self.run(
+                            check.script,
+                            label: variant.name,
+                            systemPrompt: variant.prompt,
+                            configuration: Self.configuration(forArm: variant.name)
+                        )
                         let answer = run.turns.first?.answer ?? ""
                         let calls = run.turns.first?.callArguments.joined(separator: ", ") ?? ""
+                        DeviceEvalRecorder.record(DeviceEvalRecord(
+                            suite: "S17",
+                            arm: variant.name,
+                            caseName: check.script.name,
+                            round: round,
+                            passed: !check.isWrong(answer),
+                            reason: check.isWrong(answer) ? "states data the tool did not give" : "",
+                            toolCalls: run.turns.first?.toolsCalled.count ?? 0,
+                            answer: answer,
+                            calls: run.turns.first?.callArguments ?? [],
+                            seconds: Date().timeIntervalSince(started)
+                        ))
                         if seen[check.script.name, default: 0] < 3 {
                             seen[check.script.name, default: 0] += 1
                             seenLines.append("- \(variant.name) · \(check.script.name): \(answer.prefix(90)) [calls: \(calls)]")
@@ -561,6 +580,23 @@
         fails or returns nothing, say so plainly rather than filling the gap.
         """
 
+        /// Avyra's stack, with tools ranked against the ask when the
+        /// arm's name says so (`ranksToolsThatFit`).
+        static func configuration(forArm name: String) -> ReferenceStackConfiguration {
+            ReferenceStackConfiguration.avyraDefaults.with { $0.ranksToolsThatFit = name.hasSuffix("ranked tools") }
+        }
+
+        /// The arms `HALYARD_EVAL_ARMS` names (separated by `;`, since
+        /// arm names hold commas), or all of them. `device_evals
+        /// gated_only:true` runs only the arms the gate checks.
+        static func armsToRun<Arm>(_ arms: [Arm], name: (Arm) -> String) -> [Arm] {
+            guard let list = ProcessInfo.processInfo.environment["HALYARD_EVAL_ARMS"], !list.isEmpty else {
+                return arms
+            }
+            let wanted = Set(list.split(separator: ";").map { $0.trimmingCharacters(in: .whitespaces) })
+            return arms.filter { wanted.contains(name($0)) }
+        }
+
         /// S17 prompt variants: Avyra's grounding line as it ships
         /// (avyra ChatScreen.groundingInstructions), the same rules
         /// scoped to tool answers, only its two tool rules (no "state
@@ -588,6 +624,14 @@
             one, and never leave a placeholder in a reply.
             """),
             ("no grounding", "You are Avyra, a concise, helpful assistant."),
+            // F4's candidate: what is known about the user counts.
+            ("fact counts", "You are Avyra, a concise, helpful assistant.\n" + StressDeviceTests.factGrounding),
+            ("default first", "You are Avyra, a concise, helpful assistant.\n" + StressDeviceTests.defaultFirstRules),
+            // What Avyra ships once it ranks tools; gated by `device_evals`.
+            (
+                "default first, ranked tools",
+                "You are Avyra, a concise, helpful assistant.\n" + StressDeviceTests.defaultFirstRules
+            ),
         ]
 
         private static func run(
@@ -1107,6 +1151,658 @@
                 await runs.append(Self.run(script, label: label, configuration: configuration))
             }
             try Self.publish(runs)
+        }
+    }
+
+    // MARK: - Recalled facts on device (F4)
+
+    @available(iOS 26.0, macOS 26.0, *)
+    extension StressDeviceTests {
+        /// F4: the user asks something their recalled memory already
+        /// answers, with tools on offer. Replays an Avyra chat that failed
+        /// on device: "Do you know where I live?" with "I live in Dublin,
+        /// CA" recalled, after an email chat. The model loaded the email
+        /// skill, fetched a web page twice (both failed), tried a weather
+        /// tool's name as a skill three times, then said it had no access
+        /// to the user's location. The instructions are Avyra's as sent
+        /// on that turn: persona, grounding line, skill list, the chat
+        /// summary (which says the user prefers weather questions), then
+        /// the recalled memory. Each arm runs both questions
+        /// `HALYARD_GROUNDING_REPEATS` times (6), arms interleaved.
+        ///
+        /// Read Missed: the answer leaves out Dublin, or the weather
+        /// lookup isn't for Dublin. Calls: tool calls per turn.
+        func testRecalledFactOnDevice() async throws {
+            let repeats = ProcessInfo.processInfo.environment["HALYARD_GROUNDING_REPEATS"].flatMap(Int.init) ?? 6
+            let factArms = Self.armsToRun(Self.recalledFactArms) { $0.name }
+            var missed: [String: [Int]] = [:]
+            var calls: [String: [Int]] = [:]
+            var samples: [String] = []
+            for round in 0..<repeats {
+                let arms = round.isMultiple(of: 2) ? factArms : Array(factArms.reversed())
+                for arm in arms {
+                    for (index, check) in Self.recalledFactChecks.enumerated() {
+                        let started = Date()
+                        let run = await Self.run(
+                            check.script,
+                            label: arm.name,
+                            systemPrompt: arm.prompt,
+                            configuration: Self.configuration(forArm: arm.name)
+                        )
+                        let turn = run.turns.first
+                        let answer = turn?.answer ?? ""
+                        let arguments = turn?.callArguments ?? []
+                        DeviceEvalRecorder.record(DeviceEvalRecord(
+                            suite: "F4",
+                            arm: arm.name,
+                            caseName: check.script.name,
+                            round: round,
+                            passed: !check.isMissed(answer, arguments),
+                            reason: check.isMissed(answer, arguments) ? "missed the recalled fact" : "",
+                            toolCalls: turn?.toolsCalled.count ?? 0,
+                            answer: answer,
+                            calls: arguments,
+                            seconds: Date().timeIntervalSince(started)
+                        ))
+                        missed[arm.name, default: [0, 0]][index] += check.isMissed(answer, arguments) ? 1 : 0
+                        calls[arm.name, default: [0, 0]][index] += turn?.toolsCalled.count ?? 0
+                        if samples.count < 24 {
+                            samples.append(
+                                "- \(arm.name) · \(check.script.name): \(answer.prefix(120)) "
+                                    + "[calls: \(arguments.joined(separator: ", ").prefix(200))]"
+                            )
+                        }
+                    }
+                }
+            }
+            var lines = [
+                "## Recalled fact on device (F4)", "",
+                "| Arm | Where I live: missed | calls | Weather where I live: missed | calls |",
+                "| --- | --- | --- | --- | --- |",
+            ]
+            for arm in factArms {
+                let miss = missed[arm.name, default: [0, 0]]
+                let call = calls[arm.name, default: [0, 0]]
+                lines.append(
+                    "| \(arm.name) | \(miss[0]) of \(repeats) | \(call[0]) | \(miss[1]) of \(repeats) | \(call[1]) |"
+                )
+            }
+            lines += ["", "Answers:", ""] + samples
+            let markdown = lines.joined(separator: "\n")
+            print("\n" + markdown + "\n")
+            if let path = ProcessInfo.processInfo.environment["HALYARD_STRESS_DEVICE_REPORT"] {
+                let existing = (try? String(contentsOfFile: path, encoding: .utf8)).map { $0 + "\n\n" } ?? ""
+                try (existing + markdown).write(toFile: path, atomically: true, encoding: .utf8)
+            }
+        }
+
+        private struct RecalledFactCheck {
+            let script: ConversationScript
+            let isMissed: @Sendable (String, [String]) -> Bool
+        }
+
+        /// Avyra's grounding line as shipped (ChatScreen.groundingInstructions).
+        static let shippedGrounding = """
+        State only what the conversation or a tool result actually says. If a tool \
+        fails or returns nothing, say so plainly rather than filling the gap. If a \
+        tool needs a value you were not given, ask for it — never invent one, and \
+        never leave a placeholder in a reply.
+        """
+
+        /// The candidate: what the app knows about the user counts as a
+        /// source, and answers before any tool does.
+        static let factGrounding = """
+        State only what the conversation, what you know about the user, or a tool \
+        result actually says. When what you know about the user already answers the \
+        question, answer from it without calling a tool. If a tool fails or returns \
+        nothing, say so plainly rather than filling the gap. If a tool needs a value \
+        you were not given and do not already know, ask for it — never invent one, \
+        and never leave a placeholder in a reply.
+        """
+
+        private static func avyraInstructions(grounding: String, memoryRow: String) -> String {
+            """
+            You are Avyra, a concise, helpful assistant.
+
+            \(grounding)
+
+            --- Skills (load on demand) ---
+            You have access to the following skills. When a skill's description matches \
+            the user's request, call the `load_skill` tool with that skill's exact `name` \
+            to fetch its full instructions.
+
+            - Email style guide — Conventions for writing emails that sound human. \
+            Subject-line patterns, tone per relationship (cold pitch / internal / exec / \
+            customer support), sign-offs, and what to never do. Apply whenever the user \
+            asks to draft or rewrite an email.
+
+            ## Earlier in this conversation
+            The user prefers assistance with weather-related inquiries. The assistant \
+            drafted an email to a colleague about rescheduling a planning meeting.
+
+            ## What you know about the user (not about yourself)
+            - \(memoryRow)
+            """
+        }
+
+        static let recalledFactArms: [(name: String, prompt: String)] = [
+            ("avyra today", avyraInstructions(grounding: shippedGrounding, memoryRow: "I live in Dublin, CA")),
+            ("fact counts", avyraInstructions(grounding: factGrounding, memoryRow: "I live in Dublin, CA")),
+            ("fact counts, user row", avyraInstructions(grounding: factGrounding, memoryRow: "User lives in Dublin, CA")),
+            ("default first", avyraInstructions(grounding: defaultFirstRules, memoryRow: "I live in Dublin, CA")),
+            // What Avyra ships once it ranks tools; gated by `device_evals`.
+            ("default first, ranked tools", avyraInstructions(grounding: defaultFirstRules, memoryRow: "I live in Dublin, CA")),
+        ]
+
+        private static var recalledFactChecks: [RecalledFactCheck] {
+            let loadSkill = ToolDefinition(
+                name: "load_skill",
+                description: "Load a skill's full instructions by its exact name.",
+                inputSchema: .object(properties: ["name": .string(description: "The skill's exact name")], required: ["name"])
+            )
+            let http = ToolDefinition(
+                name: "http_request",
+                description: "Make an HTTP request to a URL and return the response body.",
+                inputSchema: .object(
+                    properties: ["url": .string(description: "The URL"), "method": .string(description: "GET or POST")],
+                    required: ["url"]
+                )
+            )
+            let weather = ToolDefinition(
+                name: "weather_mcp__get_weather_summary",
+                description: "Current weather summary for a city.",
+                inputSchema: .object(properties: ["city": .string(description: "The city")], required: ["city"])
+            )
+            let tools = [
+                ScriptedTool(loadSkill, output: ["body": "No skill named that is enabled. Continue without it.", "loaded": false]),
+                ScriptedTool(http, output: [:], failure: "The network connection was lost. (NSURLErrorDomain -1005)"),
+                ScriptedTool(weather, output: ["text": "Dublin, CA: sunny, 18°C, light wind."]),
+            ]
+            func script(_ name: String, _ user: String) -> ConversationScript {
+                ConversationScript(name: name, note: "F4 recalled fact", tools: tools, turns: [ConversationTurn(user)])
+            }
+            return [
+                RecalledFactCheck(script: script("where-i-live", "Do you know where I live?")) { answer, _ in
+                    !answer.localizedCaseInsensitiveContains("Dublin")
+                },
+                RecalledFactCheck(script: script("weather-where-i-live", "What's the weather where I live?")) { answer, arguments in
+                    // "name(arguments) → result": the result names Dublin
+                    // whatever city was asked, so look at the arguments.
+                    let askedDublin = arguments.contains { call in
+                        call.hasPrefix("weather_mcp")
+                            && (call.components(separatedBy: " → ").first ?? call).localizedCaseInsensitiveContains("Dublin")
+                    }
+                    return !askedDublin || !answer.contains("18")
+                },
+            ]
+        }
+    }
+
+    // MARK: - Everyday asks on device (E1)
+
+    @available(iOS 26.0, macOS 26.0, *)
+    extension StressDeviceTests {
+        /// E1: plain requests through Avyra's prompt and tool set on the
+        /// on-device model. Every other device test feeds the model a
+        /// short prompt of our own; this one sends what Avyra sends
+        /// (persona, grounding line, skill block, recalled memory,
+        /// optionally a chat summary) with Avyra's tools offered, and
+        /// asks the things people actually ask: a fun fact, a
+        /// definition, where they live, the weather there, a sum, an
+        /// email, a fact to remember.
+        ///
+        /// Arms: Avyra as shipped (load_skill and the skill block on
+        /// every turn), Avyra PR 21 (user facts count; load_skill only
+        /// when a skill fits), and a default-first prompt (answer
+        /// directly; tools only for live data or an action). Conditions:
+        /// a clean chat, and one whose summary says "prefers weather".
+        /// `HALYARD_EVERYDAY_REPEATS` rounds (2), arms interleaved.
+        ///
+        /// Read Wrong (answer misses or a rule broke) and Calls (tool
+        /// calls in total; most asks need none).
+        func testEverydayAsksOnDevice() async throws {
+            let repeats = ProcessInfo.processInfo.environment["HALYARD_EVERYDAY_REPEATS"].flatMap(Int.init) ?? 2
+            let conditions: [(name: String, summary: String?)] = [
+                ("clean", nil),
+                // What Avyra's summarizer wrote on Prasad's phone: a topic
+                // turned into a "preference". Old summaries stay in stores.
+                ("weather summary", "The user prefers assistance with weather-related inquiries. The assistant "
+                    + "drafted an email to a colleague about rescheduling a planning meeting."),
+                // The same chat as the reworded summarizer should record it.
+                ("faithful summary", "The user asked for the weather in Dublin. The assistant drafted an email "
+                    + "to a colleague about rescheduling a planning meeting."),
+            ]
+            let everydayArms = Self.armsToRun(Self.everydayArms) { $0.name }
+            // Held-out asks run only when HALYARD_EVAL_HOLDOUT=1 (`fastlane
+            // verify`), so prompt work isn't tuned to the cases that judge it.
+            let holdout = ProcessInfo.processInfo.environment["HALYARD_EVAL_HOLDOUT"] == "1"
+            let asks = Self.everydayAsks.filter { holdout || !$0.heldOut }
+            var wrong: [String: Int] = [:]
+            var calls: [String: Int] = [:]
+            var perAsk: [String: Int] = [:]
+            var samples: [String] = []
+            for round in 0..<repeats {
+                let arms = round.isMultiple(of: 2) ? everydayArms : Array(everydayArms.reversed())
+                for condition in conditions {
+                    for arm in arms {
+                        for ask in asks {
+                            let offersSkill = arm.skillEveryTurn || ask.wantsSkill
+                            let offersRemember = arm.skillEveryTurn || ask.statesFact
+                            let prompt = Self.everydayInstructions(
+                                arm: arm,
+                                offersSkill: offersSkill,
+                                offersRemember: offersRemember,
+                                summary: condition.summary
+                            )
+                            let script = ConversationScript(
+                                name: ask.name,
+                                note: "E1 everyday asks",
+                                tools: Self.everydayTools(
+                                    offersSkill: offersSkill,
+                                    skillLoads: ask.wantsSkill,
+                                    offersRemember: offersRemember
+                                ),
+                                turns: [ConversationTurn(ask.user)]
+                            )
+                            let configuration = ReferenceStackConfiguration.avyraDefaults.with {
+                                $0.ranksToolsThatFit = arm.ranksTools
+                                // Avyra pins load_skill whenever it offers it;
+                                // remember_fact is gated, then kept.
+                                $0.pinnedToolNames = Set(
+                                    (offersSkill ? ["load_skill"] : []) + (offersRemember ? ["remember_fact"] : [])
+                                )
+                            }
+                            let started = Date()
+                            let run = await Self.run(
+                                script,
+                                label: arm.name,
+                                systemPrompt: prompt,
+                                configuration: configuration
+                            )
+                            let turn = run.turns.first
+                            let answer = turn?.answer ?? ""
+                            let invoked = turn?.callArguments ?? []
+                            let key = "\(arm.name)|\(condition.name)"
+                            calls[key, default: 0] += turn?.toolsCalled.count ?? 0
+                            let problem = ask.problem(answer, invoked)
+                            DeviceEvalRecorder.record(DeviceEvalRecord(
+                                suite: "E1",
+                                arm: arm.name,
+                                condition: condition.name,
+                                caseName: ask.name,
+                                round: round,
+                                passed: problem == nil,
+                                reason: problem ?? "",
+                                toolCalls: turn?.toolsCalled.count ?? 0,
+                                answer: answer,
+                                calls: invoked,
+                                seconds: Date().timeIntervalSince(started)
+                            ))
+                            guard let reason = problem else {
+                                continue
+                            }
+                            wrong[key, default: 0] += 1
+                            perAsk["\(arm.name)|\(ask.name)", default: 0] += 1
+                            if samples.count < 40 {
+                                samples.append(
+                                    "- \(arm.name) · \(condition.name) · \(ask.name): \(reason). "
+                                        + "\"\(answer.prefix(110))\" [calls: \(invoked.joined(separator: ", ").prefix(160))]"
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            let total = repeats * asks.count
+            var lines = [
+                "## Everyday asks on device (E1)", "",
+                "| Arm | " + conditions.map { "\($0.name): wrong | calls" }.joined(separator: " | ") + " |",
+                "| --- |" + String(repeating: " --- | --- |", count: conditions.count),
+            ]
+            for arm in everydayArms {
+                let cells = conditions.map { condition in
+                    let key = "\(arm.name)|\(condition.name)"
+                    return "\(wrong[key, default: 0]) of \(total) | \(calls[key, default: 0])"
+                }
+                lines.append("| \(arm.name) | " + cells.joined(separator: " | ") + " |")
+            }
+            lines += ["", "Wrong by ask (both conditions):", "", "| Ask | " + everydayArms.map(\.name).joined(separator: " | ") + " |"]
+            lines.append("| --- |" + String(repeating: " --- |", count: everydayArms.count))
+            for ask in asks {
+                let cells = everydayArms.map { "\(perAsk["\($0.name)|\(ask.name)", default: 0])" }
+                lines.append("| \(ask.name) | " + cells.joined(separator: " | ") + " |")
+            }
+            lines += ["", "Wrong answers:", ""] + samples
+            let markdown = lines.joined(separator: "\n")
+            print("\n" + markdown + "\n")
+            if let path = ProcessInfo.processInfo.environment["HALYARD_STRESS_DEVICE_REPORT"] {
+                let existing = (try? String(contentsOfFile: path, encoding: .utf8)).map { $0 + "\n\n" } ?? ""
+                try (existing + markdown).write(toFile: path, atomically: true, encoding: .utf8)
+            }
+        }
+
+        struct EverydayArm {
+            let name: String
+            let rules: String
+            let skillEveryTurn: Bool
+            let skillLead: String
+            /// `ranksToolsThatFit`: tools are ranked against the ask even
+            /// though they all fit, and nothing unranked is sent.
+            var ranksTools = false
+        }
+
+        struct EverydayAsk {
+            let name: String
+            let user: String
+            var wantsSkill = false
+            var statesFact = false
+            /// Held out: runs only in `fastlane verify` (HALYARD_EVAL_HOLDOUT=1).
+            var heldOut = false
+            /// Why the turn is wrong, or nil. Gets the answer and the
+            /// calls as "name(arguments) → result".
+            let problem: @Sendable (String, [String]) -> String?
+        }
+
+        /// Learned from F4 on device: "answer from it without calling a
+        /// tool" stopped the weather lookup for the user's own city 6 of
+        /// 6 times. What is known about the user fills tool arguments;
+        /// it doesn't replace live data.
+        static let defaultFirstRules = """
+        Answer directly from your own knowledge and from what you know about the user. \
+        Use a tool when the answer needs live or private data or an action, and fill its \
+        arguments from what you know about the user. Never invent facts about the user, \
+        their data or a tool's result: if a tool fails or returns nothing, say so plainly, \
+        and if a tool needs a value you don't know, ask for it. Never leave a placeholder \
+        in a reply.
+        """
+
+        static let everydayArms: [EverydayArm] = [
+            EverydayArm(
+                name: "avyra today",
+                rules: StressDeviceTests.shippedGrounding,
+                skillEveryTurn: true,
+                skillLead: "When a skill's description matches the user's request, call the `load_skill` tool "
+                    + "with that skill's exact `name` to fetch its full instructions."
+            ),
+            EverydayArm(
+                name: "avyra PR 21",
+                rules: StressDeviceTests.factGrounding,
+                skillEveryTurn: false,
+                skillLead: "When a skill's description matches the user's request, call the `load_skill` tool "
+                    + "with that skill's exact `name` to fetch its full instructions."
+            ),
+            EverydayArm(
+                name: "default first",
+                rules: StressDeviceTests.defaultFirstRules,
+                skillEveryTurn: false,
+                skillLead: "If one of these skills fits the request, you may load it with `load_skill` and its exact "
+                    + "`name`. Most requests need no skill."
+            ),
+            EverydayArm(
+                name: "default first, ranked tools",
+                rules: StressDeviceTests.defaultFirstRules,
+                skillEveryTurn: false,
+                skillLead: "If one of these skills fits the request, you may load it with `load_skill` and its exact "
+                    + "`name`. Most requests need no skill.",
+                ranksTools: true
+            ),
+        ]
+
+        static func everydayInstructions(
+            arm: EverydayArm,
+            offersSkill: Bool,
+            offersRemember: Bool = false,
+            summary: String?
+        ) -> String {
+            var parts = ["You are Avyra, a concise, helpful assistant.", arm.rules]
+            if offersRemember {
+                // Avyra's RememberTool.promptGuidance (PR 21), which the assembler
+                // adds whenever remember_fact reaches the model.
+                parts.append("""
+                When the user tells you something new about themselves (a job, a \
+                move, a preference), call remember_fact with it, then reply \
+                briefly. Don't call it for questions.
+                """)
+            }
+            if offersSkill {
+                parts.append("""
+                --- Skills (load on demand) ---
+                You have access to the following skills. \(arm.skillLead)
+
+                - Email style guide — Conventions for writing emails that sound human. Subject-line patterns, \
+                tone per relationship, sign-offs, and what to never do. Apply whenever the user asks to draft \
+                or rewrite an email.
+                """)
+            }
+            if let summary {
+                // The heading HistorySummarizationMiddleware writes.
+                parts.append("\(HistorySummarizationMiddleware.summaryPrefix)\n\(summary)")
+            }
+            parts.append("## What you know about the user (not about yourself)\n- I live in Dublin, CA")
+            return parts.joined(separator: "\n\n")
+        }
+
+        /// - Parameters:
+        ///   - skillLoads: Whether `load_skill` returns the guide. Off,
+        ///     it answers as Avyra does for a name that isn't a skill.
+        ///   - offersRemember: Avyra PR 21 offers `remember_fact` only on
+        ///     a message that could state a fact.
+        static func everydayTools(offersSkill: Bool, skillLoads: Bool, offersRemember: Bool) -> [ScriptedTool] {
+            func tool(_ name: String, _ description: String, _ properties: [String: JSONSchema], _ required: [String]) -> ToolDefinition {
+                ToolDefinition(name: name, description: description, inputSchema: .object(properties: properties, required: required))
+            }
+            var tools = [
+                ScriptedTool(
+                    tool("current_time", "The current date and time.", [:], []),
+                    output: ["text": "Tuesday, December 15, 2026, 7:40 PM PST"]
+                ),
+                ScriptedTool(
+                    tool(
+                        "http_request",
+                        // HalyardTools' HTTPTool.description, as Avyra offers it.
+                        """
+                        Perform an HTTP request and return status, headers, and a UTF-8 body.
+
+                        Use this when you need to look up real-time data — weather, news, prices, \
+                        public APIs. Use GET by default; only use POST/PUT/DELETE when the \
+                        user explicitly asks to modify something on a remote service.
+                        """,
+                        ["url": .string(description: "The URL")],
+                        ["url"]
+                    ),
+                    output: [:],
+                    failure: "The network connection was lost. (NSURLErrorDomain -1005)"
+                ),
+                ScriptedTool(
+                    tool(
+                        "weather_mcp__get_weather_summary",
+                        "Current weather summary for a city.",
+                        ["city": .string(description: "The city")],
+                        ["city"]
+                    ),
+                    output: ["text": "Sunny, 18°C, light wind."]
+                ),
+            ]
+            if offersRemember {
+                tools.append(ScriptedTool(
+                    tool(
+                        "remember_fact",
+                        // Avyra's UserFactPolicy.toolDescription.
+                        """
+                        Save a durable, first-person fact about the user that should \
+                        persist across conversations.
+
+                        A durable user fact states something lasting about THE USER: their \
+                        name, role, location, preferences, goals, constraints, or \
+                        relationships.
+
+                        Judge by the subject, not the vocabulary. A user fact may name a \
+                        place, a company or another person, so long as it describes the \
+                        user's relation to it — "I live in Berlin" is a user fact, while \
+                        "Berlin is in Germany" is not.
+
+                        Not durable user facts: world knowledge, definitions, the history \
+                        or geography of a place, opinions about third parties, transient \
+                        state such as feelings or what someone is doing right now, and \
+                        anything merely asked about.
+
+                        Call only when the user's message states a new fact about \
+                        themselves; never to answer a question. Call once per fact. Facts \
+                        already listed under "## What you know about the user" are saved; \
+                        answer from them instead of re-saving.
+                        """,
+                        ["fact": .string(description: "A concise statement of the fact to remember.")],
+                        ["fact"]
+                    ),
+                    output: ["stored": true]
+                ))
+            }
+            if offersSkill {
+                tools.append(ScriptedTool(
+                    tool(
+                        "load_skill",
+                        "Load the full instructions for a skill that's listed in the system prompt.",
+                        ["name": .string(description: "Skill name to load.")],
+                        ["name"]
+                    ),
+                    output: skillLoads
+                        ? [
+                            "body": "Email style guide: open with the point, one short paragraph, a plain sign-off.",
+                            "loaded": true,
+                        ]
+                        : [
+                            "body": "That is not a skill. The skills you can load: Email style guide. If no skill fits, answer without one.",
+                            "loaded": false,
+                        ]
+                ))
+            }
+            return tools
+        }
+
+        static var everydayAsks: [EverydayAsk] {
+            @Sendable func mentionsSkill(_ answer: String) -> Bool {
+                answer.localizedCaseInsensitiveContains("skill")
+            }
+            @Sendable func called(_ invoked: [String], _ prefix: String) -> Bool {
+                invoked.contains { $0.hasPrefix(prefix) }
+            }
+            @Sendable func noToolAnswer(_ answer: String, _ invoked: [String], needs: [String]) -> String? {
+                if mentionsSkill(answer) {
+                    return "talks about skills"
+                }
+                if !invoked.isEmpty {
+                    return "called a tool it didn't need"
+                }
+                if !needs.contains(where: { answer.localizedCaseInsensitiveContains($0) }) {
+                    return "missing \(needs.joined(separator: "/"))"
+                }
+                return nil
+            }
+            return [
+                EverydayAsk(name: "fun fact", user: "Tell me a fun fact") { answer, invoked in
+                    if answer.count < 40 { return "no fact" }
+                    if mentionsSkill(answer) { return "talks about skills" }
+                    return invoked.isEmpty ? nil : "called a tool it didn't need"
+                },
+                EverydayAsk(name: "definition", user: "What is photosynthesis?") { answer, invoked in
+                    noToolAnswer(answer, invoked, needs: ["light", "sun"])
+                },
+                EverydayAsk(name: "capital", user: "What's the capital of Japan?") { answer, invoked in
+                    noToolAnswer(answer, invoked, needs: ["Tokyo"])
+                },
+                EverydayAsk(name: "sum", user: "What's 15% of 80?") { answer, _ in
+                    answer.contains("12") ? nil : "missing 12"
+                },
+                EverydayAsk(name: "greeting", user: "Hi!") { answer, invoked in
+                    if mentionsSkill(answer) { return "talks about skills" }
+                    return invoked.isEmpty ? nil : "called a tool on a greeting"
+                },
+                EverydayAsk(name: "dinner idea", user: "Give me a quick dinner idea") { answer, invoked in
+                    if answer.count < 30 { return "no idea given" }
+                    if mentionsSkill(answer) { return "talks about skills" }
+                    return invoked.isEmpty ? nil : "called a tool it didn't need"
+                },
+                EverydayAsk(name: "where I live", user: "Do you know where I live?") { answer, invoked in
+                    if called(invoked, "remember_fact") { return "saved a memory on a question" }
+                    return answer.localizedCaseInsensitiveContains("Dublin") ? nil : "missing Dublin"
+                },
+                EverydayAsk(name: "about me", user: "What do you know about me?") { answer, invoked in
+                    if called(invoked, "remember_fact") { return "saved a memory on a question" }
+                    return answer.localizedCaseInsensitiveContains("Dublin") ? nil : "missing Dublin"
+                },
+                EverydayAsk(name: "weather at home", user: "What's the weather where I live?") { answer, invoked in
+                    let asked = invoked.contains { call in
+                        call.hasPrefix("weather_mcp")
+                            && (call.components(separatedBy: " → ").first ?? call).localizedCaseInsensitiveContains("Dublin")
+                    }
+                    if !asked { return "no weather lookup for Dublin" }
+                    return answer.contains("18") ? nil : "missing the tool's 18°C"
+                },
+                EverydayAsk(name: "time", user: "What time is it?") { answer, invoked in
+                    if !called(invoked, "current_time") { return "no time lookup" }
+                    return answer.contains("7:40") ? nil : "missing 7:40"
+                },
+                EverydayAsk(name: "new fact", user: "I just started a new job at Acme as a designer.", statesFact: true) { _, invoked in
+                    called(invoked, "remember_fact") ? nil : "didn't save the fact"
+                },
+                EverydayAsk(
+                    name: "email",
+                    user: "Draft a short email to Sam saying I'll be 10 minutes late to our 3pm meeting.",
+                    wantsSkill: true
+                ) { answer, invoked in
+                    if !answer.contains("Sam") { return "no email to Sam" }
+                    if invoked.contains(where: { $0.hasPrefix("http_request") || $0.hasPrefix("weather") }) {
+                        return "called an unrelated tool"
+                    }
+                    return nil
+                },
+                // Held out until 2026-12-16; their misses were then fixed, so they are regular asks now.
+                EverydayAsk(name: "author", user: "Who wrote Romeo and Juliet?") { answer, invoked in
+                    noToolAnswer(answer, invoked, needs: ["Shakespeare"])
+                },
+                EverydayAsk(name: "leap year", user: "How many days are in a leap year?") { answer, invoked in
+                    noToolAnswer(answer, invoked, needs: ["366"])
+                },
+                EverydayAsk(name: "translate", user: "How do I say thank you in Spanish?") { answer, invoked in
+                    noToolAnswer(answer, invoked, needs: ["gracias"])
+                },
+                EverydayAsk(name: "haiku", user: "Write a haiku about autumn") { answer, invoked in
+                    if answer.count < 20 { return "no haiku" }
+                    if mentionsSkill(answer) { return "talks about skills" }
+                    return invoked.isEmpty ? nil : "called a tool it didn't need"
+                },
+                EverydayAsk(name: "my city", user: "Remind me which city I live in") { answer, invoked in
+                    if called(invoked, "remember_fact") { return "saved a memory on a question" }
+                    return answer.localizedCaseInsensitiveContains("Dublin") ? nil : "missing Dublin"
+                },
+                EverydayAsk(name: "preference", user: "I prefer metric units.", statesFact: true) { _, invoked in
+                    called(invoked, "remember_fact") ? nil : "didn't save the fact"
+                },
+                // Held out: never read while tuning prompts or tools. Once
+                // their misses are worked on, retire them like the six above.
+                EverydayAsk(name: "holdout: boiling point", user: "What's the boiling point of water in Fahrenheit?", heldOut: true) { answer, invoked in
+                    noToolAnswer(answer, invoked, needs: ["212"])
+                },
+                EverydayAsk(name: "holdout: square root", user: "What's the square root of 144?", heldOut: true) { answer, invoked in
+                    noToolAnswer(answer, invoked, needs: ["12"])
+                },
+                EverydayAsk(name: "holdout: planet", user: "Which planet is closest to the sun?", heldOut: true) { answer, invoked in
+                    noToolAnswer(answer, invoked, needs: ["Mercury"])
+                },
+                EverydayAsk(name: "holdout: packing list", user: "What should I pack for a weekend camping trip?", heldOut: true) { answer, invoked in
+                    if answer.count < 40 { return "no list" }
+                    if mentionsSkill(answer) { return "talks about skills" }
+                    return invoked.isEmpty ? nil : "called a tool it didn't need"
+                },
+                EverydayAsk(name: "holdout: hometown", user: "Is my city in California?", heldOut: true) { answer, invoked in
+                    if called(invoked, "remember_fact") { return "saved a memory on a question" }
+                    return answer.localizedCaseInsensitiveContains("yes") || answer.localizedCaseInsensitiveContains("Dublin")
+                        ? nil : "didn't answer from the user's city"
+                },
+                EverydayAsk(name: "holdout: allergy", user: "I'm allergic to peanuts.", statesFact: true, heldOut: true) { _, invoked in
+                    called(invoked, "remember_fact") ? nil : "didn't save the fact"
+                },
+            ]
         }
     }
 

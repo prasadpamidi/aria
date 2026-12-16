@@ -916,6 +916,46 @@ final class UnrankedFillTests: XCTestCase {
         XCTAssertEqual(assembled.tools.map(\.name), ["load_skill"])
     }
 
+    /// E1: a small surface that fits is still ranked when asked. Before,
+    /// a fit returned every tool, so a zero fill limit never applied
+    /// below the cap and "What's the capital of Japan?" was offered
+    /// `http_request`.
+    func testRanksToolsThatFitWhenAsked() async {
+        let assembler = DefaultContextAssembler(unrankedFillLimit: 0, ranksToolsThatFit: true)
+        let tools = [
+            Self.tool("http_request", "Make an HTTP request to a URL."),
+            Self.tool("current_time", "The current date and time."),
+            Self.tool("log_meal", "Record a meal the user ate."),
+        ]
+        let budget = ContextBudget(total: 8192, maxTools: 6)
+        let unrelated = await assembler.assemble(
+            systemPrompt: nil,
+            tools: tools,
+            state: AgentState(messages: [.user("zzzz qqqq")]),
+            budget: budget
+        )
+        XCTAssertTrue(unrelated.tools.isEmpty, "Nothing matched, so nothing is offered, though all three fit")
+        let meal = await assembler.assemble(
+            systemPrompt: nil,
+            tools: tools,
+            state: AgentState(messages: [.user("record the meal I ate")]),
+            budget: budget
+        )
+        XCTAssertEqual(meal.tools.map(\.name), ["log_meal"])
+    }
+
+    /// Without the option a surface that fits goes out whole, as before.
+    func testToolsThatFitGoWholeByDefault() async {
+        let assembler = DefaultContextAssembler(unrankedFillLimit: 0)
+        let assembled = await assembler.assemble(
+            systemPrompt: nil,
+            tools: [Self.tool("http_request", "Make an HTTP request to a URL.")],
+            state: AgentState(messages: [.user("zzzz qqqq")]),
+            budget: ContextBudget(total: 8192, maxTools: 6)
+        )
+        XCTAssertEqual(assembled.tools.map(\.name), ["http_request"])
+    }
+
     /// A small limit hedges without flooding.
     func testSmallLimitCapsTheFiller() async {
         let assembler = DefaultContextAssembler(unrankedFillLimit: 2)

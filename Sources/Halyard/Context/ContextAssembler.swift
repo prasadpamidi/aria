@@ -71,6 +71,10 @@ public struct DefaultContextAssembler: ContextAssembler {
     ///     `load_skill` that fetches instructions on demand is
     ///     self-defeating to rank away, because the query that needs it
     ///     rarely resembles its description.
+    ///   - ranksToolsThatFit: Rank tools on every turn, even when all of
+    ///     them fit. Off by default: everything that fits is sent. On,
+    ///     with `unrankedFillLimit: 0`, a turn that matches no tool gets
+    ///     only the pinned and already-called ones (E1).
     ///   - workingSetTurns: How many turns a tool the model called stays
     ///     offered while ranking runs (T1). `0` ranks on the latest
     ///     message alone, as before.
@@ -97,6 +101,7 @@ public struct DefaultContextAssembler: ContextAssembler {
         tokenCounter: any TokenCounter = HeuristicTokenCounter(),
         pinnedToolNames: Set<String> = [],
         unrankedFillLimit: Int? = nil,
+        ranksToolsThatFit: Bool = false,
         workingSetTurns: Int = 3,
         memoryMessagePrefix: String? = nil,
         onAllocation: (@Sendable (ContextAllocation) -> Void)? = nil,
@@ -106,6 +111,7 @@ public struct DefaultContextAssembler: ContextAssembler {
         self.tokenCounter = tokenCounter
         self.pinnedToolNames = pinnedToolNames
         self.unrankedFillLimit = unrankedFillLimit
+        self.ranksToolsThatFit = ranksToolsThatFit
         self.workingSetTurns = max(0, workingSetTurns)
         self.memoryMessagePrefix = memoryMessagePrefix
         self.onAllocation = onAllocation
@@ -307,6 +313,7 @@ public struct DefaultContextAssembler: ContextAssembler {
     /// A model with no tools says it cannot help. A model with six
     /// irrelevant ones uses one.
     private let unrankedFillLimit: Int?
+    private let ranksToolsThatFit: Bool
 
     /// How many turns back a called tool stays in the working set (see
     /// `rankWithWorkingSet`). `0` ranks on the latest message alone.
@@ -615,7 +622,15 @@ public struct DefaultContextAssembler: ContextAssembler {
         // pressure this mechanism exists to relieve, and precisely
         // where it was absent.
         let totalCost = tools.reduce(0) { $0 + self.tokenCounter.count(tool: $1.definition) }
-        if tools.count <= maxTools, totalCost <= ceiling {
+        //
+        // Unless the caller asked for relevance on every turn (E1). With
+        // a handful of tools, everything fit, so every tool went out on
+        // every turn: asked for the capital of Japan, the on-device model
+        // fetched Wikipedia with `http_request`, got a network error and
+        // said it couldn't find out. A caller that sends nothing when
+        // nothing ranks (`unrankedFillLimit: 0`) wants that on small
+        // surfaces too.
+        if tools.count <= maxTools, totalCost <= ceiling, !self.ranksToolsThatFit {
             return tools
         }
 
