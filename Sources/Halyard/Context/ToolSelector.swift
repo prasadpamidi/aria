@@ -107,6 +107,17 @@ public struct LexicalToolSelector: ToolSelector {
         // its subject, which is exactly the property that makes them
         // worthless for telling tools apart.
         "current", "currently", "now", "today", "latest", "recent",
+        // Function words. Two-letter words pass the length cut, so "in"
+        // and "to" matched any description that used them: on device
+        // "How many days are in a leap year?" and "How do I say thank
+        // you in Spanish?" were offered `http_request` (whose
+        // description says "in your reply"), and the model fetched
+        // Wikipedia. They name no subject, so they can't tell tools
+        // apart.
+        "in", "to", "of", "on", "at", "by", "as", "or", "an", "if", "so",
+        "is", "are", "was", "were", "be", "been", "it", "its", "do", "does", "did",
+        "my", "me", "we", "our", "us", "they", "them", "their", "there",
+        "from", "into", "than", "then", "just", "also", "all", "one", "which",
     ]
 
     public func select(

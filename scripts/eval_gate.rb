@@ -171,7 +171,9 @@ module EvalGate
     File.write(options[:report], text) if options[:report]
     puts text
 
-    if options[:write_baseline] && options[:baseline]
+    if options[:write_baseline] && options[:baseline] && !passed
+      puts "Baseline not written: a run that misses a gate can't become the bar"
+    elsif options[:write_baseline] && options[:baseline]
       File.write(options[:baseline], JSON.pretty_generate("recorded" => Time.now.utc.iso8601, "arms" => stats) + "\n")
       puts "Baseline written to #{options[:baseline]}"
     end

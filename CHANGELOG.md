@@ -16,7 +16,9 @@ and Halyard adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html
 ### Changed
 
 - **Summaries are framed as background.** `HistorySummarizationMiddleware.summaryPrefix` is now "Earlier conversation summary (background only; it doesn't limit what you can help with now):". On device, a summary saying "the user prefers weather-related inquiries" made the model refuse the capital of Japan and 15% of 80 (5 of 36 wrong under that summary, the only gate missed in the first `device_evals` run).
-- **`http_request` says it can't send email.** Its description now tells the model to write a requested draft in the reply. On device, "draft an email to Sam" called `http_request` after loading the style guide and answered "Email sent" or "I couldn't send the email" (all 3 clean-chat misses).
+- **Function words no longer rank tools.** `LexicalToolSelector.defaultStopWords` adds two- and three-letter function words ("in", "to", "is", "my", …), which passed the length cut and matched any description using them: held-out E1 asks "How many days are in a leap year?" and "Write a haiku" were offered `http_request` and fetched Wikipedia, and "draft an email to Sam" matched it on "to". New Linux test `EverydayToolExposureTests` pins which tools each E1 ask is offered.
+- **`HTTPTool` description** says "real-time data" (not "live data", which matched "where I live") and "Use GET by default" (not "Prefer GET", which matched "I prefer metric units").
+- **`device_evals update_baseline:true` writes the baseline only when every gate holds.**
 - E1 everyday asks (`testEverydayAsksOnDevice`) and F4 recalled fact (`testRecalledFactOnDevice`) device suites; `HALYARD_EVAL_ARMS` runs only the named arms.
 
 ## [0.14.1] - 2026-12-15

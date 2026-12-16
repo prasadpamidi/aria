@@ -68,6 +68,18 @@ class EvalGateTest < Minitest::Test
       refute passed
       assert_includes File.read(report), "**FAIL**"
       assert_includes File.read(report), "Wrong answers on gated arms"
+      refute File.exist?(baseline), "a failed run must not become the baseline"
+    end
+  end
+
+  def test_a_passing_run_writes_the_baseline
+    Dir.mktmpdir do |dir|
+      records = File.join(dir, "r.jsonl")
+      File.write(records, (0..2).map { |r| rec("c1", r, true).to_json }.join("\n"))
+      gates = File.join(dir, "g.json")
+      File.write(gates, JSON.generate("gates" => [GATE]))
+      baseline = File.join(dir, "b.json")
+      capture_io { EvalGate.run(["--records", records, "--gates", gates, "--baseline", baseline, "--write-baseline"]) }
       assert_equal 3, JSON.parse(File.read(baseline))["arms"]["E1 | a | clean"]["total"]
     end
   end

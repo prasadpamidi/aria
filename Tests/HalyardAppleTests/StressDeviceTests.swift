@@ -1556,12 +1556,12 @@
         ) -> String {
             var parts = ["You are Avyra, a concise, helpful assistant.", arm.rules]
             if offersRemember {
-                // Avyra's RememberTool.promptGuidance, which the assembler
+                // Avyra's RememberTool.promptGuidance (PR 21), which the assembler
                 // adds whenever remember_fact reaches the model.
                 parts.append("""
-                Call remember_fact only when the user states a new durable fact \
-                about themselves, never for a question. Facts under "## What you \
-                know about the user" are saved; answer from them directly.
+                When the user tells you something new about themselves (a job, a \
+                move, a preference), call remember_fact with it, then reply \
+                briefly. Don't call it for questions.
                 """)
             }
             if offersSkill {
@@ -1603,11 +1603,9 @@
                         """
                         Perform an HTTP request and return status, headers, and a UTF-8 body.
 
-                        Use this when you need to look up live data — weather, news, prices, \
-                        public APIs. Prefer GET; only use POST/PUT/DELETE when the user \
-                        explicitly asks to modify something on a remote service. It can't \
-                        send email or messages: when the user asks you to draft or write one, \
-                        write it in your reply.
+                        Use this when you need to look up real-time data — weather, news, prices, \
+                        public APIs. Use GET by default; only use POST/PUT/DELETE when the \
+                        user explicitly asks to modify something on a remote service.
                         """,
                         ["url": .string(description: "The URL")],
                         ["url"]
@@ -1629,8 +1627,30 @@
                 tools.append(ScriptedTool(
                     tool(
                         "remember_fact",
-                        "Save a durable, first-person fact about the user. Call only when the user's message states "
-                            + "a new fact about themselves; never to answer a question.",
+                        // Avyra's UserFactPolicy.toolDescription.
+                        """
+                        Save a durable, first-person fact about the user that should \
+                        persist across conversations.
+
+                        A durable user fact states something lasting about THE USER: their \
+                        name, role, location, preferences, goals, constraints, or \
+                        relationships.
+
+                        Judge by the subject, not the vocabulary. A user fact may name a \
+                        place, a company or another person, so long as it describes the \
+                        user's relation to it — "I live in Berlin" is a user fact, while \
+                        "Berlin is in Germany" is not.
+
+                        Not durable user facts: world knowledge, definitions, the history \
+                        or geography of a place, opinions about third parties, transient \
+                        state such as feelings or what someone is doing right now, and \
+                        anything merely asked about.
+
+                        Call only when the user's message states a new fact about \
+                        themselves; never to answer a question. Call once per fact. Facts \
+                        already listed under "## What you know about the user" are saved; \
+                        answer from them instead of re-saving.
+                        """,
                         ["fact": .string(description: "A concise statement of the fact to remember.")],
                         ["fact"]
                     ),

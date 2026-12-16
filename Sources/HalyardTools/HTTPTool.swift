@@ -79,11 +79,9 @@ public struct HTTPTool: Tool {
     public static let description = """
     Perform an HTTP request and return status, headers, and a UTF-8 body.
 
-    Use this when you need to look up live data — weather, news, prices, \
-    public APIs. Prefer GET; only use POST/PUT/DELETE when the user \
-    explicitly asks to modify something on a remote service. It can't \
-    send email or messages: when the user asks you to draft or write one, \
-    write it in your reply.
+    Use this when you need to look up real-time data — weather, news, prices, \
+    public APIs. Use GET by default; only use POST/PUT/DELETE when the \
+    user explicitly asks to modify something on a remote service.
     """
 
     public static var inputSchema: JSONSchema {
