@@ -1399,7 +1399,9 @@
                                 offersSkill: offersSkill,
                                 offersRemember: offersRemember,
                                 summary: condition.summary,
-                                memory: condition.memory
+                                // Avyra PR 23 recalls memory only for asks about
+                                // the user; a haiku gets none.
+                                memory: Self.avyraRecalls(ask.user) ? condition.memory : nil
                             )
                             let script = ConversationScript(
                                 name: ask.name,
@@ -1561,7 +1563,7 @@
             offersSkill: Bool,
             offersRemember: Bool = false,
             summary: String?,
-            memory: String = StressDeviceTests.singleFactMemory
+            memory: String? = StressDeviceTests.singleFactMemory
         ) -> String {
             var parts = ["You are Avyra, a concise, helpful assistant.", arm.rules]
             if offersRemember {
@@ -1587,7 +1589,9 @@
                 // The heading HistorySummarizationMiddleware writes.
                 parts.append("\(HistorySummarizationMiddleware.summaryPrefix)\n\(summary)")
             }
-            parts.append(memory)
+            if let memory {
+                parts.append(memory)
+            }
             return parts.joined(separator: "\n\n")
         }
 
@@ -1601,6 +1605,25 @@
         - I live in Dublin, CA
         - user lives in San Francisco
         """
+
+        /// Mirrors Avyra's `UserMemoryRelevance.isAboutUser`: first-person
+        /// words, or "me" not right after a request verb ("tell me").
+        static func avyraRecalls(_ text: String) -> Bool {
+            let straight = text.lowercased().replacingOccurrences(of: "\u{2019}", with: "'")
+            let words = String(straight.map { $0.isLetter || $0.isNumber || $0 == "'" ? $0 : " " })
+                .split(separator: " ").map(String.init)
+            let firstPerson: Set = ["i", "i'm", "im", "i've", "i'd", "i'll", "my", "mine", "myself", "we", "we're", "our", "ours", "us"]
+            let requestVerbs: Set = ["tell", "give", "show", "send", "teach", "let", "help", "get", "find", "make", "surprise"]
+            for (index, word) in words.enumerated() {
+                if firstPerson.contains(word) {
+                    return true
+                }
+                if word == "me", !requestVerbs.contains(index > 0 ? words[index - 1] : "") {
+                    return true
+                }
+            }
+            return false
+        }
 
         /// A reply that brings up a remembered fact the ask wasn't
         /// about: the user's name or city in a fun fact or a sum.
