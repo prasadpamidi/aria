@@ -208,6 +208,9 @@ public struct ReferenceStackConfiguration: Sendable {
     public var useAssembler: Bool
     public var pinnedToolNames: Set<String>
     public var unrankedFillLimit: Int?
+    /// `DefaultContextAssembler(ranksToolsThatFit:)`: rank tools even
+    /// when all of them fit (E1).
+    public var ranksToolsThatFit = false
     public var systemPrompt: String
     /// Guards the scripted model as `FoundationModelsProvider` guards
     /// the real one: a turn whose model call runs away is sent again,
@@ -433,6 +436,7 @@ public enum ReferenceStack {
                         .map { CalibratedTokenCounter(calibration: $0) } ?? HeuristicTokenCounter(),
                     pinnedToolNames: configuration.pinnedToolNames,
                     unrankedFillLimit: configuration.unrankedFillLimit,
+                    ranksToolsThatFit: configuration.ranksToolsThatFit,
                     memoryMessagePrefix: Self.memoryPrefix,
                     onAllocation: { probe.recordAllocation($0) }
                 )

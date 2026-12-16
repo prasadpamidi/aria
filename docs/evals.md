@@ -2030,6 +2030,15 @@ tool that throws gave a failed result and the turn answered in
   line that counts what is known about the user, and that line with the
   memory row in third person. Second check: "What's the weather where I
   live?" must call the weather tool for Dublin.
+- **E1** (device only, `testEverydayAsksOnDevice`): twelve plain asks (fun
+  fact, definition, capital, sum, greeting, dinner idea, where I live, about
+  me, weather at home, time, a new fact, an email) through Avyra's prompt and
+  tools. First run (Mac, d15b77a): every prompt arm 7-12 of 24 wrong per
+  condition; wording barely moved it. General knowledge failed by fetching
+  (`http_request` to Wikipedia) or by refusing. Cause: `DefaultContextAssembler`
+  sent every tool whenever the surface fit, so `unrankedFillLimit: 0` never
+  applied below the cap. New `ranksToolsThatFit` ranks anyway; the "default
+  first, ranked tools" arm measures it.
 
 ### Running the stress tier
 

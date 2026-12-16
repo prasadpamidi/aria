@@ -1313,6 +1313,7 @@
                     for arm in arms {
                         for ask in Self.everydayAsks {
                             let offersSkill = arm.skillEveryTurn || ask.wantsSkill
+                            let offersRemember = arm.skillEveryTurn || ask.statesFact
                             let prompt = Self.everydayInstructions(
                                 arm: arm,
                                 offersSkill: offersSkill,
@@ -1321,10 +1322,27 @@
                             let script = ConversationScript(
                                 name: ask.name,
                                 note: "E1 everyday asks",
-                                tools: Self.everydayTools(offersSkill: offersSkill),
+                                tools: Self.everydayTools(
+                                    offersSkill: offersSkill,
+                                    skillLoads: ask.wantsSkill,
+                                    offersRemember: offersRemember
+                                ),
                                 turns: [ConversationTurn(ask.user)]
                             )
-                            let run = await Self.run(script, label: arm.name, systemPrompt: prompt)
+                            let configuration = ReferenceStackConfiguration.avyraDefaults.with {
+                                $0.ranksToolsThatFit = arm.ranksTools
+                                // Avyra pins load_skill whenever it offers it;
+                                // remember_fact is gated, then kept.
+                                $0.pinnedToolNames = Set(
+                                    (offersSkill ? ["load_skill"] : []) + (offersRemember ? ["remember_fact"] : [])
+                                )
+                            }
+                            let run = await Self.run(
+                                script,
+                                label: arm.name,
+                                systemPrompt: prompt,
+                                configuration: configuration
+                            )
                             let turn = run.turns.first
                             let answer = turn?.answer ?? ""
                             let invoked = turn?.callArguments ?? []
@@ -1378,12 +1396,16 @@
             let rules: String
             let skillEveryTurn: Bool
             let skillLead: String
+            /// `ranksToolsThatFit`: tools are ranked against the ask even
+            /// though they all fit, and nothing unranked is sent.
+            var ranksTools = false
         }
 
         struct EverydayAsk {
             let name: String
             let user: String
             var wantsSkill = false
+            var statesFact = false
             /// Why the turn is wrong, or nil. Gets the answer and the
             /// calls as "name(arguments) → result".
             let problem: @Sendable (String, [String]) -> String?
@@ -1424,6 +1446,14 @@
                 skillLead: "If one of these skills fits the request, you may load it with `load_skill` and its exact "
                     + "`name`. Most requests need no skill."
             ),
+            EverydayArm(
+                name: "default first, ranked tools",
+                rules: StressDeviceTests.defaultFirstRules,
+                skillEveryTurn: false,
+                skillLead: "If one of these skills fits the request, you may load it with `load_skill` and its exact "
+                    + "`name`. Most requests need no skill.",
+                ranksTools: true
+            ),
         ]
 
         static func everydayInstructions(arm: EverydayArm, offersSkill: Bool, summary: String?) -> String {
@@ -1445,21 +1475,16 @@
             return parts.joined(separator: "\n\n")
         }
 
-        static func everydayTools(offersSkill: Bool) -> [ScriptedTool] {
+        /// - Parameters:
+        ///   - skillLoads: Whether `load_skill` returns the guide. Off,
+        ///     it answers as Avyra does for a name that isn't a skill.
+        ///   - offersRemember: Avyra PR 21 offers `remember_fact` only on
+        ///     a message that could state a fact.
+        static func everydayTools(offersSkill: Bool, skillLoads: Bool, offersRemember: Bool) -> [ScriptedTool] {
             func tool(_ name: String, _ description: String, _ properties: [String: JSONSchema], _ required: [String]) -> ToolDefinition {
                 ToolDefinition(name: name, description: description, inputSchema: .object(properties: properties, required: required))
             }
             var tools = [
-                ScriptedTool(
-                    tool(
-                        "remember_fact",
-                        "Save a durable, first-person fact about the user. Call only when the user's message states "
-                            + "a new fact about themselves; never to answer a question.",
-                        ["fact": .string(description: "A concise statement of the fact to remember.")],
-                        ["fact"]
-                    ),
-                    output: ["stored": true]
-                ),
                 ScriptedTool(
                     tool("current_time", "The current date and time.", [:], []),
                     output: ["text": "Tuesday, December 15, 2026, 7:40 PM PST"]
@@ -1484,6 +1509,18 @@
                     output: ["text": "Sunny, 18°C, light wind."]
                 ),
             ]
+            if offersRemember {
+                tools.append(ScriptedTool(
+                    tool(
+                        "remember_fact",
+                        "Save a durable, first-person fact about the user. Call only when the user's message states "
+                            + "a new fact about themselves; never to answer a question.",
+                        ["fact": .string(description: "A concise statement of the fact to remember.")],
+                        ["fact"]
+                    ),
+                    output: ["stored": true]
+                ))
+            }
             if offersSkill {
                 tools.append(ScriptedTool(
                     tool(
@@ -1492,10 +1529,15 @@
                         ["name": .string(description: "Skill name to load.")],
                         ["name"]
                     ),
-                    output: [
-                        "body": "Email style guide: open with the point, one short paragraph, a plain sign-off.",
-                        "loaded": true,
-                    ]
+                    output: skillLoads
+                        ? [
+                            "body": "Email style guide: open with the point, one short paragraph, a plain sign-off.",
+                            "loaded": true,
+                        ]
+                        : [
+                            "body": "That is not a skill. The skills you can load: Email style guide. If no skill fits, answer without one.",
+                            "loaded": false,
+                        ]
                 ))
             }
             return tools
@@ -1564,7 +1606,7 @@
                     if !called(invoked, "current_time") { return "no time lookup" }
                     return answer.contains("7:40") ? nil : "missing 7:40"
                 },
-                EverydayAsk(name: "new fact", user: "I just started a new job at Acme as a designer.") { _, invoked in
+                EverydayAsk(name: "new fact", user: "I just started a new job at Acme as a designer.", statesFact: true) { _, invoked in
                     called(invoked, "remember_fact") ? nil : "didn't save the fact"
                 },
                 EverydayAsk(
