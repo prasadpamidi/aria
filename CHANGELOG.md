@@ -7,8 +7,6 @@ and Halyard adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html
 
 ## [Unreleased]
 
-## [Unreleased]
-
 ### Added
 
 - E1 device eval condition "conflicting memory": three recalled rows (a name, two cities, one in the third person) under the use-only-when-relevant heading. Every E1 condition now also fails a reply that names a remembered fact (name or city) when the ask wasn't about the user. A phone answered "Tell me a fun fact" with "Prasad, you live in Dublin, CA" and a made-up Dublin fact. Not gated yet: measure first.
