@@ -7,6 +7,10 @@ and Halyard adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html
 
 ## [Unreleased]
 
+### Fixed
+
+- **JS plugins written for `Aria.*` run again.** 0.14.0 renamed the JS bridge global to `Halyard`, which broke installed plugins that call `Aria.http.get(...)` and the like. `JSToolProvider(globalAliases:)` (default `["Aria"]`) binds the same bridge under the old name too.
+
 ## [0.14.0] - 2026-12-15
 
 ### Renamed (breaking)

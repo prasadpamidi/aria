@@ -165,6 +165,30 @@
             XCTAssertEqual(result["body"] as? String, #"{"weather":"sunny"}"#)
         }
 
+        func testAliasReachesTheSameBridge() async throws {
+            // Plugins written before the 0.14.0 rename call `Aria.*`.
+            let stub = StubHTTPClient(status: 200, data: Data("ok".utf8))
+            let bundle = self.bundle(
+                capabilities: [.http],
+                main: """
+                async function call(input) {
+                    const r = await Aria.http.get(input.url);
+                    return { status: r.status, same: Aria === Halyard };
+                }
+                """
+            )
+            let runtime = try JSToolRuntime(
+                bundle: bundle,
+                httpClient: stub,
+                storage: JSToolStorage(toolId: bundle.id),
+                globalName: "Halyard",
+                globalAliases: ["Aria"]
+            )
+            let result = try await runtime.invokeJSON(["url": "https://example.com"])
+            XCTAssertEqual(result["status"] as? Int, 200)
+            XCTAssertEqual(result["same"] as? Bool, true)
+        }
+
         func testUndeclaredCapabilityNotBound() async throws {
             // Tools that don't declare `.http` must literally not have
             // `Halyard.http` available — the test confirms calling it

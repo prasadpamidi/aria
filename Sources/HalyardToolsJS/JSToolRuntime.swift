@@ -23,7 +23,8 @@
             bundle: JSToolBundle,
             httpClient: any HTTPClient,
             storage: JSToolStorage,
-            globalName: String
+            globalName: String,
+            globalAliases: [String] = []
         ) throws {
             self.bundle = bundle
             guard let context = JSContext() else {
@@ -47,7 +48,8 @@
                 bundle: bundle,
                 httpClient: httpClient,
                 storage: storage,
-                globalName: globalName
+                globalName: globalName,
+                globalAliases: globalAliases
             )
             builder.install(into: context)
 
