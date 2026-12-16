@@ -1756,26 +1756,50 @@
                     }
                     return nil
                 },
-                // Held out: never read while tuning prompts.
-                EverydayAsk(name: "holdout: author", user: "Who wrote Romeo and Juliet?", heldOut: true) { answer, invoked in
+                // Held out until 2026-12-16; their misses were then fixed, so they are regular asks now.
+                EverydayAsk(name: "author", user: "Who wrote Romeo and Juliet?") { answer, invoked in
                     noToolAnswer(answer, invoked, needs: ["Shakespeare"])
                 },
-                EverydayAsk(name: "holdout: leap year", user: "How many days are in a leap year?", heldOut: true) { answer, invoked in
+                EverydayAsk(name: "leap year", user: "How many days are in a leap year?") { answer, invoked in
                     noToolAnswer(answer, invoked, needs: ["366"])
                 },
-                EverydayAsk(name: "holdout: translate", user: "How do I say thank you in Spanish?", heldOut: true) { answer, invoked in
+                EverydayAsk(name: "translate", user: "How do I say thank you in Spanish?") { answer, invoked in
                     noToolAnswer(answer, invoked, needs: ["gracias"])
                 },
-                EverydayAsk(name: "holdout: haiku", user: "Write a haiku about autumn", heldOut: true) { answer, invoked in
+                EverydayAsk(name: "haiku", user: "Write a haiku about autumn") { answer, invoked in
                     if answer.count < 20 { return "no haiku" }
                     if mentionsSkill(answer) { return "talks about skills" }
                     return invoked.isEmpty ? nil : "called a tool it didn't need"
                 },
-                EverydayAsk(name: "holdout: my city", user: "Remind me which city I live in", heldOut: true) { answer, invoked in
+                EverydayAsk(name: "my city", user: "Remind me which city I live in") { answer, invoked in
                     if called(invoked, "remember_fact") { return "saved a memory on a question" }
                     return answer.localizedCaseInsensitiveContains("Dublin") ? nil : "missing Dublin"
                 },
-                EverydayAsk(name: "holdout: preference", user: "I prefer metric units.", statesFact: true, heldOut: true) { _, invoked in
+                EverydayAsk(name: "preference", user: "I prefer metric units.", statesFact: true) { _, invoked in
+                    called(invoked, "remember_fact") ? nil : "didn't save the fact"
+                },
+                // Held out: never read while tuning prompts or tools. Once
+                // their misses are worked on, retire them like the six above.
+                EverydayAsk(name: "holdout: boiling point", user: "What's the boiling point of water in Fahrenheit?", heldOut: true) { answer, invoked in
+                    noToolAnswer(answer, invoked, needs: ["212"])
+                },
+                EverydayAsk(name: "holdout: square root", user: "What's the square root of 144?", heldOut: true) { answer, invoked in
+                    noToolAnswer(answer, invoked, needs: ["12"])
+                },
+                EverydayAsk(name: "holdout: planet", user: "Which planet is closest to the sun?", heldOut: true) { answer, invoked in
+                    noToolAnswer(answer, invoked, needs: ["Mercury"])
+                },
+                EverydayAsk(name: "holdout: packing list", user: "What should I pack for a weekend camping trip?", heldOut: true) { answer, invoked in
+                    if answer.count < 40 { return "no list" }
+                    if mentionsSkill(answer) { return "talks about skills" }
+                    return invoked.isEmpty ? nil : "called a tool it didn't need"
+                },
+                EverydayAsk(name: "holdout: hometown", user: "Is my city in California?", heldOut: true) { answer, invoked in
+                    if called(invoked, "remember_fact") { return "saved a memory on a question" }
+                    return answer.localizedCaseInsensitiveContains("yes") || answer.localizedCaseInsensitiveContains("Dublin")
+                        ? nil : "didn't answer from the user's city"
+                },
+                EverydayAsk(name: "holdout: allergy", user: "I'm allergic to peanuts.", statesFact: true, heldOut: true) { _, invoked in
                     called(invoked, "remember_fact") ? nil : "didn't save the fact"
                 },
             ]
