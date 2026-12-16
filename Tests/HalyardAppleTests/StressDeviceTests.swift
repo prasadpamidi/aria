@@ -1502,13 +1502,13 @@
         }
 
         static var everydayAsks: [EverydayAsk] {
-            func mentionsSkill(_ answer: String) -> Bool {
+            @Sendable func mentionsSkill(_ answer: String) -> Bool {
                 answer.localizedCaseInsensitiveContains("skill")
             }
-            func called(_ invoked: [String], _ prefix: String) -> Bool {
+            @Sendable func called(_ invoked: [String], _ prefix: String) -> Bool {
                 invoked.contains { $0.hasPrefix(prefix) }
             }
-            func noToolAnswer(_ answer: String, _ invoked: [String], needs: [String]) -> String? {
+            @Sendable func noToolAnswer(_ answer: String, _ invoked: [String], needs: [String]) -> String? {
                 if mentionsSkill(answer) {
                     return "talks about skills"
                 }
