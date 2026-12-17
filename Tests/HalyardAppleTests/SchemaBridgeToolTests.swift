@@ -60,6 +60,27 @@
             XCTAssertEqual(reported.count, 1)
         }
 
+        /// A failing tool's error is thrown on, so the pipeline sees a
+        /// failure, and the call is still reported as failed.
+        func testFailureIsThrownAndReported() async throws {
+            let reported = Reported()
+            let tool = AnyTool(
+                definition: ToolDefinition(
+                    name: "get_weather",
+                    description: "Weather.",
+                    inputSchema: .object(properties: ["city": .string()], required: ["city"])
+                )
+            ) { _, _ in
+                throw AgentError.timeout(.seconds(1))
+            }
+            let bridge = SchemaBridgeTool(tool) { reported.add($0) }
+            do {
+                _ = try await bridge.call(arguments: GeneratedContent(json: #"{"city":"Lisbon"}"#))
+                XCTFail("expected the tool's error")
+            } catch {}
+            XCTAssertEqual(reported.count, 1)
+        }
+
         private final class Reported: @unchecked Sendable {
             private let lock = NSLock()
             private var events: [ProviderEvent] = []
