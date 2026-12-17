@@ -23,6 +23,7 @@ and Halyard adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html
 
 ### Changed
 
+- `SchemaBridgeTool` throws a failing tool's error on (after reporting the call as failed) instead of returning `{"error": …}` as the call's text. The provider's pipeline then reads a failure: it adds `ToolFailure.guidance` and tells the runaway guard. Returned as text, the error read as a successful result, so the failed-tools stop above never fired on device (0 of 8 trip asks).
 - `ToolFailure.guidance` ends with "Then help with the rest of the request from what you know, without the data this tool would have given." The old ending ("a failure reported honestly is a correct answer here") read as the whole answer: a London trip plan whose weather tool timed out came back as only "The weather data could not be retrieved", three times over.
 
 ## [0.14.2] - 2026-12-16

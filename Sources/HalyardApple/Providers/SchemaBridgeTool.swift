@@ -30,7 +30,8 @@
     /// as a field rather than writing JSON into a string.
     ///
     /// Each call is reported through `yieldEvent` as
-    /// `toolCallExecuted`, like the other typed bridges. A schema that
+    /// `toolCallExecuted`, like the other typed bridges. A tool that
+    /// throws is reported as failed and the error thrown on. A schema that
     /// FoundationModels refuses falls back to one `argumentsJSON`
     /// string, which the call decodes against the input schema.
     @available(iOS 26.0, macOS 26.0, *)
@@ -94,11 +95,18 @@
                 let output = try await self.tool.invoke(values, ToolContext(runId: UUID()))
                 result = ToolExecutionResult(output: output, isError: false, duration: ContinuousClock.now - started)
             } catch {
-                result = ToolExecutionResult(
-                    output: .object(["error": .string(String(describing: error))]),
-                    isError: true,
-                    duration: ContinuousClock.now - started
-                )
+                self.yieldEvent(.toolCallExecuted(
+                    call: call,
+                    result: ToolExecutionResult(
+                        output: .object(["error": .string(String(describing: error))]),
+                        isError: true,
+                        duration: ContinuousClock.now - started
+                    )
+                ))
+                // Thrown on, so the provider's pipeline reads a failure:
+                // it adds `ToolFailure.guidance` and tells the runaway
+                // guard. Returned as text, an error read as a result.
+                throw error
             }
             self.yieldEvent(.toolCallExecuted(call: call, result: result))
             guard let data = try? result.output.canonicalData(),
