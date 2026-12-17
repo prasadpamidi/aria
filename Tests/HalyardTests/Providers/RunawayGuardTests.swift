@@ -259,8 +259,10 @@ struct RunawayGuardTests {
         ).last?.textContent ?? ""
         #expect(note.contains("lookup"))
         #expect(note.contains("timed out"))
-        #expect(note.contains("the rest of what I asked"))
-        #expect(note.contains("don't ask whether I want it"))
+        #expect(note.contains("Never state or guess what the failed call would have returned"))
+        #expect(note.contains("do the rest in full"))
+        #expect(note.contains("without asking whether I want it"))
+        #expect(note.contains("stop after the first sentence"))
     }
 
     @Test("answer messages carry the results as text, after the conversation")

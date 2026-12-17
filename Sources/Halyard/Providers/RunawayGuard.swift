@@ -442,14 +442,21 @@ public struct RunawayGuard: Sendable {
     ///
     /// It asks for the failure first, in one sentence, and then the
     /// rest of the request. Told only that a tool failed, the on-device
-    /// model reported it and offered help instead of giving it.
+    /// model reported it and offered help instead of giving it. Told to
+    /// "do the rest" without the line on what the call would have
+    /// returned, it answered "What's the weather in Dublin?" with the
+    /// failure and then "cloudy with a chance of light rain" (S17, 1 of
+    /// 12 on device).
     static func failedToolsNote(_ results: String) -> String {
-        "The tools you called for my last message failed:\n\n\(results)\n\n"
-            + "Answer now, without calling any tool. First say in one sentence what failed and why. "
-            + "Then do the rest of what I asked from what you know, as fully as you can. "
-            + "Leave out what only the failed tool could tell: no readings, figures or forecasts from it. "
-            + "Give the help itself; don't ask whether I want it. "
-            + "If I asked for nothing else, stop after that first sentence."
+        "What you called for my last message failed:\n\n\(results)\n\n"
+            + "Answer now, without calling any tool. "
+            + "Start with one short sentence saying what you couldn't get and why, "
+            + "for example \"I couldn't get the weather: the request timed out.\" "
+            + "Never state or guess what the failed call would have returned: "
+            + "no weather, prices, figures or account details, not even typical ones. "
+            + "If my message asked for more than that, do the rest in full right after, "
+            + "without asking whether I want it. "
+            + "If that was all I asked for, stop after the first sentence."
     }
 
     /// A tool's output as the model would read it.
