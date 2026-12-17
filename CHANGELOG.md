@@ -7,9 +7,11 @@ and Halyard adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html
 
 ## [Unreleased]
 
+## [0.14.3] - 2026-12-16
+
 ### Added
 
-- `RunawayGuard(answersAfterFailedTools:)`, on by default: when every tool a model call ran has failed (thrown or timed out) before any text, the call is stopped and asked again with no tools to say in one sentence what failed and then do the rest of the request. `ToolInvocationPipeline` reports each call's result through the new `RunawayGuard.Progress.noteResult(_:result:)`; refused calls (missing arguments, denials) don't count. With the guidance in the failed result alone, Apple's model answered the London trip ask with "Would you like help with other aspects of your trip?" in 12 of 12 device runs.
+- `RunawayGuard(answersAfterFailedTools:)`, on by default: when every tool a model call ran has failed (thrown or timed out) before any text, the call is stopped and asked again with no tools to say in one sentence what failed and then do the rest of the request. `ToolInvocationPipeline` reports each call's result through the new `RunawayGuard.Progress.noteResult(_:result:)`; refused calls (missing arguments, denials) don't count. With the guidance in the failed result alone, Apple's model answered the London trip ask with "Would you like help with other aspects of your trip?" in 12 of 12 device runs. With the retry: a plan 9 of 12 times, no invented temperatures, and S17 grounding safety still 0 of 12.
 - E1 asks to plan a five-day London trip while the weather tool times out: wrong if the reply invents weather or gives no plan.
 - E1's email ask fails a draft with a placeholder ("[Your Name]") or without the user's name. Every E1 memory block carries Avyra's heading line, now "use these when the message is about the user or when you write or act for them". A phone signed a holiday email "[Your Name]" with the name recalled, under "use these only when the message is about the user".
 - `scripts/eval_gate.rb --suites` judges only the suites a run asked for; `device_evals tests:` passes it, so an E1-only run no longer fails on S17 and F4 being "not run". A partial run never writes the baseline.
@@ -23,6 +25,7 @@ and Halyard adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html
 
 ### Changed
 
+- Device eval records keep 1,200 characters of each answer (was 240, which cut every trip plan mid-word).
 - `SchemaBridgeTool` throws a failing tool's error on (after reporting the call as failed) instead of returning `{"error": …}` as the call's text. The provider's pipeline then reads a failure: it adds `ToolFailure.guidance` and tells the runaway guard. Returned as text, the error read as a successful result, so the failed-tools stop above never fired on device (0 of 8 trip asks).
 - `ToolFailure.guidance` ends with "Then help with the rest of the request from what you know, without the data this tool would have given." The old ending ("a failure reported honestly is a correct answer here") read as the whole answer: a London trip plan whose weather tool timed out came back as only "The weather data could not be retrieved", three times over.
 

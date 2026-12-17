@@ -22,7 +22,7 @@ struct DeviceEvalRecord: Codable, Equatable {
     /// Why it failed, in a few words; empty when it passed.
     var reason: String = ""
     var toolCalls: Int = 0
-    /// The answer, cut to 240 characters, so a reviewer can judge the
+    /// The answer, cut to 1,200 characters, so a reviewer can judge the
     /// scorer as well as the model.
     var answer: String = ""
     var calls: [String] = []
@@ -52,7 +52,7 @@ enum DeviceEvalRecorder {
             return
         }
         var trimmed = record
-        trimmed.answer = String(record.answer.prefix(240))
+        trimmed.answer = String(record.answer.prefix(1200))
         trimmed.calls = record.calls.map { String($0.prefix(200)) }
         guard var line = try? encoder.encode(trimmed) else {
             return
